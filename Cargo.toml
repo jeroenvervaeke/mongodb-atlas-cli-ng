@@ -35,7 +35,7 @@ mongodb-atlas-cli-macros = { path = "macros", version = "0.4.0", optional = true
 base64 = "0.23.1"
 bytes = "1.11.1"
 config = "0.15.23"
-digest_auth = "0.3"
+digest_auth = "0.4"
 dirs = "7.0.0"
 hex = "0.4.3"
 http = "1.4.1"
@@ -53,7 +53,7 @@ tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["full"] }
 tracing = "0.1"
 url = "2.5.8"
-typed-builder = { version = "0.23.2", optional = true }
+typed-builder = { version = "0.24.0", optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
 
 # macOS drives /usr/bin/security directly (see src/secrets/keyring/security_cli.rs),
