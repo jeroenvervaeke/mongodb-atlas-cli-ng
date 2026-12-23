@@ -1281,6 +1281,7 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "httparse",
  "hyper-rustls",
  "hyper-util",
  "keyring",

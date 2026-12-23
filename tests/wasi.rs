@@ -357,21 +357,16 @@ async fn read_request(incoming: &mut StreamReader<u8>) -> Request<String> {
 
 /// `None` until the head and the whole body have been received.
 fn parse_request(received: &[u8]) -> Option<Request<String>> {
-    const HEAD_END: &[u8] = b"\r\n\r\n";
-    let head_length = received
-        .windows(HEAD_END.len())
-        .position(|window| window == HEAD_END)?;
-    let (head, body) = received.split_at(head_length + HEAD_END.len());
-
-    let head = str::from_utf8(head).unwrap();
-    let mut lines = head.trim_end().lines();
-    let mut request_line = lines.next().unwrap().split(' ');
+    let mut headers = [httparse::EMPTY_HEADER; 32];
+    let mut head = httparse::Request::new(&mut headers);
+    let httparse::Status::Complete(head_length) = head.parse(received).unwrap() else {
+        return None;
+    };
     let mut request = Request::builder()
-        .method(request_line.next().unwrap())
-        .uri(request_line.next().unwrap());
-    for line in lines {
-        let (name, value) = line.split_once(':').unwrap();
-        request = request.header(name, value.trim());
+        .method(head.method.unwrap())
+        .uri(head.path.unwrap());
+    for header in head.headers {
+        request = request.header(header.name, header.value);
     }
 
     let headers = request.headers_ref().unwrap();
@@ -382,6 +377,7 @@ fn parse_request(received: &[u8]) -> Option<Request<String>> {
     let content_length = headers
         .get(CONTENT_LENGTH)
         .map_or(0, |length| length.to_str().unwrap().parse().unwrap());
+    let body = &received[head_length..];
     (body.len() >= content_length).then(|| {
         request
             .body(String::from_utf8(body.to_vec()).unwrap())

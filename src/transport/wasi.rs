@@ -17,8 +17,12 @@ use wasip3::http_compat::{
 };
 
 const NANOSECONDS_PER_SECOND: Duration = 1_000_000_000;
-const CONNECT_TIMEOUT: Duration = 30 * NANOSECONDS_PER_SECOND;
-/// How long the server may stay silent, before and during the response.
+/// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
+/// of mongodb/atlas-cli-core). Here it also covers the TLS handshake.
+const CONNECT_TIMEOUT: Duration = 5 * NANOSECONDS_PER_SECOND;
+/// How long the server may stay silent, before and during the response. The
+/// Go Atlas CLI has no such limit: this one only keeps a silent server from
+/// hanging the component forever.
 const RESPONSE_TIMEOUT: Duration = 300 * NANOSECONDS_PER_SECOND;
 
 #[derive(Clone)]
