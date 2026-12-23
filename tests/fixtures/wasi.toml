@@ -1,0 +1,12 @@
+version = 3
+
+[default]
+auth_type = 'service_account'
+client_id = 'client-id'
+client_secret = 'client-secret'
+service_account_access_token = 'access-token'
+
+[without_token]
+auth_type = 'service_account'
+client_id = 'client-id'
+client_secret = 'client-secret'

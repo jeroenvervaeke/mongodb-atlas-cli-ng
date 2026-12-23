@@ -47,6 +47,30 @@ Check out the [`examples/`](examples/) directory for usage examples. You can run
 cargo run --example print_default_profile
 ```
 
+### WebAssembly (WASI 0.3)
+
+The library builds for the `wasm32-wasip3` target when the `wasi` feature is enabled:
+
+```toml
+[dependencies]
+mongodb-atlas-cli = { version = "0.4.0", features = ["wasi"] }
+```
+
+A component differs from a native build in these ways:
+
+- Requests are sent through the `wasi:http` interface of the host.
+- WASI has no OS keyring, so credentials are read from and written to the config file. Credentials that a native build stored in the OS keyring are not visible to the component.
+- The config directory is `$XDG_CONFIG_HOME/atlascli`, or `$HOME/.config/atlascli` when `XDG_CONFIG_HOME` is not set. The host has to set one of the two variables to an absolute path and give the component access to that directory.
+- The futures of the client only make progress on the async runtime of the component model, for example inside `wasip3::wit_bindgen::block_on`. A tokio runtime does not drive them.
+
+[`tests/wasi.rs`](tests/wasi.rs) contains a complete client. This runs a component with [Wasmtime](https://wasmtime.dev) against the Atlas CLI config file of a Linux host, which has to hold the credentials:
+
+```bash
+wasmtime run -S p3 -S http \
+  --env XDG_CONFIG_HOME=/config --dir ~/.config::/config \
+  component.wasm
+```
+
 ## Development
 
 ### Building
@@ -59,6 +83,13 @@ cargo build
 
 ```bash
 cargo test
+```
+
+The tests for `wasm32-wasip3` run in [Wasmtime](https://wasmtime.dev) 52.0.1, which has to be on the `PATH`:
+
+```bash
+rustup target add wasm32-wasip3
+cargo test --target wasm32-wasip3 --features wasi,derive --lib --test wasi
 ```
 
 ### Running examples

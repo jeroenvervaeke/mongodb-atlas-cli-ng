@@ -7,10 +7,13 @@ use std::{
 use crate::{
     config::AuthType,
     path::{GetCLICfgFilePathError, config_file},
-    secrets::{keyring::KeyringSecretStore, legacy::LegacySecretStore},
+    secrets::legacy::LegacySecretStore,
 };
 
+// Only the keyring stores encode their values, and WASI has no keyring.
+#[cfg(not(target_os = "wasi"))]
 pub mod encoding;
+#[cfg(not(target_os = "wasi"))]
 pub mod keyring;
 pub mod legacy;
 
@@ -47,11 +50,14 @@ pub trait SecretStore: Send + Sync {
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError>;
 }
 
+/// The keyring of the OS when it is reachable, else the config file. WASI has
+/// no keyring, so there it is always the config file.
 pub fn get_secret_store() -> Result<Box<dyn SecretStore>, SecretStoreError> {
-    match KeyringSecretStore::new() {
-        Some(keyring_secret_store) => Ok(Box::new(keyring_secret_store) as Box<dyn SecretStore>),
-        None => Ok(Box::new(LegacySecretStore::new(config_file()?))),
+    #[cfg(not(target_os = "wasi"))]
+    if let Some(keyring_secret_store) = keyring::KeyringSecretStore::new() {
+        return Ok(Box::new(keyring_secret_store));
     }
+    Ok(Box::new(LegacySecretStore::new(config_file()?)))
 }
 
 /// A CLI profile name, validated once so every store can rely on it.
@@ -119,6 +125,8 @@ pub(crate) enum SecretKey {
 impl SecretKey {
     // ponytail: hand-maintained list; `as_str` is the exhaustive match that
     // fails to compile when a variant is added, add it here too.
+    // Not on WASI: only the keyring uses it, to delete a secret entry by entry.
+    #[cfg(not(target_os = "wasi"))]
     pub(crate) const ALL: [SecretKey; 8] = [
         SecretKey::AccessToken,
         SecretKey::RefreshToken,

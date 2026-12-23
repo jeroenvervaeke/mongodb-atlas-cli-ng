@@ -1,0 +1,5 @@
+# `cargo test --target wasm32-wasip3` runs the tests in Wasmtime. tests/wasi.rs
+# talks to a server on localhost and keeps its config file in the default path,
+# which is in `XDG_CONFIG_HOME`. `HOME` is there to prove it is not used.
+[target.wasm32-wasip3]
+runner = "wasmtime run -S p3 -S http -S inherit-network --dir tests/wasi-config::/config --env XDG_CONFIG_HOME=/config --env HOME=/unused"

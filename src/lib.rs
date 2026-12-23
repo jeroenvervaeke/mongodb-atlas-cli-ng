@@ -1,6 +1,10 @@
+#[cfg(all(target_os = "wasi", not(all(target_env = "p3", feature = "wasi"))))]
+compile_error!("on WASI, only the wasm32-wasip3 target with the `wasi` feature is supported");
+
 pub mod atlas;
 pub mod client;
 pub mod config;
 pub mod https_url;
 pub mod path;
 pub mod secrets;
+mod transport;
