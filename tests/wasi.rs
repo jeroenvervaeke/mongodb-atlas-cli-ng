@@ -357,8 +357,8 @@ async fn read_request(incoming: &mut StreamReader<u8>) -> Request<String> {
 
 /// `None` until the head and the whole body have been received.
 fn parse_request(received: &[u8]) -> Option<Request<String>> {
-    let mut headers = [httparse::EMPTY_HEADER; 32];
-    let mut head = httparse::Request::new(&mut headers);
+    let mut header_buffer = [httparse::EMPTY_HEADER; 32];
+    let mut head = httparse::Request::new(&mut header_buffer);
     let httparse::Status::Complete(head_length) = head.parse(received).unwrap() else {
         return None;
     };
