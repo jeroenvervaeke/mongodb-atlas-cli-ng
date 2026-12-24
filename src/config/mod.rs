@@ -2,25 +2,24 @@ use std::path::Path;
 
 use config::{Config, ConfigError, Environment};
 
+use file::ConfigFile;
 use serde::Deserialize;
-use source::{AtlasCLIGlobalConfigSource, AtlasCLIProfileConfigSource};
 
 use crate::{https_url::HttpsUrl, path::GetCLICfgFilePathError};
 
 pub mod auth_server;
+mod file;
+mod migrate;
 pub mod session;
-pub mod source;
+mod version;
+
+pub use file::{ParseConfigFileError, ProfileNotATable, ReadConfigFileError};
+pub use version::{ConfigVersion, InvalidConfigVersion};
 
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
     UserAccountSessionStore, get_session_store,
 };
-
-/// The config version of atlas-cli-core this library is compatible with.
-///
-/// Other versions are rejected, older ones too: the meaning of
-/// `auth_type = "user_account"` changed in version 3.
-pub const SUPPORTED_CONFIG_VERSION: u32 = 3;
 
 /// The public OAuth2 client the Atlas CLI is registered as at the
 /// Authorization Server. It is the same in every environment.
@@ -31,11 +30,14 @@ pub enum LoadCLIConfigError {
     #[error("Failed to get config file path: {0}")]
     FailedToGetConfigFilePath(#[from] GetCLICfgFilePathError),
 
+    #[error(transparent)]
+    FailedToReadConfigFile(#[from] ReadConfigFileError),
+
+    #[error(transparent)]
+    InvalidProfile(#[from] ProfileNotATable),
+
     #[error("Failed to build config: {0}")]
     FailedToBuildConfig(#[from] ConfigError),
-
-    #[error("Unsupported config version: {0}, expected {SUPPORTED_CONFIG_VERSION}")]
-    UnsupportedConfigVersion(u32),
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -210,12 +212,15 @@ pub fn load_config(profile_name: Option<&str>) -> Result<AtlasCLIConfig, LoadCLI
 }
 
 /// Load the config for a given file and profile, optionally loading environment variables
+///
+/// A file of an older config version is converted to [`ConfigVersion::LATEST`]
+/// in memory. The file itself is left as it is.
 pub fn load_config_from_file(
     config_file_path: impl AsRef<Path>,
     load_environment_variables: bool,
     profile_name: Option<&str>,
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
-    let config_file_path = config_file_path.as_ref();
+    let config_file = ConfigFile::read(config_file_path.as_ref())?;
 
     // Build the config using the same logic as the current CLI implementation
     //
@@ -225,11 +230,8 @@ pub fn load_config_from_file(
     // 3. Environment variables with legacy prefix MCLI_ (optionally loaded for testing)
     // 4. Environment variables with new prefix "MONGODB_ATLAS_" (optionally loaded for testing)
     let mut config_builder = Config::builder()
-        .add_source(AtlasCLIGlobalConfigSource::new(config_file_path))
-        .add_source(AtlasCLIProfileConfigSource::new(
-            config_file_path,
-            profile_name.unwrap_or("default"),
-        ));
+        .add_source(config_file.global())
+        .add_source(config_file.profile(profile_name.unwrap_or("default"))?);
 
     // Add the environment variables if enabled
     if load_environment_variables {
@@ -238,21 +240,7 @@ pub fn load_config_from_file(
             .add_source(Environment::with_prefix("MONGODB_ATLAS"));
     }
 
-    // Build the config
-    let config = config_builder.build()?;
-
-    // Get the config version
-    let config_version = config
-        .get::<u32>("version")
-        .map_err(|_| LoadCLIConfigError::UnsupportedConfigVersion(0))?;
-    if config_version != SUPPORTED_CONFIG_VERSION {
-        return Err(LoadCLIConfigError::UnsupportedConfigVersion(config_version));
-    }
-
-    // Get the config
-    let config = config.try_deserialize::<AtlasCLIConfig>()?;
-
-    Ok(config)
+    Ok(config_builder.build()?.try_deserialize()?)
 }
 
 #[cfg(test)]

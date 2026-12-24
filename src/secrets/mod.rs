@@ -13,6 +13,7 @@ use crate::{
 // Only the keyring stores encode their values, and WASI has no keyring.
 #[cfg(not(target_os = "wasi"))]
 pub mod encoding;
+pub mod fallback;
 #[cfg(not(target_os = "wasi"))]
 pub mod keyring;
 pub mod legacy;
@@ -52,12 +53,20 @@ pub trait SecretStore: Send + Sync {
 
 /// The keyring of the OS when it is reachable, else the config file. WASI has
 /// no keyring, so there it is always the config file.
+///
+/// Credentials the keyring does not have are still read from the config
+/// file: that is where config version 1 keeps them, and where they stay
+/// when the Go Atlas CLI could not move them to a keyring.
 pub fn get_secret_store() -> Result<Box<dyn SecretStore>, SecretStoreError> {
+    let config_file = LegacySecretStore::new(config_file()?);
     #[cfg(not(target_os = "wasi"))]
-    if let Some(keyring_secret_store) = keyring::KeyringSecretStore::new() {
-        return Ok(Box::new(keyring_secret_store));
+    if let Some(keyring) = keyring::KeyringSecretStore::new() {
+        return Ok(Box::new(fallback::FallbackSecretStore::new(
+            keyring,
+            config_file,
+        )));
     }
-    Ok(Box::new(LegacySecretStore::new(config_file()?)))
+    Ok(Box::new(config_file))
 }
 
 /// A CLI profile name, validated once so every store can rely on it.

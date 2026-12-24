@@ -2,7 +2,7 @@ use std::{fs::File, io::copy};
 use tempfile::NamedTempFile;
 
 use mongodb_atlas_cli::{
-    config::AuthType,
+    config::{self, AuthType},
     secrets::{
         ApiKeys, ProfileName, Secret, SecretStore, ServiceAccount, UserAccount,
         legacy::LegacySecretStore,
@@ -52,6 +52,25 @@ fn legacy_store_get_user_account_legacy_profile() {
         .expect("tokens should be present");
 
     assert_eq!(expected, actual);
+}
+
+#[test]
+fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
+    let path = fixture_path("07-version-1.toml");
+    let expected = Secret::UserAccount(UserAccount::new(
+        "user_account-1234567890".to_string(),
+        "user_account-0987654321".to_string(),
+    ));
+
+    let auth_type = config::load_config_from_file(&path, false, Some("profile_with_user_account"))
+        .expect("should be able to load config file")
+        .auth_type
+        .expect("version 1 tokens stand for an auth type");
+    let actual = LegacySecretStore::new(path)
+        .get(&profile("profile_with_user_account"), auth_type)
+        .expect("should be able to load config file");
+
+    assert_eq!(Some(expected), actual);
 }
 
 #[test]
