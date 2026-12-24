@@ -184,13 +184,13 @@ impl SecretStore for LegacySecretStore {
             return Ok(());
         };
         // Only the secrets: the rest of the profile is not ours to delete.
-        let removed = SecretKey::ALL
-            .into_iter()
-            .filter(|key| profile_table.remove(key.as_str()).is_some())
-            .count();
+        let mut held_a_secret = false;
+        for key in SecretKey::ALL {
+            held_a_secret |= profile_table.remove(key.as_str()).is_some();
+        }
         // Saving re-serialises the whole file and drops its comments and
         // formatting, so only save when this profile held a secret.
-        if removed > 0 {
+        if held_a_secret {
             save_toml_table(&self.path, toml_table)?;
         }
         Ok(())

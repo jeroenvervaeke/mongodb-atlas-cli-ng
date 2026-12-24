@@ -10,7 +10,9 @@ use super::{ProfileName, Secret, SecretKind, SecretStore, SecretStoreError};
 /// kind, `set` then replaces it there too; otherwise `fallback` is not
 /// written. `primary` goes first: when its write fails nothing has changed,
 /// and when the write to `fallback` fails `get` still reads the new secret.
-/// `delete` deletes from `fallback` first, then from `primary`.
+/// `delete` deletes from `fallback` first, then from `primary`: when the
+/// delete from `fallback` fails, `primary` still holds the secret, instead
+/// of `get` reading back the copy that was left in `fallback`.
 ///
 /// The copy in `fallback` is kept in step because a stale one would come
 /// back after a delete, and the Go Atlas CLI would move it over the newer
@@ -40,11 +42,11 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
         let fallback_has_a_copy = self.fallback.get(profile_name, secret.kind())?.is_some();
-        if !fallback_has_a_copy {
-            return self.primary.set(profile_name, secret);
-        }
         self.primary.set(profile_name, secret.clone())?;
-        self.fallback.set(profile_name, secret)
+        if fallback_has_a_copy {
+            self.fallback.set(profile_name, secret)?;
+        }
+        Ok(())
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {

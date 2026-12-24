@@ -96,6 +96,14 @@ mod tests {
     )]
     #[case::half_a_pair("public_api_key = 'a'", None)]
     #[case::no_credentials("org_id = 'a'", None)]
+    #[case::credentials_win_over_a_stored_auth_type(
+        "auth_type = 'service_account'\npublic_api_key = 'a'\nprivate_api_key = 'b'",
+        Some("api_keys")
+    )]
+    #[case::a_stored_auth_type_without_credentials_is_kept(
+        "auth_type = 'api_keys'",
+        Some("api_keys")
+    )]
     fn version_1_gets_its_auth_type_from_the_credentials(
         #[case] profile: &str,
         #[case] expected: Option<&str>,
