@@ -4,7 +4,7 @@
 //! instead of to the file: loading a config never changes it.
 //!
 //! Two things are left out. Moving the credentials to the keyring: they
-//! stay in the file, where `FallbackSecretStore` reads them. And the
+//! stay in the file, where the store of `get_secret_store` reads them. And the
 //! credentials at the top level of the file: the Go Atlas CLI also derives
 //! the auth type from those, here only the profile's own credentials count,
 //! as they are the only ones the secret stores read.
@@ -12,6 +12,7 @@
 use toml::{Table, Value};
 
 use super::version::ConfigVersion;
+use crate::secrets::SecretKey;
 
 const AUTH_TYPE: &str = "auth_type";
 const USER_ACCOUNT: &str = "user_account";
@@ -19,10 +20,19 @@ const USER_ACCOUNT_LEGACY: &str = "user_account_legacy";
 
 /// The auth type of version 2 that each pair of credentials stands for, in
 /// the order the Go Atlas CLI looks for them.
-const AUTH_TYPE_OF_CREDENTIALS: [([&str; 2], &str); 3] = [
-    (["public_api_key", "private_api_key"], "api_keys"),
-    (["access_token", "refresh_token"], USER_ACCOUNT),
-    (["client_id", "client_secret"], "service_account"),
+const AUTH_TYPE_OF_CREDENTIALS: [([SecretKey; 2], &str); 3] = [
+    (
+        [SecretKey::PublicApiKey, SecretKey::PrivateApiKey],
+        "api_keys",
+    ),
+    (
+        [SecretKey::AccessToken, SecretKey::RefreshToken],
+        USER_ACCOUNT,
+    ),
+    (
+        [SecretKey::ClientId, SecretKey::ClientSecret],
+        "service_account",
+    ),
 ];
 
 /// Rewrites `profile`, as written by `version`, to the latest version.
@@ -40,16 +50,12 @@ pub(super) fn to_latest(version: ConfigVersion, profile: &mut Table) {
 fn set_auth_type_from_credentials(profile: &mut Table) {
     let auth_type = AUTH_TYPE_OF_CREDENTIALS
         .into_iter()
-        .find(|(credentials, _)| credentials.iter().all(|key| has_value(profile, key)))
+        .find(|(credentials, _)| credentials.iter().all(|key| key.is_set_in(profile)))
         .map(|(_, auth_type)| auth_type);
 
     if let Some(auth_type) = auth_type {
         profile.insert(AUTH_TYPE.to_string(), auth_type.into());
     }
-}
-
-fn has_value(profile: &Table, key: &str) -> bool {
-    matches!(profile.get(key), Some(Value::String(value)) if !value.is_empty())
 }
 
 /// Version 3 gave `user_account` to the Authorization Code flow. What
@@ -90,6 +96,7 @@ mod tests {
     )]
     #[case::half_a_pair("public_api_key = 'a'", None)]
     #[case::cleared_credential("public_api_key = 'a'\nprivate_api_key = ''", None)]
+    #[case::moved_credential("public_api_key = 'a'\n[private_api_key]", None)]
     #[case::no_credentials("org_id = 'a'", None)]
     fn version_1_gets_its_auth_type_from_the_credentials(
         #[case] profile: &str,
@@ -126,7 +133,7 @@ mod tests {
         let profile = "auth_type = 'user_account'\naccess_token = 'a'\nrefresh_token = 'b'";
 
         assert_eq!(
-            migrated(ConfigVersion::LATEST, profile),
+            migrated(ConfigVersion::V3, profile),
             toml::from_str(profile).unwrap()
         );
     }

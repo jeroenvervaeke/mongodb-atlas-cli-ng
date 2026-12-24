@@ -2034,13 +2034,11 @@ mod tests {
     }
 
     fn layer_from_config(config: &AtlasCLIConfig) -> AuthenticationLayer {
-        let expected = config.auth_type;
         let mut mock_store = MockSecretStore::new();
         mock_store
             .expect_get()
-            .withf(move |profile, kind| {
-                profile == "default"
-                    && Some(*kind) == expected.map(crate::secrets::SecretKind::from)
+            .withf(|profile, kind| {
+                profile == "default" && *kind == crate::secrets::SecretKind::UserAccount
             })
             .times(1)
             .returning(|_, _| Ok(Some(Secret::UserAccount(stored_tokens()))));

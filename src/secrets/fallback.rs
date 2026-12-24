@@ -6,9 +6,13 @@ use super::{ProfileName, Secret, SecretKind, SecretStore, SecretStoreError};
 /// how the Go Atlas CLI finds the credentials of a profile that was never
 /// migrated to the keyring, like every profile of config version 1.
 ///
-/// A secret is written to `primary`. The copy `fallback` holds is replaced
-/// and deleted first: a stale copy would come back after a delete, and the
-/// Go Atlas CLI would move it over the newer one when it migrates.
+/// `set` writes to `primary`. If `fallback` already holds a secret of that
+/// kind, `set` replaces it there first; otherwise `fallback` is not written.
+/// `delete` deletes from `fallback` first, then from `primary`.
+///
+/// The copy in `fallback` is kept in step because a stale one would come
+/// back after a delete, and the Go Atlas CLI would move it over the newer
+/// one when it migrates.
 pub struct FallbackSecretStore<P, F> {
     primary: P,
     fallback: F,
@@ -149,9 +153,21 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_fallback_is_an_error_and_the_primary_is_not_written() {
+    fn a_failing_fallback_read_is_an_error_and_the_primary_is_not_written() {
         let mut store =
             FallbackSecretStore::new(MockSecretStore::new(), store_with(Err(unavailable())));
+
+        assert!(is_unavailable(store.set(&profile(), secret("new"))));
+    }
+
+    #[test]
+    fn a_failing_fallback_write_is_an_error_and_the_primary_is_not_written() {
+        let mut fallback = store_with(Ok(Some(secret("old"))));
+        fallback
+            .expect_set()
+            .times(1)
+            .returning(|_, _| Err(unavailable()));
+        let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
 
         assert!(is_unavailable(store.set(&profile(), secret("new"))));
     }

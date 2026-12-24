@@ -19,7 +19,6 @@ const GLOBAL_ORIGIN: &str = "global";
 /// A parsed config file and the version it was written in.
 ///
 /// No `Debug`: the file can hold credentials.
-#[derive(Clone)]
 pub(super) struct ConfigFile {
     version: ConfigVersion,
     root: Table,

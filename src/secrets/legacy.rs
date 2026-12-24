@@ -184,10 +184,14 @@ impl SecretStore for LegacySecretStore {
             return Ok(());
         };
         // Only the secrets: the rest of the profile is not ours to delete.
-        for key in SecretKey::ALL {
-            profile_table.remove(key.as_str());
+        let removed = SecretKey::ALL
+            .into_iter()
+            .filter(|key| profile_table.remove(key.as_str()).is_some())
+            .count();
+        // A file without secrets is not rewritten.
+        if removed > 0 {
+            save_toml_table(&self.path, toml_table)?;
         }
-        save_toml_table(&self.path, toml_table)?;
         Ok(())
     }
 }
@@ -223,19 +227,14 @@ fn try_get_optional_string(
     table: &mut Table,
     key: SecretKey,
 ) -> Result<Option<&mut String>, SecretStoreError> {
-    let key = key.as_str();
-    let Some(value) = table.get_mut(key) else {
+    if !key.is_set_in(table) {
         return Ok(None);
-    };
+    }
 
-    match value {
-        // The Go Atlas CLI clears a secret by writing an empty string, or an
-        // empty table when it moved the secret to the keyring.
-        Value::String(value) if value.is_empty() => Ok(None),
-        Value::Table(value) if value.is_empty() => Ok(None),
-        Value::String(value) => Ok(Some(value)),
+    match table.get_mut(key.as_str()) {
+        Some(Value::String(value)) => Ok(Some(value)),
         _ => Err(SecretStoreError::InvalidKeyStoreFormat {
-            reason: format!("Key {} is not a string", key),
+            reason: format!("Key {} is not a string", key.as_str()),
         }),
     }
 }
@@ -244,9 +243,7 @@ fn save_toml_table(path: impl AsRef<Path>, table: Table) -> Result<(), SecretSto
     let file_content = toml::to_string(&table).map_err(|e| SecretStoreError::Serialization {
         reason: e.to_string(),
     })?;
-    std::fs::write(path, file_content).map_err(|e| SecretStoreError::KeyStoreUnavailable {
-        reason: e.to_string(),
-    })?;
+    std::fs::write(path, file_content).map_err(unavailable)?;
 
     Ok(())
 }

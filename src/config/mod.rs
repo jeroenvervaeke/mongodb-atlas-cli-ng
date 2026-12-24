@@ -5,7 +5,7 @@ use config::{Config, ConfigError, Environment};
 use file::ConfigFile;
 use serde::Deserialize;
 
-use crate::{https_url::HttpsUrl, path::GetCLICfgFilePathError};
+use crate::{https_url::HttpsUrl, path::GetCLICfgFilePathError, secrets::SecretKind};
 
 pub mod auth_server;
 mod file;
@@ -14,7 +14,7 @@ pub mod session;
 mod version;
 
 pub use file::{ParseConfigFileError, ProfileNotATable, ReadConfigFileError};
-pub use version::{ConfigVersion, InvalidConfigVersion};
+pub use version::InvalidConfigVersion;
 
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
@@ -99,6 +99,16 @@ pub enum AuthType {
     ApiKeys,
     #[serde(rename = "service_account")]
     ServiceAccount,
+}
+
+impl From<AuthType> for SecretKind {
+    fn from(auth_type: AuthType) -> Self {
+        match auth_type {
+            AuthType::ApiKeys => SecretKind::ApiKeys,
+            AuthType::ServiceAccount => SecretKind::ServiceAccount,
+            AuthType::UserAccount | AuthType::UserAccountLegacy => SecretKind::UserAccount,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -213,8 +223,8 @@ pub fn load_config(profile_name: Option<&str>) -> Result<AtlasCLIConfig, LoadCLI
 
 /// Load the config for a given file and profile, optionally loading environment variables
 ///
-/// A file of an older config version is converted to [`ConfigVersion::LATEST`]
-/// in memory. The file itself is left as it is.
+/// A file of an older config version is converted to the latest version in
+/// memory. The file itself is left as it is.
 pub fn load_config_from_file(
     config_file_path: impl AsRef<Path>,
     load_environment_variables: bool,
@@ -272,6 +282,18 @@ mod tests {
             };
             assert_eq!(config.auth_server_issuer().as_str(), expected);
         }
+    }
+
+    #[rstest::rstest]
+    #[case(AuthType::ApiKeys, SecretKind::ApiKeys)]
+    #[case(AuthType::ServiceAccount, SecretKind::ServiceAccount)]
+    #[case(AuthType::UserAccount, SecretKind::UserAccount)]
+    #[case(AuthType::UserAccountLegacy, SecretKind::UserAccount)]
+    fn each_auth_type_reads_its_own_kind_of_secret(
+        #[case] auth_type: AuthType,
+        #[case] expected: SecretKind,
+    ) {
+        assert_eq!(SecretKind::from(auth_type), expected);
     }
 
     #[test]

@@ -1,17 +1,23 @@
 use rstest::rstest;
-use std::{fs::File, io::copy};
+use std::{fs::File, io::copy, path::Path};
 use tempfile::NamedTempFile;
 
 use mongodb_atlas_cli::{
     config,
     secrets::{
-        ApiKeys, ProfileName, Secret, SecretKind, SecretStore, ServiceAccount, UserAccount,
-        legacy::LegacySecretStore,
+        ApiKeys, ProfileName, Secret, SecretKind, SecretStore, SecretStoreError, ServiceAccount,
+        UserAccount, fallback::FallbackSecretStore, legacy::LegacySecretStore,
     },
 };
 
 mod helper;
 use helper::fixture_path;
+
+fn file_with(content: &str) -> NamedTempFile {
+    let file = NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+    file
+}
 
 fn profile(name: &str) -> ProfileName {
     ProfileName::new(name).unwrap()
@@ -90,12 +96,9 @@ fn legacy_store_has_no_secret_without_a_config_file() {
 
 #[test]
 fn legacy_store_delete_removes_the_secrets_and_keeps_the_profile() {
-    let file = NamedTempFile::new().unwrap();
-    std::fs::write(
-        file.path(),
+    let file = file_with(
         "[default]\norg_id = 'org'\npublic_api_key = 'public'\nprivate_api_key = 'private'\n",
-    )
-    .unwrap();
+    );
     let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
 
     legacy_store.delete(&profile("default")).unwrap();
@@ -120,8 +123,7 @@ fn legacy_store_delete_without_a_config_file_does_nothing() {
 #[test]
 fn legacy_store_delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
     let content = "[other]\npublic_api_key = 'public'\n";
-    let file = NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), content).unwrap();
+    let file = file_with(content);
 
     LegacySecretStore::new(file.path().to_path_buf())
         .delete(&profile("default"))
@@ -136,14 +138,40 @@ fn legacy_store_delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_i
 #[case::empty_strings("[default]\naccess_token = ''\nrefresh_token = ''\n")]
 #[case::empty_tables("[default]\n[default.access_token]\n[default.refresh_token]\n")]
 fn legacy_store_has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) {
-    let file = NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), content).unwrap();
+    let file = file_with(content);
 
     let actual = LegacySecretStore::new(file.path().to_path_buf())
         .get(&profile("default"), SecretKind::UserAccount)
         .expect("a cleared secret is not an error");
 
     assert_eq!(None, actual);
+}
+
+#[test]
+fn legacy_store_delete_does_not_rewrite_a_profile_without_secrets() {
+    let content = "# mine\n[default]\norg_id = 'org'\n";
+    let file = file_with(content);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile("default"))
+        .unwrap();
+
+    assert_eq!(content, std::fs::read_to_string(file.path()).unwrap());
+}
+
+#[rstest]
+#[case::integer("[default]\naccess_token = 1\nrefresh_token = 'r'\n")]
+#[case::table("[default]\nrefresh_token = 'r'\n[default.access_token]\nx = 1\n")]
+fn legacy_store_rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
+    let file = file_with(content);
+
+    let result = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile("default"), SecretKind::UserAccount);
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
 }
 
 #[test]
@@ -424,4 +452,83 @@ fn legacy_store_set_new_profile() {
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
+}
+
+// The fallback store with the config file store on both sides: the file
+// store is the only one that needs no keyring.
+
+fn fallback_store(
+    primary: &Path,
+    fallback: &Path,
+) -> FallbackSecretStore<LegacySecretStore, LegacySecretStore> {
+    FallbackSecretStore::new(
+        LegacySecretStore::new(primary.to_path_buf()),
+        LegacySecretStore::new(fallback.to_path_buf()),
+    )
+}
+
+fn content(file: &NamedTempFile) -> String {
+    std::fs::read_to_string(file.path()).unwrap()
+}
+
+#[rstest]
+#[case::api_keys(
+    "public_api_key = 'old'\nprivate_api_key = 'old'",
+    Secret::ApiKeys(ApiKeys::new("old".into(), "old".into())),
+    Secret::ApiKeys(ApiKeys::new("new".into(), "new".into()))
+)]
+#[case::user_account(
+    "access_token = 'old'\nrefresh_token = 'old'",
+    Secret::UserAccount(UserAccount::new("old".into(), "old".into())),
+    Secret::UserAccount(UserAccount::new("new".into(), "new".into()))
+)]
+fn fallback_store_reads_replaces_and_deletes_a_secret_in_the_fallback(
+    #[case] credentials: &str,
+    #[case] old: Secret,
+    #[case] new: Secret,
+) {
+    let kind = old.kind();
+    let primary = file_with("");
+    let fallback = file_with(&format!("[default]\norg_id = 'org'\n{credentials}\n"));
+    let mut store = fallback_store(primary.path(), fallback.path());
+
+    assert_eq!(Some(old), store.get(&profile("default"), kind).unwrap());
+
+    store.set(&profile("default"), new.clone()).unwrap();
+    assert_eq!(
+        Some(new.clone()),
+        store.get(&profile("default"), kind).unwrap()
+    );
+    assert_eq!(
+        Some(new),
+        LegacySecretStore::new(fallback.path().to_path_buf())
+            .get(&profile("default"), kind)
+            .unwrap()
+    );
+
+    store.delete(&profile("default")).unwrap();
+    assert_eq!(None, store.get(&profile("default"), kind).unwrap());
+    assert_eq!("[default]\norg_id = \"org\"\n", content(&fallback));
+}
+
+/// A fallback the Go Atlas CLI cleared holds no copy to keep in step.
+#[rstest]
+#[case::no_credentials("[default]\norg_id = 'org'\n")]
+#[case::logged_out("[default]\npublic_api_key = ''\nprivate_api_key = ''\n")]
+#[case::moved_to_the_keyring("[default]\n[default.public_api_key]\n[default.private_api_key]\n")]
+fn fallback_store_does_not_write_a_secret_the_fallback_does_not_hold(
+    #[case] fallback_content: &str,
+) {
+    let new = Secret::ApiKeys(ApiKeys::new("new".into(), "new".into()));
+    let primary = file_with("");
+    let fallback = file_with(fallback_content);
+    let mut store = fallback_store(primary.path(), fallback.path());
+
+    store.set(&profile("default"), new.clone()).unwrap();
+
+    assert_eq!(fallback_content, content(&fallback));
+    assert_eq!(
+        Some(new),
+        store.get(&profile("default"), SecretKind::ApiKeys).unwrap()
+    );
 }

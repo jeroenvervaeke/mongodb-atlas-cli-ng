@@ -5,6 +5,12 @@ use rstest::rstest;
 mod helper;
 use helper::fixture_path;
 
+fn file_with(content: &str) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+    file
+}
+
 #[test]
 fn minimal_config() {
     let expected = config::AtlasCLIConfig::default();
@@ -219,8 +225,7 @@ fn an_older_version_loads_its_profile_and_global_properties(
 #[test]
 fn loading_an_older_version_leaves_the_file_as_it_is() {
     let fixture = std::fs::read_to_string(fixture_path("07-version-1.toml")).unwrap();
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), &fixture).unwrap();
+    let file = file_with(&fixture);
 
     config::load_config_from_file(file.path(), false, Some("profile_with_user_account"))
         .expect("should be able to load config file");
@@ -230,7 +235,7 @@ fn loading_an_older_version_leaves_the_file_as_it_is() {
 
 #[test]
 fn an_empty_file_is_an_empty_version_1_config() {
-    let file = tempfile::NamedTempFile::new().unwrap();
+    let file = file_with("");
 
     let actual = config::load_config_from_file(file.path(), false, None)
         .expect("should be able to load config file");
@@ -267,5 +272,31 @@ fn a_missing_file_is_an_error() {
         Err(config::LoadCLIConfigError::FailedToReadConfigFile(
             config::ReadConfigFileError::ReadFile(..)
         ))
+    ));
+}
+
+#[test]
+fn rejects_a_file_that_is_not_toml() {
+    let file = file_with("version = ");
+
+    let result = config::load_config_from_file(file.path(), false, None);
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::FailedToReadConfigFile(
+            config::ReadConfigFileError::Parse(config::ParseConfigFileError::InvalidToml(_))
+        ))
+    ));
+}
+
+#[test]
+fn rejects_a_profile_that_is_not_a_table() {
+    let file = file_with("default = 'cloud'");
+
+    let result = config::load_config_from_file(file.path(), false, None);
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::InvalidProfile(_))
     ));
 }

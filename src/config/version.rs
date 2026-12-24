@@ -1,12 +1,11 @@
-use std::fmt;
-
 use toml::Value;
 
 /// A version of the config file format this library can read.
 ///
-/// Older versions are converted to the latest one when the file is loaded.
+/// Older versions are converted to the latest one, the `MaxSupportedVersion`
+/// of atlas-cli-core, when the file is loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ConfigVersion {
+pub(super) enum ConfigVersion {
     /// No `auth_type`: the auth type follows from the credentials stored in
     /// the profile. The Go Atlas CLI wrote these files without a `version`.
     V1,
@@ -18,18 +17,6 @@ pub enum ConfigVersion {
 }
 
 impl ConfigVersion {
-    /// The newest version, the `MaxSupportedVersion` of atlas-cli-core. Every
-    /// older file is converted to it when it is loaded.
-    pub const LATEST: Self = Self::V3;
-
-    fn number(self) -> i64 {
-        match self {
-            Self::V1 => 1,
-            Self::V2 => 2,
-            Self::V3 => 3,
-        }
-    }
-
     /// Reads the `version` property of a config file.
     ///
     /// Like the Go Atlas CLI, a file without a version (or with an empty
@@ -41,12 +28,6 @@ impl ConfigVersion {
             Some(Value::Integer(version)) => Self::try_from(*version),
             Some(other) => Err(InvalidConfigVersion::NotAnInteger(other.type_str())),
         }
-    }
-}
-
-impl fmt::Display for ConfigVersion {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.number().fmt(f)
     }
 }
 
@@ -65,10 +46,7 @@ impl TryFrom<i64> for ConfigVersion {
 
 #[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvalidConfigVersion {
-    #[error(
-        "config version {0} is not supported, this library reads versions 1 to {latest}",
-        latest = ConfigVersion::LATEST
-    )]
+    #[error("config version {0} is not supported, this library reads versions 1 to 3")]
     Unsupported(i64),
 
     #[error("the config version must be an integer, found a {0}")]
@@ -102,15 +80,5 @@ mod tests {
     #[case::float(Value::Float(3.0), InvalidConfigVersion::NotAnInteger("float"))]
     fn rejects_unknown_versions(#[case] property: Value, #[case] expected: InvalidConfigVersion) {
         assert_eq!(ConfigVersion::from_property(Some(&property)), Err(expected));
-    }
-
-    #[test]
-    fn the_latest_version_is_the_highest_one() {
-        let next = ConfigVersion::LATEST.number() + 1;
-
-        assert_eq!(
-            ConfigVersion::try_from(next),
-            Err(InvalidConfigVersion::Unsupported(next))
-        );
     }
 }

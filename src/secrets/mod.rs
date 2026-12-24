@@ -4,8 +4,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use toml::{Table, Value};
+
 use crate::{
-    config::AuthType,
     path::{GetCLICfgFilePathError, config_file},
     secrets::legacy::LegacySecretStore,
 };
@@ -147,6 +148,19 @@ impl SecretKey {
         SecretKey::ServiceAccountTokenExpiresAt,
     ];
 
+    /// Whether a profile of the config file holds a value for this key.
+    ///
+    /// The Go Atlas CLI clears a secret by writing an empty string, or an
+    /// empty table when it moved the secret to the keyring.
+    pub(crate) fn is_set_in(self, profile: &Table) -> bool {
+        match profile.get(self.as_str()) {
+            None => false,
+            Some(Value::String(value)) => !value.is_empty(),
+            Some(Value::Table(value)) => !value.is_empty(),
+            Some(_) => true,
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             SecretKey::AccessToken => "access_token",
@@ -221,16 +235,6 @@ pub enum SecretKind {
     ServiceAccount,
     /// The tokens of both user account auth types.
     UserAccount,
-}
-
-impl From<AuthType> for SecretKind {
-    fn from(auth_type: AuthType) -> Self {
-        match auth_type {
-            AuthType::ApiKeys => SecretKind::ApiKeys,
-            AuthType::ServiceAccount => SecretKind::ServiceAccount,
-            AuthType::UserAccount | AuthType::UserAccountLegacy => SecretKind::UserAccount,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
