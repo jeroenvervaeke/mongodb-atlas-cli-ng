@@ -1,0 +1,2 @@
+# Mapped to /config for the tests in tests/wasi.rs, which write the config file here.
+/atlascli/

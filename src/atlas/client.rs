@@ -1,9 +1,4 @@
-use bytes::Bytes;
 use http::{HeaderValue, header::USER_AGENT};
-use http_body_util::Full;
-use hyper_rustls::HttpsConnector;
-use hyper_util::client::legacy::{Client, connect::HttpConnector};
-use hyper_util::rt::TokioExecutor;
 use tower::{ServiceBuilder, ServiceExt};
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
@@ -12,6 +7,7 @@ use super::layer::{OperationError, OperationLayer};
 use crate::client::AuthenticationLayer;
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, SecretStore};
+use crate::transport::{HttpClient, http_client};
 
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
@@ -43,7 +39,7 @@ pub enum AtlasClientError {
 /// - [`AtlasClient::from_defaults`] — everything auto-detected using the `"default"` profile.
 pub struct AtlasClient {
     config: AtlasCLIConfig,
-    http_client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    http_client: HttpClient,
     auth_layer: AuthenticationLayer,
 }
 
@@ -103,18 +99,9 @@ impl AtlasClient {
     }
 
     fn build(config: AtlasCLIConfig, auth_layer: AuthenticationLayer) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
-        let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_webpki_roots()
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let http_client = Client::builder(TokioExecutor::new()).build(https_connector);
-
         Self {
             config,
-            http_client,
+            http_client: http_client(),
             auth_layer,
         }
     }
