@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.1] - 2026-12-24
+
+### 🚀 Features
+
+- *(wasi)* Support wasm32-wasip3 behind a `wasi` feature ([#78](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/78))
+
 ## [0.4.0] - 2026-11-18
 
 ### 🚀 Features
