@@ -1,7 +1,9 @@
 //! Converts the profile of an older config file to the latest format.
 //!
 //! These are the migrations of the Go Atlas CLI, applied to what was read
-//! instead of to the file: loading a config never changes it.
+//! instead of to the file: loading a config never changes it. The one thing
+//! left out is moving the credentials to the keyring: they stay in the file,
+//! where `FallbackSecretStore` reads them.
 
 use toml::{Table, Value};
 

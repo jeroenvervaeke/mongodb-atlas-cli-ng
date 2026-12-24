@@ -105,7 +105,9 @@ impl Source for Properties {
                     toml::Value::Integer(i) => ValueKind::I64(*i),
                     toml::Value::Float(f) => ValueKind::Float(*f),
                     toml::Value::Boolean(b) => ValueKind::Boolean(*b),
-                    // Unsupported by the CLI
+                    // The CLI has no array or datetime properties. A table is a
+                    // profile: it is not a property of the table it is in, which
+                    // is what keeps the profiles out of `global`.
                     toml::Value::Array(_) | toml::Value::Datetime(_) | toml::Value::Table(_) => {
                         return None;
                     }

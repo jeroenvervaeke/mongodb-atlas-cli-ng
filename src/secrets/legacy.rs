@@ -28,6 +28,10 @@ impl SecretStore for LegacySecretStore {
         profile_name: &ProfileName,
         auth_type: AuthType,
     ) -> Result<Option<Secret>, SecretStoreError> {
+        // Without a config file there is no profile, so no secret either.
+        if !self.path.exists() {
+            return Ok(None);
+        }
         let mut toml_table = get_toml_table(&self.path)?;
         let Some(profile_table) = toml_table.remove(profile_name.as_str()) else {
             return Ok(None);
@@ -178,7 +182,13 @@ impl SecretStore for LegacySecretStore {
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
         let mut toml_table = get_toml_table(&self.path)?;
-        toml_table.remove(profile_name.as_str());
+        let Some(Value::Table(profile_table)) = toml_table.get_mut(profile_name.as_str()) else {
+            return Ok(());
+        };
+        // Only the secrets: the rest of the profile is not ours to delete.
+        for key in SecretKey::ALL {
+            profile_table.remove(key.as_str());
+        }
         save_toml_table(&self.path, toml_table)?;
         Ok(())
     }

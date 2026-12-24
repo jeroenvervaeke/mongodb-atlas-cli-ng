@@ -173,68 +173,46 @@ fn all_options_config_profile_with_service_account() {
 }
 
 #[rstest]
-#[case::version_1("07-version-1.toml")]
-#[case::version_2("08-version-2.toml")]
-fn older_versions_load_as_the_latest_auth_types(#[case] fixture: &str) {
-    for (profile, expected) in [
-        ("profile_with_api_keys", Some(config::AuthType::ApiKeys)),
-        (
-            "profile_with_user_account",
-            Some(config::AuthType::UserAccountLegacy),
-        ),
-        (
-            "profile_with_service_account",
-            Some(config::AuthType::ServiceAccount),
-        ),
-        ("profile_without_credentials", None),
-    ] {
-        let actual = config::load_config_from_file(fixture_path(fixture), false, Some(profile))
+#[case("profile_with_api_keys", Some(config::AuthType::ApiKeys))]
+#[case("profile_with_user_account", Some(config::AuthType::UserAccountLegacy))]
+#[case("profile_with_service_account", Some(config::AuthType::ServiceAccount))]
+#[case("profile_without_credentials", None)]
+fn older_versions_load_as_the_latest_auth_types(
+    #[values("07-version-1.toml", "08-version-2.toml")] fixture: &str,
+    #[case] profile: &str,
+    #[case] expected: Option<config::AuthType>,
+) {
+    let actual = config::load_config_from_file(fixture_path(fixture), false, Some(profile))
+        .expect("should be able to load config file");
+
+    assert_eq!(expected, actual.auth_type);
+}
+
+#[rstest]
+#[case::version_1(
+    "07-version-1.toml",
+    config::AtlasCLIConfig { skip_update_check: Some(true), ..Default::default() }
+)]
+#[case::version_2(
+    "08-version-2.toml",
+    config::AtlasCLIConfig { telemetry_enabled: Some(false), ..Default::default() }
+)]
+fn an_older_version_loads_its_profile_and_global_properties(
+    #[case] fixture: &str,
+    #[case] global_properties: config::AtlasCLIConfig,
+) {
+    let expected = config::AtlasCLIConfig {
+        auth_type: Some(config::AuthType::ApiKeys),
+        org_id: Some("689eeba6559f4608e426b000".to_string()),
+        project_id: Some("689eebca5ebb720663a2d123".to_string()),
+        service: Some(config::Service::Cloud),
+        output: Some(config::OutputFormat::Json),
+        ..global_properties
+    };
+
+    let actual =
+        config::load_config_from_file(fixture_path(fixture), false, Some("profile_with_api_keys"))
             .expect("should be able to load config file");
-
-        assert_eq!(expected, actual.auth_type, "{profile}");
-    }
-}
-
-#[test]
-fn version_1_profile_config() {
-    let expected = config::AtlasCLIConfig {
-        skip_update_check: Some(true),
-        auth_type: Some(config::AuthType::ApiKeys),
-        org_id: Some("689eeba6559f4608e426b000".to_string()),
-        project_id: Some("689eebca5ebb720663a2d123".to_string()),
-        service: Some(config::Service::Cloud),
-        output: Some(config::OutputFormat::Json),
-        ..Default::default()
-    };
-
-    let actual = config::load_config_from_file(
-        fixture_path("07-version-1.toml"),
-        false,
-        Some("profile_with_api_keys"),
-    )
-    .expect("should be able to load config file");
-
-    assert_eq!(expected, actual);
-}
-
-#[test]
-fn version_2_profile_config() {
-    let expected = config::AtlasCLIConfig {
-        telemetry_enabled: Some(false),
-        auth_type: Some(config::AuthType::ApiKeys),
-        org_id: Some("689eeba6559f4608e426b000".to_string()),
-        project_id: Some("689eebca5ebb720663a2d123".to_string()),
-        service: Some(config::Service::Cloud),
-        output: Some(config::OutputFormat::Json),
-        ..Default::default()
-    };
-
-    let actual = config::load_config_from_file(
-        fixture_path("08-version-2.toml"),
-        false,
-        Some("profile_with_api_keys"),
-    )
-    .expect("should be able to load config file");
 
     assert_eq!(expected, actual);
 }

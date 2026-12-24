@@ -18,7 +18,8 @@ pub enum ConfigVersion {
 }
 
 impl ConfigVersion {
-    /// The version of atlas-cli-core this library is compatible with.
+    /// The newest version, the `MaxSupportedVersion` of atlas-cli-core. Every
+    /// older file is converted to it when it is loaded.
     pub const LATEST: Self = Self::V3;
 
     fn number(self) -> i64 {
@@ -53,10 +54,12 @@ impl TryFrom<i64> for ConfigVersion {
     type Error = InvalidConfigVersion;
 
     fn try_from(version: i64) -> Result<Self, Self::Error> {
-        [Self::V1, Self::V2, Self::V3]
-            .into_iter()
-            .find(|known| known.number() == version)
-            .ok_or(InvalidConfigVersion::Unsupported(version))
+        match version {
+            1 => Ok(Self::V1),
+            2 => Ok(Self::V2),
+            3 => Ok(Self::V3),
+            other => Err(InvalidConfigVersion::Unsupported(other)),
+        }
     }
 }
 
@@ -103,9 +106,11 @@ mod tests {
 
     #[test]
     fn the_latest_version_is_the_highest_one() {
+        let next = ConfigVersion::LATEST.number() + 1;
+
         assert_eq!(
-            ConfigVersion::try_from(ConfigVersion::LATEST.number() + 1),
-            Err(InvalidConfigVersion::Unsupported(4))
+            ConfigVersion::try_from(next),
+            Err(InvalidConfigVersion::Unsupported(next))
         );
     }
 }

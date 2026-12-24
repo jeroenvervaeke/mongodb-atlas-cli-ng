@@ -74,6 +74,35 @@ fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
 }
 
 #[test]
+fn legacy_store_has_no_secret_without_a_config_file() {
+    let legacy_store = LegacySecretStore::new(fixture_path("does-not-exist.toml"));
+
+    let actual = legacy_store
+        .get(&profile("default"), AuthType::ApiKeys)
+        .expect("a missing file is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
+fn legacy_store_delete_removes_the_secrets_and_keeps_the_profile() {
+    let file = NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        "[default]\norg_id = 'org'\npublic_api_key = 'public'\nprivate_api_key = 'private'\n",
+    )
+    .unwrap();
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+
+    legacy_store.delete(&profile("default")).unwrap();
+
+    assert_eq!(
+        "[default]\norg_id = \"org\"\n",
+        std::fs::read_to_string(file.path()).unwrap()
+    );
+}
+
+#[test]
 fn legacy_store_get_api_keys_profile() {
     let expected = Secret::ApiKeys(ApiKeys::new(
         "api_keys-1234567890".to_string(),
