@@ -1,16 +1,14 @@
 use std::{
     fs::read_to_string,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use toml::{Table, Value};
 
-use crate::{
-    config::AuthType,
-    secrets::{ApiKeys, ServiceAccount, UserAccount},
-};
+use crate::secrets::{ApiKeys, ServiceAccount, UserAccount};
 
-use super::{ProfileName, Secret, SecretKey, SecretStore, SecretStoreError};
+use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
 
 pub struct LegacySecretStore {
     path: PathBuf,
@@ -26,13 +24,11 @@ impl SecretStore for LegacySecretStore {
     fn get(
         &self,
         profile_name: &ProfileName,
-        auth_type: AuthType,
+        kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError> {
-        // Without a config file there is no profile, so no secret either.
-        if !self.path.exists() {
+        let Some(mut toml_table) = find_toml_table(&self.path)? else {
             return Ok(None);
-        }
-        let mut toml_table = get_toml_table(&self.path)?;
+        };
         let Some(profile_table) = toml_table.remove(profile_name.as_str()) else {
             return Ok(None);
         };
@@ -40,8 +36,8 @@ impl SecretStore for LegacySecretStore {
             return Ok(None);
         };
 
-        Ok(Some(match auth_type {
-            AuthType::ApiKeys => {
+        Ok(Some(match kind {
+            SecretKind::ApiKeys => {
                 let Some(public_api_key) =
                     try_get_optional_string(&mut profile_table, SecretKey::PublicApiKey)?
                         .map(|s| s.to_string())
@@ -58,7 +54,7 @@ impl SecretStore for LegacySecretStore {
 
                 Secret::ApiKeys(ApiKeys::new(public_api_key, private_api_key))
             }
-            AuthType::ServiceAccount => {
+            SecretKind::ServiceAccount => {
                 let Some(client_id) =
                     try_get_optional_string(&mut profile_table, SecretKey::ClientId)?
                         .map(|s| s.to_string())
@@ -92,7 +88,7 @@ impl SecretStore for LegacySecretStore {
                     token_expires_at,
                 })
             }
-            AuthType::UserAccount | AuthType::UserAccountLegacy => {
+            SecretKind::UserAccount => {
                 let Some(access_token) =
                     try_get_optional_string(&mut profile_table, SecretKey::AccessToken)?
                         .map(|s| s.to_string())
@@ -181,7 +177,9 @@ impl SecretStore for LegacySecretStore {
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
-        let mut toml_table = get_toml_table(&self.path)?;
+        let Some(mut toml_table) = find_toml_table(&self.path)? else {
+            return Ok(());
+        };
         let Some(Value::Table(profile_table)) = toml_table.get_mut(profile_name.as_str()) else {
             return Ok(());
         };
@@ -195,15 +193,30 @@ impl SecretStore for LegacySecretStore {
 }
 
 fn get_toml_table(path: impl AsRef<Path>) -> Result<Table, SecretStoreError> {
-    let file_content = read_to_string(path).map_err(|e| SecretStoreError::KeyStoreUnavailable {
-        reason: e.to_string(),
-    })?;
-    let toml: Table =
-        toml::from_str(&file_content).map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
-            reason: e.to_string(),
-        })?;
+    let file_content = read_to_string(path).map_err(unavailable)?;
+    parse_toml_table(&file_content)
+}
 
-    Ok(toml)
+/// Like [`get_toml_table`], with `None` for a file that does not exist: it
+/// holds no secrets.
+fn find_toml_table(path: &Path) -> Result<Option<Table>, SecretStoreError> {
+    match read_to_string(path) {
+        Ok(file_content) => parse_toml_table(&file_content).map(Some),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(unavailable(e)),
+    }
+}
+
+fn unavailable(error: std::io::Error) -> SecretStoreError {
+    SecretStoreError::KeyStoreUnavailable {
+        reason: error.to_string(),
+    }
+}
+
+fn parse_toml_table(file_content: &str) -> Result<Table, SecretStoreError> {
+    toml::from_str(file_content).map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
+        reason: e.to_string(),
+    })
 }
 
 fn try_get_optional_string(
@@ -215,15 +228,16 @@ fn try_get_optional_string(
         return Ok(None);
     };
 
-    // Convert the value to a string
-    let Value::String(value) = value else {
-        return Err(SecretStoreError::InvalidKeyStoreFormat {
+    match value {
+        // The Go Atlas CLI clears a secret by writing an empty string, or an
+        // empty table when it moved the secret to the keyring.
+        Value::String(value) if value.is_empty() => Ok(None),
+        Value::Table(value) if value.is_empty() => Ok(None),
+        Value::String(value) => Ok(Some(value)),
+        _ => Err(SecretStoreError::InvalidKeyStoreFormat {
             reason: format!("Key {} is not a string", key),
-        });
-    };
-
-    // Return the value
-    Ok(Some(value))
+        }),
+    }
 }
 
 fn save_toml_table(path: impl AsRef<Path>, table: Table) -> Result<(), SecretStoreError> {

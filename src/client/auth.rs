@@ -666,7 +666,7 @@ impl AuthenticationLayer {
         let auth_type = config.auth_type.ok_or(FromConfigError::MissingAuthType)?;
 
         let secret = secret_store
-            .get(&profile_name, auth_type)?
+            .get(&profile_name, auth_type.into())?
             .ok_or(FromConfigError::SecretNotFound)?;
 
         let base_url = config.base_url();
@@ -2038,7 +2038,10 @@ mod tests {
         let mut mock_store = MockSecretStore::new();
         mock_store
             .expect_get()
-            .withf(move |profile, auth_type| profile == "default" && Some(*auth_type) == expected)
+            .withf(move |profile, kind| {
+                profile == "default"
+                    && Some(*kind) == expected.map(crate::secrets::SecretKind::from)
+            })
             .times(1)
             .returning(|_, _| Ok(Some(Secret::UserAccount(stored_tokens()))));
 

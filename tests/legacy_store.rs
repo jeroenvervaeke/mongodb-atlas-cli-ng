@@ -1,10 +1,11 @@
+use rstest::rstest;
 use std::{fs::File, io::copy};
 use tempfile::NamedTempFile;
 
 use mongodb_atlas_cli::{
-    config::{self, AuthType},
+    config,
     secrets::{
-        ApiKeys, ProfileName, Secret, SecretStore, ServiceAccount, UserAccount,
+        ApiKeys, ProfileName, Secret, SecretKind, SecretStore, ServiceAccount, UserAccount,
         legacy::LegacySecretStore,
     },
 };
@@ -26,7 +27,10 @@ fn legacy_store_get_user_account_profile() {
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
 
     let actual = legacy_store
-        .get(&profile("profile_with_user_account"), AuthType::UserAccount)
+        .get(
+            &profile("profile_with_user_account"),
+            SecretKind::UserAccount,
+        )
         .expect("should be able to load config file")
         .expect("tokens should be present");
 
@@ -46,7 +50,7 @@ fn legacy_store_get_user_account_legacy_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_user_account_legacy"),
-            AuthType::UserAccountLegacy,
+            SecretKind::UserAccount,
         )
         .expect("should be able to load config file")
         .expect("tokens should be present");
@@ -67,7 +71,7 @@ fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
         .auth_type
         .expect("version 1 tokens stand for an auth type");
     let actual = LegacySecretStore::new(path)
-        .get(&profile("profile_with_user_account"), auth_type)
+        .get(&profile("profile_with_user_account"), auth_type.into())
         .expect("should be able to load config file");
 
     assert_eq!(Some(expected), actual);
@@ -78,7 +82,7 @@ fn legacy_store_has_no_secret_without_a_config_file() {
     let legacy_store = LegacySecretStore::new(fixture_path("does-not-exist.toml"));
 
     let actual = legacy_store
-        .get(&profile("default"), AuthType::ApiKeys)
+        .get(&profile("default"), SecretKind::ApiKeys)
         .expect("a missing file is not an error");
 
     assert_eq!(None, actual);
@@ -103,6 +107,46 @@ fn legacy_store_delete_removes_the_secrets_and_keeps_the_profile() {
 }
 
 #[test]
+fn legacy_store_delete_without_a_config_file_does_nothing() {
+    let path = fixture_path("does-not-exist.toml");
+
+    LegacySecretStore::new(path.clone())
+        .delete(&profile("default"))
+        .expect("a missing file is not an error");
+
+    assert!(!path.exists());
+}
+
+#[test]
+fn legacy_store_delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
+    let content = "[other]\npublic_api_key = 'public'\n";
+    let file = NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile("default"))
+        .unwrap();
+
+    assert_eq!(content, std::fs::read_to_string(file.path()).unwrap());
+}
+
+/// The Go Atlas CLI leaves an empty string after a logout and an empty table
+/// after it moved the secret to the keyring.
+#[rstest]
+#[case::empty_strings("[default]\naccess_token = ''\nrefresh_token = ''\n")]
+#[case::empty_tables("[default]\n[default.access_token]\n[default.refresh_token]\n")]
+fn legacy_store_has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) {
+    let file = NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+
+    let actual = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile("default"), SecretKind::UserAccount)
+        .expect("a cleared secret is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
 fn legacy_store_get_api_keys_profile() {
     let expected = Secret::ApiKeys(ApiKeys::new(
         "api_keys-1234567890".to_string(),
@@ -112,7 +156,7 @@ fn legacy_store_get_api_keys_profile() {
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
 
     let actual = legacy_store
-        .get(&profile("profile_with_api_keys"), AuthType::ApiKeys)
+        .get(&profile("profile_with_api_keys"), SecretKind::ApiKeys)
         .expect("should be able to load config file")
         .expect("api keys should be present");
 
@@ -132,7 +176,7 @@ fn legacy_store_get_service_account_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_service_account"),
-            AuthType::ServiceAccount,
+            SecretKind::ServiceAccount,
         )
         .expect("should be able to load config file")
         .expect("service account should be present");
@@ -147,7 +191,7 @@ fn legacy_store_get_profile_not_found() {
 
     assert!(
         legacy_store
-            .get(&profile("profile_not_found"), AuthType::UserAccount)
+            .get(&profile("profile_not_found"), SecretKind::UserAccount)
             .expect("should be able to load config file")
             .is_none()
     );
@@ -200,7 +244,10 @@ fn legacy_store_update_user_account_profile() {
     ));
 
     let actual = legacy_store
-        .get(&profile("profile_with_user_account"), AuthType::UserAccount)
+        .get(
+            &profile("profile_with_user_account"),
+            SecretKind::UserAccount,
+        )
         .expect("should be able to load config file")
         .expect("user account should be present");
 
@@ -255,7 +302,7 @@ fn legacy_store_update_api_keys_profile() {
     ));
 
     let actual = legacy_store
-        .get(&profile("profile_with_api_keys"), AuthType::ApiKeys)
+        .get(&profile("profile_with_api_keys"), SecretKind::ApiKeys)
         .expect("should be able to load config file")
         .expect("api keys should be present");
 
@@ -312,7 +359,7 @@ fn legacy_store_update_service_account_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_service_account"),
-            AuthType::ServiceAccount,
+            SecretKind::ServiceAccount,
         )
         .expect("should be able to load config file")
         .expect("service account should be present");
@@ -370,7 +417,7 @@ fn legacy_store_set_new_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_inserted_user_account"),
-            AuthType::UserAccount,
+            SecretKind::UserAccount,
         )
         .expect("should be able to load config file")
         .expect("new user account should be present");

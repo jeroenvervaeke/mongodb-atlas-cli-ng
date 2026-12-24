@@ -45,7 +45,7 @@ pub trait SecretStore: Send + Sync {
     fn get(
         &self,
         profile_name: &ProfileName,
-        auth_type: AuthType,
+        kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError>;
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError>;
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError>;
@@ -202,6 +202,35 @@ pub enum Secret {
     ApiKeys(ApiKeys),
     ServiceAccount(ServiceAccount),
     UserAccount(UserAccount),
+}
+
+impl Secret {
+    pub fn kind(&self) -> SecretKind {
+        match self {
+            Secret::ApiKeys(_) => SecretKind::ApiKeys,
+            Secret::ServiceAccount(_) => SecretKind::ServiceAccount,
+            Secret::UserAccount(_) => SecretKind::UserAccount,
+        }
+    }
+}
+
+/// Which [`Secret`] a profile authenticates with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKind {
+    ApiKeys,
+    ServiceAccount,
+    /// The tokens of both user account auth types.
+    UserAccount,
+}
+
+impl From<AuthType> for SecretKind {
+    fn from(auth_type: AuthType) -> Self {
+        match auth_type {
+            AuthType::ApiKeys => SecretKind::ApiKeys,
+            AuthType::ServiceAccount => SecretKind::ServiceAccount,
+            AuthType::UserAccount | AuthType::UserAccountLegacy => SecretKind::UserAccount,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]

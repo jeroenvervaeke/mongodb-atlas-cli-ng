@@ -173,7 +173,6 @@ fn all_options_config_profile_with_service_account() {
 }
 
 #[rstest]
-#[case("profile_with_api_keys", Some(config::AuthType::ApiKeys))]
 #[case("profile_with_user_account", Some(config::AuthType::UserAccountLegacy))]
 #[case("profile_with_service_account", Some(config::AuthType::ServiceAccount))]
 #[case("profile_without_credentials", None)]

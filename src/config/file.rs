@@ -1,6 +1,9 @@
 //! Reads a config file of any supported version.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use config::{ConfigError, Map, Source, Value, ValueKind};
 use toml::Table;
@@ -14,7 +17,9 @@ const VERSION: &str = "version";
 const GLOBAL_ORIGIN: &str = "global";
 
 /// A parsed config file and the version it was written in.
-#[derive(Clone, Debug)]
+///
+/// No `Debug`: the file can hold credentials.
+#[derive(Clone)]
 pub(super) struct ConfigFile {
     version: ConfigVersion,
     root: Table,
@@ -55,9 +60,16 @@ impl ConfigFile {
         Ok(Self { version, root })
     }
 
-    /// The properties that apply to every profile.
+    /// The properties that apply to every profile: everything at the top
+    /// level that is not a profile.
     pub(super) fn global(&self) -> Properties {
-        Properties::new(GLOBAL_ORIGIN, self.root.clone())
+        let global = self
+            .root
+            .iter()
+            .filter(|(_, value)| !value.is_table())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        Properties::new(GLOBAL_ORIGIN, global)
     }
 
     /// The properties of one profile, in the latest format. A profile that
@@ -75,7 +87,7 @@ impl ConfigFile {
 
 /// The properties of one table of a config file, as a source of the
 /// `config` crate.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Properties {
     origin: String,
     table: Table,
@@ -87,6 +99,16 @@ impl Properties {
             origin: origin.to_string(),
             table,
         }
+    }
+}
+
+/// Only the names: a profile can hold credentials.
+impl fmt::Debug for Properties {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Properties")
+            .field("origin", &self.origin)
+            .field("keys", &self.table.keys().collect::<Vec<_>>())
+            .finish()
     }
 }
 
@@ -105,9 +127,7 @@ impl Source for Properties {
                     toml::Value::Integer(i) => ValueKind::I64(*i),
                     toml::Value::Float(f) => ValueKind::Float(*f),
                     toml::Value::Boolean(b) => ValueKind::Boolean(*b),
-                    // The CLI has no array or datetime properties. A table is a
-                    // profile: it is not a property of the table it is in, which
-                    // is what keeps the profiles out of `global`.
+                    // Unsupported by the CLI
                     toml::Value::Array(_) | toml::Value::Datetime(_) | toml::Value::Table(_) => {
                         return None;
                     }
@@ -169,6 +189,16 @@ mod tests {
             file.profile("default").unwrap_err(),
             ProfileNotATable("default".to_string())
         );
+    }
+
+    #[test]
+    fn debug_output_leaves_out_the_values() {
+        let file = ConfigFile::parse("[default]\nprivate_api_key = 'S3CR3T'").unwrap();
+
+        let debug = format!("{:?}", file.profile("default").unwrap());
+
+        assert!(debug.contains("private_api_key"), "{debug}");
+        assert!(!debug.contains("S3CR3T"), "{debug}");
     }
 
     #[test]

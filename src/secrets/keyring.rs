@@ -1,13 +1,10 @@
 use tracing::warn;
 
 use super::{
-    ApiKeys, ProfileName, Secret, SecretKey, SecretStore, SecretStoreError, ServiceAccount,
-    UserAccount,
+    ApiKeys, ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError,
+    ServiceAccount, UserAccount,
 };
-use crate::{
-    config::AuthType,
-    secrets::encoding::{decode_password, encode_password},
-};
+use crate::secrets::encoding::{decode_password, encode_password};
 
 // Also compiled under `test` so its pure parsing/quoting tests run on every OS.
 #[cfg(any(target_os = "macos", test))]
@@ -102,22 +99,22 @@ impl SecretStore for KeyringSecretStore {
     fn get(
         &self,
         profile_name: &ProfileName,
-        auth_type: AuthType,
+        kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError> {
-        Ok(match auth_type {
-            AuthType::UserAccount | AuthType::UserAccountLegacy => get_base_secret(
+        Ok(match kind {
+            SecretKind::UserAccount => get_base_secret(
                 profile_name,
                 SecretKey::AccessToken,
                 SecretKey::RefreshToken,
                 UserAccount::new,
             )?,
-            AuthType::ApiKeys => get_base_secret(
+            SecretKind::ApiKeys => get_base_secret(
                 profile_name,
                 SecretKey::PublicApiKey,
                 SecretKey::PrivateApiKey,
                 ApiKeys::new,
             )?,
-            AuthType::ServiceAccount => {
+            SecretKind::ServiceAccount => {
                 let Some(client_id) = get_keyring_value(profile_name, SecretKey::ClientId)? else {
                     return Ok(None);
                 };

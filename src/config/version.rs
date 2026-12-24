@@ -7,8 +7,8 @@ use toml::Value;
 /// Older versions are converted to the latest one when the file is loaded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ConfigVersion {
-    /// No `version` key and no `auth_type`: the auth type follows from the
-    /// credentials stored in the profile.
+    /// No `auth_type`: the auth type follows from the credentials stored in
+    /// the profile. The Go Atlas CLI wrote these files without a `version`.
     V1,
     /// `auth_type = "user_account"` is the device flow.
     V2,
