@@ -265,7 +265,9 @@ fn rejects_a_version_it_cannot_read(
 
 #[test]
 fn a_missing_file_is_an_error() {
-    let result = config::load_config_from_file(fixture_path("does-not-exist.toml"), false, None);
+    let dir = tempfile::tempdir().unwrap();
+
+    let result = config::load_config_from_file(dir.path().join("config.toml"), false, None);
 
     assert!(matches!(
         result,

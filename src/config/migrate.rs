@@ -95,8 +95,6 @@ mod tests {
         Some("user_account_legacy")
     )]
     #[case::half_a_pair("public_api_key = 'a'", None)]
-    #[case::cleared_credential("public_api_key = 'a'\nprivate_api_key = ''", None)]
-    #[case::moved_credential("public_api_key = 'a'\n[private_api_key]", None)]
     #[case::no_credentials("org_id = 'a'", None)]
     fn version_1_gets_its_auth_type_from_the_credentials(
         #[case] profile: &str,

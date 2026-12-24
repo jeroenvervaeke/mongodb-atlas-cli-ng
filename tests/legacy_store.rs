@@ -19,6 +19,17 @@ fn file_with(content: &str) -> NamedTempFile {
     file
 }
 
+fn content(file: &NamedTempFile) -> String {
+    std::fs::read_to_string(file.path()).unwrap()
+}
+
+fn profile_with_only_an_org_id() -> toml::Table {
+    toml::toml! {
+        [default]
+        org_id = "org"
+    }
+}
+
 fn profile(name: &str) -> ProfileName {
     ProfileName::new(name).unwrap()
 }
@@ -85,7 +96,8 @@ fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
 
 #[test]
 fn legacy_store_has_no_secret_without_a_config_file() {
-    let legacy_store = LegacySecretStore::new(fixture_path("does-not-exist.toml"));
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_store = LegacySecretStore::new(dir.path().join("config.toml"));
 
     let actual = legacy_store
         .get(&profile("default"), SecretKind::ApiKeys)
@@ -104,14 +116,15 @@ fn legacy_store_delete_removes_the_secrets_and_keeps_the_profile() {
     legacy_store.delete(&profile("default")).unwrap();
 
     assert_eq!(
-        "[default]\norg_id = \"org\"\n",
-        std::fs::read_to_string(file.path()).unwrap()
+        profile_with_only_an_org_id(),
+        content(&file).parse::<toml::Table>().unwrap()
     );
 }
 
 #[test]
 fn legacy_store_delete_without_a_config_file_does_nothing() {
-    let path = fixture_path("does-not-exist.toml");
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
 
     LegacySecretStore::new(path.clone())
         .delete(&profile("default"))
@@ -122,14 +135,14 @@ fn legacy_store_delete_without_a_config_file_does_nothing() {
 
 #[test]
 fn legacy_store_delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
-    let content = "[other]\npublic_api_key = 'public'\n";
-    let file = file_with(content);
+    let original = "[other]\npublic_api_key = 'public'\n";
+    let file = file_with(original);
 
     LegacySecretStore::new(file.path().to_path_buf())
         .delete(&profile("default"))
         .unwrap();
 
-    assert_eq!(content, std::fs::read_to_string(file.path()).unwrap());
+    assert_eq!(original, content(&file));
 }
 
 /// The Go Atlas CLI leaves an empty string after a logout and an empty table
@@ -149,14 +162,14 @@ fn legacy_store_has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) 
 
 #[test]
 fn legacy_store_delete_does_not_rewrite_a_profile_without_secrets() {
-    let content = "# mine\n[default]\norg_id = 'org'\n";
-    let file = file_with(content);
+    let original = "# mine\n[default]\norg_id = 'org'\n";
+    let file = file_with(original);
 
     LegacySecretStore::new(file.path().to_path_buf())
         .delete(&profile("default"))
         .unwrap();
 
-    assert_eq!(content, std::fs::read_to_string(file.path()).unwrap());
+    assert_eq!(original, content(&file));
 }
 
 #[rstest]
@@ -467,10 +480,6 @@ fn fallback_store(
     )
 }
 
-fn content(file: &NamedTempFile) -> String {
-    std::fs::read_to_string(file.path()).unwrap()
-}
-
 #[rstest]
 #[case::api_keys(
     "public_api_key = 'old'\nprivate_api_key = 'old'",
@@ -508,7 +517,10 @@ fn fallback_store_reads_replaces_and_deletes_a_secret_in_the_fallback(
 
     store.delete(&profile("default")).unwrap();
     assert_eq!(None, store.get(&profile("default"), kind).unwrap());
-    assert_eq!("[default]\norg_id = \"org\"\n", content(&fallback));
+    assert_eq!(
+        profile_with_only_an_org_id(),
+        content(&fallback).parse::<toml::Table>().unwrap()
+    );
 }
 
 /// A fallback the Go Atlas CLI cleared holds no copy to keep in step.

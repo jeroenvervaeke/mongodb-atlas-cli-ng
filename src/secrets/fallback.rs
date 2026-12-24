@@ -7,7 +7,9 @@ use super::{ProfileName, Secret, SecretKind, SecretStore, SecretStoreError};
 /// migrated to the keyring, like every profile of config version 1.
 ///
 /// `set` writes to `primary`. If `fallback` already holds a secret of that
-/// kind, `set` replaces it there first; otherwise `fallback` is not written.
+/// kind, `set` then replaces it there too; otherwise `fallback` is not
+/// written. `primary` goes first: when its write fails nothing has changed,
+/// and when the write to `fallback` fails `get` still reads the new secret.
 /// `delete` deletes from `fallback` first, then from `primary`.
 ///
 /// The copy in `fallback` is kept in step because a stale one would come
@@ -38,10 +40,11 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
         let fallback_has_a_copy = self.fallback.get(profile_name, secret.kind())?.is_some();
-        if fallback_has_a_copy {
-            self.fallback.set(profile_name, secret.clone())?;
+        if !fallback_has_a_copy {
+            return self.primary.set(profile_name, secret);
         }
-        self.primary.set(profile_name, secret)
+        self.primary.set(profile_name, secret.clone())?;
+        self.fallback.set(profile_name, secret)
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
@@ -161,13 +164,13 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_fallback_write_is_an_error_and_the_primary_is_not_written() {
-        let mut fallback = store_with(Ok(Some(secret("old"))));
-        fallback
+    fn a_failing_primary_write_is_an_error_and_the_fallback_is_not_written() {
+        let mut primary = MockSecretStore::new();
+        primary
             .expect_set()
             .times(1)
             .returning(|_, _| Err(unavailable()));
-        let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
+        let mut store = FallbackSecretStore::new(primary, store_with(Ok(Some(secret("old")))));
 
         assert!(is_unavailable(store.set(&profile(), secret("new"))));
     }

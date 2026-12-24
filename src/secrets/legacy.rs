@@ -188,7 +188,8 @@ impl SecretStore for LegacySecretStore {
             .into_iter()
             .filter(|key| profile_table.remove(key.as_str()).is_some())
             .count();
-        // A file without secrets is not rewritten.
+        // Saving re-serialises the whole file and drops its comments and
+        // formatting, so only save when this profile held a secret.
         if removed > 0 {
             save_toml_table(&self.path, toml_table)?;
         }

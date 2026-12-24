@@ -60,7 +60,8 @@ impl ConfigFile {
     }
 
     /// The properties that apply to every profile: everything at the top
-    /// level that is not a profile.
+    /// level that is not a profile. The profiles are left out here, so their
+    /// credentials are not copied along.
     pub(super) fn global(&self) -> Properties {
         let global = self
             .root

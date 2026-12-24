@@ -355,6 +355,27 @@ mod tests {
         assert!(ProfileName::new("a\rb").is_err());
     }
 
+    #[rstest::rstest]
+    #[case(ApiKeys::new("a".into(), "b".into()).into(), SecretKind::ApiKeys)]
+    #[case(UserAccount::new("a".into(), "b".into()).into(), SecretKind::UserAccount)]
+    #[case(ServiceAccount::new("a".into(), "b".into()).into(), SecretKind::ServiceAccount)]
+    fn each_secret_is_of_its_own_kind(#[case] secret: Secret, #[case] expected: SecretKind) {
+        assert_eq!(secret.kind(), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::absent("", false)]
+    #[case::empty_string("access_token = ''", false)]
+    #[case::empty_table("[access_token]", false)]
+    #[case::string("access_token = 'a'", true)]
+    #[case::not_a_string("access_token = 1", true)]
+    #[case::table("[access_token]\nx = 1", true)]
+    fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
+        let profile: Table = toml::from_str(profile).unwrap();
+
+        assert_eq!(SecretKey::AccessToken.is_set_in(&profile), expected);
+    }
+
     #[test]
     fn unix_timestamp_round_trips_through_string_and_system_time() {
         let ts = UnixTimestamp(1_700_000_000);
