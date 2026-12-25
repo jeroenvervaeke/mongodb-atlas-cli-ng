@@ -18,87 +18,93 @@ use std::process::Output;
 use std::process::{Command, Stdio};
 
 #[cfg(target_os = "macos")]
-use crate::secrets::keyring::KeychainService;
+use crate::secrets::keyring::{KeychainService, KeyringBackend};
 use crate::secrets::{SecretStoreError, encoding::EncodedSecret};
 
 #[cfg(target_os = "macos")]
 const SECURITY_BIN: &str = "/usr/bin/security";
-const NOT_FOUND_MARKER: &str = "could not be found";
+/// The exit code of `security` for errSecItemNotFound.
+const ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
 // Same per-command limit go-keyring enforces for `security -i`; keeps behaviour identical.
 const MAX_COMMAND_LEN: usize = 4096;
 
+/// The login keychain, through `/usr/bin/security`.
 #[cfg(target_os = "macos")]
-pub fn is_available(service: &KeychainService, account: &str) -> bool {
-    // A missing item still proves `security` runs and can reach the keychain.
-    get(service, account).is_ok()
-}
+pub struct SecurityCli;
 
 #[cfg(target_os = "macos")]
-pub fn get(
-    service: &KeychainService,
-    account: &str,
-) -> Result<Option<EncodedSecret>, SecretStoreError> {
-    let output = Command::new(SECURITY_BIN)
-        .args([
-            "find-generic-password",
-            "-s",
-            service.as_str(),
-            "-wa",
-            account,
-        ])
-        .output()
-        .map_err(io_error)?;
-    parse_find_output(&output)
-}
-
-#[cfg(target_os = "macos")]
-pub fn set(
-    service: &KeychainService,
-    account: &str,
-    value: &EncodedSecret,
-) -> Result<(), SecretStoreError> {
-    // Interactive mode keeps the secret out of argv (and thus out of `ps`).
-    let command = build_add_command(service.as_str(), account, value.as_str())?;
-    let mut child = Command::new(SECURITY_BIN)
-        .arg("-i")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(io_error)?;
-    let Some(mut stdin) = child.stdin.take() else {
-        return Err(SecretStoreError::KeyStoreUnavailable {
-            reason: format!("{SECURITY_BIN} did not expose a stdin pipe"),
-        });
-    };
-    // Always reap the child, even when the write fails (EPIPE when `security`
-    // exits early): otherwise it lingers as a zombie and its stderr, which is
-    // the only explanation of what went wrong, is lost.
-    let write_result = stdin.write_all(command.as_bytes());
-    drop(stdin);
-    let output = child.wait_with_output().map_err(io_error)?;
-    if !output.status.success() {
-        return Err(unavailable(&output));
+impl KeyringBackend for SecurityCli {
+    fn is_available(&self, service: &KeychainService, account: &str) -> bool {
+        // A missing item still proves `security` runs and can reach the keychain.
+        self.get(service, account).is_ok()
     }
-    write_result.map_err(io_error)
-}
 
-#[cfg(target_os = "macos")]
-pub fn delete(service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
-    let output = Command::new(SECURITY_BIN)
-        .args([
-            "delete-generic-password",
-            "-s",
-            service.as_str(),
-            "-a",
-            account,
-        ])
-        .output()
-        .map_err(io_error)?;
-    if output.status.success() || is_not_found(&output) {
-        Ok(())
-    } else {
-        Err(unavailable(&output))
+    fn get(
+        &self,
+        service: &KeychainService,
+        account: &str,
+    ) -> Result<Option<EncodedSecret>, SecretStoreError> {
+        let output = Command::new(SECURITY_BIN)
+            .args([
+                "find-generic-password",
+                "-s",
+                service.as_str(),
+                "-wa",
+                account,
+            ])
+            .output()
+            .map_err(io_error)?;
+        parse_find_output(&output)
+    }
+
+    fn set(
+        &self,
+        service: &KeychainService,
+        account: &str,
+        value: &EncodedSecret,
+    ) -> Result<(), SecretStoreError> {
+        // Interactive mode keeps the secret out of argv (and thus out of `ps`).
+        let command = build_add_command(service.as_str(), account, value.as_str())?;
+        let mut child = Command::new(SECURITY_BIN)
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(io_error)?;
+        let Some(mut stdin) = child.stdin.take() else {
+            return Err(SecretStoreError::KeyStoreUnavailable {
+                reason: format!("{SECURITY_BIN} did not expose a stdin pipe"),
+            });
+        };
+        // Always reap the child, even when the write fails (EPIPE when `security`
+        // exits early): otherwise it lingers as a zombie and its stderr, which is
+        // the only explanation of what went wrong, is lost.
+        let write_result = stdin.write_all(command.as_bytes());
+        drop(stdin);
+        let output = child.wait_with_output().map_err(io_error)?;
+        if !output.status.success() {
+            return Err(unavailable(&output));
+        }
+        write_result.map_err(io_error)
+    }
+
+    fn delete(&self, service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
+        let output = Command::new(SECURITY_BIN)
+            .args([
+                "delete-generic-password",
+                "-s",
+                service.as_str(),
+                "-a",
+                account,
+            ])
+            .output()
+            .map_err(io_error)?;
+        if output.status.success() || is_not_found(&output) {
+            Ok(())
+        } else {
+            Err(unavailable(&output))
+        }
     }
 }
 
@@ -167,7 +173,7 @@ fn quote(s: &str) -> String {
 }
 
 fn is_not_found(output: &Output) -> bool {
-    !output.status.success() && String::from_utf8_lossy(&output.stderr).contains(NOT_FOUND_MARKER)
+    output.status.code() == Some(ITEM_NOT_FOUND_EXIT_CODE)
 }
 
 fn unavailable(output: &Output) -> SecretStoreError {
@@ -240,15 +246,9 @@ mod tests {
 
     #[test]
     fn test_parse_find_output_returns_empty_string_when_stdout_is_blank() {
-        // `decode_password` turns "" into None downstream; this pins the contract it relies on.
+        // Downstream an empty value is no secret; this pins the contract it relies on.
         let parsed = parse_find_output(&output(0, "\n", "")).unwrap();
         assert_eq!(parsed, Some(EncodedSecret(String::new())));
-    }
-
-    #[test]
-    fn test_parse_find_output_keeps_value_when_marker_appears_on_success() {
-        let parsed = parse_find_output(&output(0, "secret\n", "could not be found")).unwrap();
-        assert_eq!(parsed, Some(EncodedSecret("secret".to_string())));
     }
 
     #[test]
@@ -265,9 +265,10 @@ mod tests {
     }
 
     #[test]
-    fn test_is_not_found_requires_failure_exit_status() {
+    fn test_is_not_found_goes_by_the_exit_code_not_the_message() {
+        assert!(is_not_found(&output(44, "", "")));
         assert!(!is_not_found(&output(0, "", "could not be found")));
-        assert!(is_not_found(&output(44, "", "could not be found")));
+        assert!(!is_not_found(&output(51, "", "could not be found")));
     }
 
     #[test]
@@ -343,19 +344,21 @@ mod tests {
         let abc = EncodedSecret("go-keyring-base64:YWJj".to_string());
         let xyz = EncodedSecret("go-keyring-base64:eHl6".to_string());
 
-        assert_eq!(get(&service, account).unwrap(), None);
-        assert!(is_available(&service, account));
+        let backend = SecurityCli;
 
-        set(&service, account, &abc).unwrap();
-        assert_eq!(get(&service, account).unwrap(), Some(abc));
+        assert_eq!(backend.get(&service, account).unwrap(), None);
+        assert!(backend.is_available(&service, account));
+
+        backend.set(&service, account, &abc).unwrap();
+        assert_eq!(backend.get(&service, account).unwrap(), Some(abc));
 
         // `-U` must update in place rather than fail on the existing item.
-        set(&service, account, &xyz).unwrap();
-        assert_eq!(get(&service, account).unwrap(), Some(xyz));
+        backend.set(&service, account, &xyz).unwrap();
+        assert_eq!(backend.get(&service, account).unwrap(), Some(xyz));
 
-        delete(&service, account).unwrap();
-        assert_eq!(get(&service, account).unwrap(), None);
-        delete(&service, account).unwrap();
+        backend.delete(&service, account).unwrap();
+        assert_eq!(backend.get(&service, account).unwrap(), None);
+        backend.delete(&service, account).unwrap();
     }
 
     /// `set` relies on `security -i` exiting non-zero when a command fails.

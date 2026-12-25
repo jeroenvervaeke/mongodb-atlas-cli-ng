@@ -3,21 +3,19 @@
 //! The Go Atlas CLI keeps it in the profile of the config file, also when
 //! the tokens themselves live in the keyring.
 
-use std::{
-    fmt,
-    path::{Path, PathBuf},
-    str::FromStr,
-};
+use std::{fmt, path::PathBuf, str::FromStr};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Deserializer, de};
 use toml::{Table, Value};
 use tracing::warn;
 
-use super::auth_server::CachedAuthServerMetadata;
+use super::{auth_server::CachedAuthServerMetadata, file::not_found};
 use crate::{
     https_url::HttpsUrl,
     path::{GetCLICfgFilePathError, config_file},
+    secrets::ProfileName,
+    toml_file::{self, ReadTomlFileError, WriteTomlFileError, set_or_remove},
 };
 
 const TOKEN_EXPIRY: &str = "token_expiry";
@@ -56,7 +54,7 @@ pub enum SaveUserAccountSessionError {
     ReadFile(PathBuf, std::io::Error),
 
     #[error("Failed to parse config file: {0}")]
-    ParseFile(#[from] toml::de::Error),
+    ParseFile(toml::de::Error),
 
     #[error("Profile {0} is not a table")]
     ProfileNotATable(String),
@@ -65,7 +63,7 @@ pub enum SaveUserAccountSessionError {
     SerializeMetadata(#[from] serde_json::Error),
 
     #[error("Failed to serialize config file: {0}")]
-    SerializeFile(#[from] toml::ser::Error),
+    SerializeFile(toml::ser::Error),
 
     #[error("Failed to write config file {0}: {1}")]
     WriteFile(PathBuf, std::io::Error),
@@ -73,11 +71,11 @@ pub enum SaveUserAccountSessionError {
 
 /// The session store for `profile_name` in the default config file.
 pub fn get_session_store(
-    profile_name: &str,
+    profile_name: &ProfileName,
 ) -> Result<Box<dyn UserAccountSessionStore>, GetCLICfgFilePathError> {
     Ok(Box::new(ConfigFileSessionStore::new(
         config_file()?,
-        profile_name,
+        profile_name.clone(),
     )))
 }
 
@@ -85,14 +83,14 @@ pub fn get_session_store(
 #[derive(Clone, Debug)]
 pub struct ConfigFileSessionStore {
     path: PathBuf,
-    profile_name: String,
+    profile_name: ProfileName,
 }
 
 impl ConfigFileSessionStore {
-    pub fn new(path: impl Into<PathBuf>, profile_name: impl Into<String>) -> Self {
+    pub fn new(path: impl Into<PathBuf>, profile_name: ProfileName) -> Self {
         Self {
             path: path.into(),
-            profile_name: profile_name.into(),
+            profile_name,
         }
     }
 }
@@ -105,13 +103,14 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
             .map(serde_json::to_string)
             .transpose()?;
 
-        let mut config = read_config(&self.path)?;
+        let mut config = toml_file::read(&self.path)?
+            .ok_or_else(|| SaveUserAccountSessionError::ReadFile(self.path.clone(), not_found()))?;
         let profile = config
             .entry(self.profile_name.as_str())
             .or_insert_with(|| Value::Table(Table::new()));
         let Value::Table(profile) = profile else {
             return Err(SaveUserAccountSessionError::ProfileNotATable(
-                self.profile_name.clone(),
+                self.profile_name.to_string(),
             ));
         };
 
@@ -129,25 +128,24 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
         );
         set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata);
 
-        let content = toml::to_string(&config)?;
-        std::fs::write(&self.path, content)
-            .map_err(|e| SaveUserAccountSessionError::WriteFile(self.path.clone(), e))
+        Ok(toml_file::write(&self.path, &config)?)
     }
 }
 
-fn read_config(path: &Path) -> Result<Table, SaveUserAccountSessionError> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| SaveUserAccountSessionError::ReadFile(path.to_path_buf(), e))?;
-    Ok(toml::from_str(&content)?)
+impl From<ReadTomlFileError> for SaveUserAccountSessionError {
+    fn from(error: ReadTomlFileError) -> Self {
+        match error {
+            ReadTomlFileError::Read(path, e) => SaveUserAccountSessionError::ReadFile(path, e),
+            ReadTomlFileError::Parse(_, e) => SaveUserAccountSessionError::ParseFile(e),
+        }
+    }
 }
 
-fn set_or_remove(table: &mut Table, key: &str, value: Option<String>) {
-    match value {
-        Some(value) => {
-            table.insert(key.to_string(), value.into());
-        }
-        None => {
-            table.remove(key);
+impl From<WriteTomlFileError> for SaveUserAccountSessionError {
+    fn from(error: WriteTomlFileError) -> Self {
+        match error {
+            WriteTomlFileError::Serialize(_, e) => SaveUserAccountSessionError::SerializeFile(e),
+            WriteTomlFileError::Write(path, e) => SaveUserAccountSessionError::WriteFile(path, e),
         }
     }
 }

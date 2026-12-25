@@ -14,11 +14,19 @@ use syn::parse_macro_input;
 /// - `#[url("/path/{param}/...")]` — URL template with optional `{param}` placeholders
 /// - `#[response(Type)]` or `#[response(paginated, Type)]` — JSON response; `paginated` = list endpoint
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
+/// - `#[response(empty)]` — no response body (e.g. a `204 No Content`); response type is `()`
+///
+/// Every `{param}` value is percent-encoded as one path segment.
+///
+/// The derives of the request struct are forwarded to the generated
+/// operation struct, but only when they are placed below `#[operation]`: an
+/// attribute macro does not see the attributes above it.
 ///
 /// Example:
 ///
 /// ```ignore
 /// #[operation(method = GET, version = "2024-08-05")]
+/// #[derive(Debug, Clone)]
 /// #[url("/api/atlas/v2/groups/{group_id}/clusters")]
 /// #[response(paginated, ListGroupClusterResponse)]
 /// struct ListGroupClusterRequest {}
@@ -26,10 +34,8 @@ use syn::parse_macro_input;
 #[proc_macro_attribute]
 pub fn operation(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::ItemStruct);
-    let parsed = match parse::parse(attr.into(), item.clone()) {
-        Ok(p) => p,
-        Err(e) => return e.into_compile_error().into(),
-    };
-    let code = model::GeneratedCode::from_parsed(parsed);
-    render::render(&code, &item).into()
+    match parse::parse(attr.into(), &item) {
+        Ok(parsed) => render::render(&parsed.into(), &item).into(),
+        Err(e) => e.into_compile_error().into(),
+    }
 }

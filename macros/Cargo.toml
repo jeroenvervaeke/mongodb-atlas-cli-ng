@@ -6,7 +6,6 @@ authors = ["Jeroen Vervaeke <atlas-cli-ng.s29p5@simplelogin.com>"]
 description = "Procedural macros for mongodb-atlas-cli operation derive"
 license = "MIT"
 repository = "https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng"
-homepage = "https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng"
 
 [dependencies]
 syn = { version = "3", features = ["full", "extra-traits"] }
@@ -16,6 +15,7 @@ proc-macro2 = "1"
 [dev-dependencies]
 insta = "1"
 prettyplease = "0.3"
+rstest = "0.29.1"
 
 [lib]
 proc-macro = true

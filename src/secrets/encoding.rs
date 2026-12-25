@@ -53,34 +53,24 @@ impl From<DecodePasswordError> for SecretStoreError {
 }
 
 #[cfg(target_os = "macos")]
-pub fn decode_password(password: EncodedSecret) -> Result<Option<String>, DecodePasswordError> {
+pub fn decode_password(password: EncodedSecret) -> Result<String, DecodePasswordError> {
     let password = password.0;
     if let Some(hex_encoded_value) = password.strip_prefix(HEX_ENCODING_PREFIX) {
         let hex = hex::decode(hex_encoded_value)?;
-        let decoded = String::from_utf8(hex)?;
-        return Ok(none_if_empty(decoded));
+        return Ok(String::from_utf8(hex)?);
     }
 
     if let Some(base64_encoded_value) = password.strip_prefix(BASE64_ENCODING_PREFIX) {
         let base64 = BASE64_STANDARD.decode(base64_encoded_value)?;
-        let decoded = String::from_utf8(base64)?;
-        return Ok(none_if_empty(decoded));
+        return Ok(String::from_utf8(base64)?);
     }
 
-    Ok(none_if_empty(password))
+    Ok(password)
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn decode_password(password: EncodedSecret) -> Result<Option<String>, DecodePasswordError> {
-    Ok(none_if_empty(password.0))
-}
-
-fn none_if_empty(password: String) -> Option<String> {
-    if password.is_empty() {
-        None
-    } else {
-        Some(password)
-    }
+pub fn decode_password(password: EncodedSecret) -> Result<String, DecodePasswordError> {
+    Ok(password.0)
 }
 
 #[cfg(target_os = "macos")]
@@ -99,27 +89,41 @@ pub fn encode_password(password: &str) -> EncodedSecret {
 mod tests {
     use super::*;
 
+    fn decode(encoded: &str) -> Result<String, DecodePasswordError> {
+        decode_password(EncodedSecret(encoded.to_string()))
+    }
+
     #[cfg(target_os = "macos")]
-    #[test]
-    fn test_decode_hex_password() {
-        let password = EncodedSecret("go-keyring-encoded:616263".to_string());
-        let decoded = decode_password(password).unwrap();
-        assert_eq!(decoded, Some("abc".to_string()));
+    #[rstest::rstest]
+    #[case::hex("go-keyring-encoded:616263", "abc")]
+    #[case::base64("go-keyring-base64:YWJj", "abc")]
+    #[case::empty_base64("go-keyring-base64:", "")]
+    fn decodes_what_go_keyring_encoded(#[case] encoded: &str, #[case] expected: &str) {
+        assert_eq!(decode(encoded).unwrap(), expected);
+    }
+
+    #[rstest::rstest]
+    #[case("abc")]
+    #[case("")]
+    fn a_value_without_prefix_is_decoded_as_it_is(#[case] value: &str) {
+        assert_eq!(decode(value).unwrap(), value);
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn test_decode_base64_password() {
-        let password = EncodedSecret("go-keyring-base64:YWJj".to_string());
-        let decoded = decode_password(password).unwrap();
-        assert_eq!(decoded, Some("abc".to_string()));
-    }
-
-    #[test]
-    fn test_decode_without_prefix() {
-        let password = EncodedSecret("abc".to_string());
-        let decoded = decode_password(password).unwrap();
-        assert_eq!(decoded, Some("abc".to_string()));
+    fn rejects_a_value_that_is_not_what_its_prefix_says() {
+        assert!(matches!(
+            decode("go-keyring-base64:!!!"),
+            Err(DecodePasswordError::InvalidBase64Value(_))
+        ));
+        assert!(matches!(
+            decode("go-keyring-encoded:zz"),
+            Err(DecodePasswordError::InvalidHexValue(_))
+        ));
+        assert!(matches!(
+            decode("go-keyring-encoded:ff"),
+            Err(DecodePasswordError::InvalidUtf8Value(_))
+        ));
     }
 
     #[cfg(target_os = "macos")]

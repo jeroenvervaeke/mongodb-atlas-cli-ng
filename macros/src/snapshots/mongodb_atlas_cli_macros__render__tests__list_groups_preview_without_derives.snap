@@ -1,0 +1,38 @@
+---
+source: macros/src/render.rs
+expression: "expand(r#\"method = GET, version = \"preview\"\"#,\nr#\"#[url(\"/api/atlas/v2/groups\")]\n               #[response(paginated, Group)]\n               struct ListGroupsRequest {}\"#,)"
+---
+mod __generated {
+    #[allow(dead_code)]
+    struct ListGroupsRequest {}
+    #[derive(Debug)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+    pub struct ListGroupsOperation {
+        #[builder(default)]
+        pub pagination: ::mongodb_atlas_cli::atlas::paginated::PaginationRequest,
+    }
+    impl ::mongodb_atlas_cli::atlas::Operation for ListGroupsOperation {
+        type Response = ::mongodb_atlas_cli::atlas::paginated::PaginatedResponse<Group>;
+        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+            ::mongodb_atlas_cli::atlas::__private::http::Method::GET
+        }
+        fn url(&self) -> String {
+            let mut url = "/api/atlas/v2/groups".to_string();
+            self.pagination.append_to(&mut url);
+            url
+        }
+        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+            ::mongodb_atlas_cli::atlas::Version::Preview
+        }
+        fn parse_response(
+            bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
+        ) -> ::std::result::Result<
+            Self::Response,
+            ::mongodb_atlas_cli::atlas::OperationError,
+        > {
+            ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
+                .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
+        }
+    }
+}

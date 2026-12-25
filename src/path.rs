@@ -10,7 +10,7 @@ use wasi::config_dir;
 mod wasi;
 
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
-pub enum GetCLICfgHomeDirectoryError {
+pub enum GetCLICfgDirectoryError {
     #[error("Could not determine config directory")]
     CouldNotDetermineConfigDir,
 }
@@ -21,9 +21,9 @@ pub enum GetCLICfgHomeDirectoryError {
 /// On Linux, this is `~/.config/atlascli`
 /// On Windows, this is `%APPDATA%\atlascli`
 /// On WASI, this is `$XDG_CONFIG_HOME/atlascli`, else `$HOME/.config/atlascli`
-pub fn home_directory() -> Result<PathBuf, GetCLICfgHomeDirectoryError> {
+pub fn config_directory() -> Result<PathBuf, GetCLICfgDirectoryError> {
     // Get the config directory for the current platform
-    let config_dir = config_dir().ok_or(GetCLICfgHomeDirectoryError::CouldNotDetermineConfigDir)?;
+    let config_dir = config_dir().ok_or(GetCLICfgDirectoryError::CouldNotDetermineConfigDir)?;
 
     // Join the config directory with "atlascli"
     // On macOS, this is ~/Library/Application Support/atlascli
@@ -38,7 +38,7 @@ pub enum GetCLICfgFilePathError {
     #[error("Could not determine config directory")]
     CouldNotDetermineConfigDir {
         #[from]
-        source: GetCLICfgHomeDirectoryError,
+        source: GetCLICfgDirectoryError,
     },
 }
 
@@ -51,7 +51,7 @@ pub enum GetCLICfgFilePathError {
 /// `$HOME/.config/atlascli/config.toml`
 pub fn config_file() -> Result<PathBuf, GetCLICfgFilePathError> {
     // Get the path to the config directory for the current platform
-    let cli_config_dir = home_directory()?;
+    let cli_config_dir = config_directory()?;
 
     // Join the config directory with "config.toml"
     // On macOS, this is ~/Library/Application Support/atlascli/config.toml

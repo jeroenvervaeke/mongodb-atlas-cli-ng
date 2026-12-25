@@ -1,54 +1,195 @@
-//! Integration tests for the `#[operation]` macro: generated code compiles and behaves correctly.
+//! Integration tests for the `#[operation]` macro: the generated code compiles
+//! and behaves as an [`Operation`].
 
+use bytes::Bytes;
 use http::Method;
 use serde::Deserialize;
 
-use mongodb_atlas_cli::atlas::{Operation, operation};
+use mongodb_atlas_cli::atlas::paginated::PaginationRequest;
+use mongodb_atlas_cli::atlas::{Operation, ResponseType, Version, operation};
 
-#[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(paginated, ClusterSummary)]
-struct ListGroupClusterRequest {}
-
-#[allow(dead_code)]
-#[derive(Deserialize)]
-pub struct ClusterSummary {
+#[derive(Debug, Deserialize, PartialEq)]
+pub struct Cluster {
     name: String,
 }
 
-#[test]
-fn generated_operation_has_correct_method() {
-    let op = ListGroupClusterOperation {
-        url_parameters: ListGroupClusterOperationUrlParams {
-            group_id: "my-group".to_string(),
-        },
-        pagination: Default::default(),
-    };
-    assert_eq!(op.method(), Method::GET);
+// The macro only sees, and forwards, the derives that are below it.
+#[operation(method = GET, version = "2024-08-05")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[url("/api/atlas/v2/groups/{group_id}/clusters")]
+#[response(paginated, Cluster)]
+struct ListClustersRequest {}
+
+#[derive(Debug)]
+#[operation(method = POST, version = "2024-10-23")]
+#[url("/api/atlas/v2/groups/{group_id}/clusters")]
+#[response(Cluster)]
+struct CreateClusterRequest {
+    name: String,
 }
 
-#[test]
-fn generated_operation_builds_url_with_params() {
-    let op = ListGroupClusterOperation {
-        url_parameters: ListGroupClusterOperationUrlParams {
+#[derive(Debug)]
+#[operation(method = GET, version = "2025-01-01.upcoming")]
+#[url("/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz")]
+#[response(gzip)]
+struct DownloadLogRequest {}
+
+#[derive(Debug)]
+#[operation(method = DELETE, version = "preview")]
+#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
+#[response(empty)]
+struct DeleteClusterRequest {}
+
+fn list_clusters(group_id: &str, pagination: PaginationRequest) -> ListClustersOperation {
+    ListClustersOperation::builder()
+        .url_parameters(
+            ListClustersOperationUrlParams::builder()
+                .group_id(group_id.to_string())
+                .build(),
+        )
+        .pagination(pagination)
+        .build()
+}
+
+fn create_cluster(name: &str) -> CreateClusterOperation {
+    CreateClusterOperation {
+        url_parameters: CreateClusterOperationUrlParams {
             group_id: "abc123".to_string(),
         },
-        pagination: Default::default(),
-    };
-    let url = op.url();
-    assert!(url.contains("/groups/abc123/clusters"), "url = {}", url);
+        body: CreateClusterRequest {
+            name: name.to_string(),
+        },
+    }
+}
+
+fn download_log() -> DownloadLogOperation {
+    DownloadLogOperation {
+        url_parameters: DownloadLogOperationUrlParams {
+            group_id: "abc123".to_string(),
+            host_name: "host-0".to_string(),
+            log_name: "mongodb".to_string(),
+        },
+    }
+}
+
+fn delete_cluster(cluster_name: &str) -> DeleteClusterOperation {
+    DeleteClusterOperation {
+        url_parameters: DeleteClusterOperationUrlParams {
+            group_id: "abc123".to_string(),
+            cluster_name: cluster_name.to_string(),
+        },
+    }
 }
 
 #[test]
-fn generated_operation_version() {
-    let op = ListGroupClusterOperation {
-        url_parameters: ListGroupClusterOperationUrlParams {
-            group_id: "x".to_string(),
-        },
-        pagination: Default::default(),
+fn method_is_the_method_of_the_attribute() {
+    assert_eq!(create_cluster("c0").method(), Method::POST);
+}
+
+#[test]
+fn url_fills_in_the_url_parameters() {
+    assert_eq!(
+        download_log().url(),
+        "/api/atlas/v2/groups/abc123/clusters/host-0/logs/mongodb.gz"
+    );
+}
+
+#[test]
+fn url_percent_encodes_the_url_parameters() {
+    assert_eq!(
+        delete_cluster("a/b c").url(),
+        "/api/atlas/v2/groups/abc123/clusters/a%2Fb%20c"
+    );
+}
+
+#[test]
+fn url_of_a_paginated_operation_ends_in_the_pagination() {
+    let pagination = PaginationRequest {
+        page_num: Some(2),
+        ..Default::default()
     };
-    let v = op.version();
-    let s = v.to_string();
-    assert!(s.contains("2024-08-05"), "version = {}", s);
+
+    assert_eq!(
+        list_clusters("abc123", pagination).url(),
+        "/api/atlas/v2/groups/abc123/clusters?pageNum=2"
+    );
+}
+
+#[test]
+fn version_is_the_version_of_the_attribute() {
+    assert_eq!(
+        Some(create_cluster("c0").version()),
+        Version::date(2024, 10, 23).ok()
+    );
+    assert_eq!(
+        Some(download_log().version()),
+        Version::upcoming(2025, 1, 1).ok()
+    );
+    assert_eq!(delete_cluster("c0").version(), Version::Preview);
+}
+
+#[test]
+fn request_body_is_the_request_struct_as_json() {
+    assert_eq!(
+        create_cluster("c0").request_body().unwrap(),
+        Bytes::from_static(br#"{"name":"c0"}"#)
+    );
+}
+
+#[test]
+fn request_body_is_empty_without_a_body() {
+    assert_eq!(delete_cluster("c0").request_body().unwrap(), Bytes::new());
+}
+
+#[test]
+fn json_response_is_deserialized() {
+    let response =
+        CreateClusterOperation::parse_response(Bytes::from_static(br#"{"name":"c0"}"#)).unwrap();
+
+    assert_eq!(
+        response,
+        Cluster {
+            name: "c0".to_string()
+        }
+    );
+}
+
+#[test]
+fn paginated_response_is_a_page_of_the_response_type() {
+    let page = ListClustersOperation::parse_response(Bytes::from_static(
+        br#"{"results":[{"name":"a"}],"totalCount":1}"#,
+    ))
+    .unwrap();
+
+    assert_eq!(
+        page.results,
+        [Cluster {
+            name: "a".to_string()
+        }]
+    );
+    assert_eq!(page.total_count, Some(1));
+}
+
+#[test]
+fn gzip_response_asks_for_gzip_and_returns_the_bytes_as_they_are() {
+    let bytes = Bytes::from_static(&[0x1f, 0x8b, 0x08]);
+
+    assert_eq!(download_log().response_type(), ResponseType::Gzip);
+    assert_eq!(
+        DownloadLogOperation::parse_response(bytes.clone()).unwrap(),
+        bytes
+    );
+}
+
+#[test]
+fn empty_response_does_not_read_the_body() {
+    assert!(DeleteClusterOperation::parse_response(Bytes::new()).is_ok());
+    assert!(DeleteClusterOperation::parse_response(Bytes::from_static(b"{}")).is_ok());
+}
+
+#[test]
+fn derives_of_the_request_are_forwarded_to_the_operation() {
+    let operation = list_clusters("abc123", PaginationRequest::default());
+
+    assert_eq!(operation.clone(), operation);
 }

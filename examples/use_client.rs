@@ -28,7 +28,11 @@ use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use tower::{Service, ServiceBuilder, ServiceExt};
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
-use mongodb_atlas_cli::{client::AuthenticationLayer, config, secrets::get_secret_store};
+use mongodb_atlas_cli::{
+    client::AuthenticationLayer,
+    config,
+    secrets::{ProfileName, get_secret_store},
+};
 
 #[tokio::main]
 async fn main() {
@@ -42,7 +46,7 @@ async fn main() {
         )
         .init();
 
-    let profile = "default";
+    let profile = &ProfileName::default();
     println!("Using profile: {profile}");
 
     // Step 1: Load the CLI config for the default profile.

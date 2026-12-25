@@ -1,32 +1,37 @@
 use std::fmt;
 use std::str::FromStr;
 
+use chrono::NaiveDate;
+
 const PREFIX: &str = "application/vnd.atlas.";
 const PREVIEW_SUFFIX: &str = "preview";
 const UPCOMING_SUFFIX: &str = ".upcoming";
+const DATE_FORMAT: &str = "%Y-%m-%d";
+/// The length of `YYYY-MM-DD`.
+const DATE_LENGTH: usize = 10;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// A version of the Atlas Admin API, as sent in the `Accept` header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Version {
-    Date(VersionDate),
-    Preview(VersionPreview),
-    Upcoming(VersionUpcoming),
+    /// A stable version, named after its release date.
+    Date(Date),
+    /// The preview of what is not released yet.
+    Preview,
+    /// A version that is announced for a date but not stable yet.
+    Upcoming(Date),
 }
 
 impl Version {
-    pub fn date(year: u16, month: u8, day: u8) -> Self {
-        Self::Date(VersionDate(Date { year, month, day }))
+    pub fn date(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
+        Date::new(year, month, day).map(Self::Date)
     }
 
-    pub fn preview() -> Self {
-        Self::Preview(VersionPreview)
-    }
-
-    pub fn upcoming(year: u16, month: u8, day: u8) -> Self {
-        Self::Upcoming(VersionUpcoming(Date { year, month, day }))
+    pub fn upcoming(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
+        Date::new(year, month, day).map(Self::Upcoming)
     }
 }
 
-#[derive(thiserror::Error, Debug)]
+#[derive(thiserror::Error, Debug, PartialEq, Eq)]
 pub enum VersionError {
     #[error("missing prefix")]
     MissingPrefix,
@@ -35,280 +40,149 @@ pub enum VersionError {
     InvalidDate(#[from] DateError),
 }
 
-impl TryFrom<&str> for Version {
-    type Error = VersionError;
+impl FromStr for Version {
+    type Err = VersionError;
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        // Strip the prefix
-        // We should be left with either: YYYY-MM-DD or preview or YYYY-MM-DD.upcoming
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        // What is left is YYYY-MM-DD, preview or YYYY-MM-DD.upcoming.
         let value = value
             .strip_prefix(PREFIX)
             .ok_or(VersionError::MissingPrefix)?;
 
-        // Check if the value is a preview version
         if value == PREVIEW_SUFFIX {
-            return Ok(Version::Preview(VersionPreview));
+            return Ok(Version::Preview);
         }
 
-        // Check if the value is an upcoming version
         if let Some(date) = value.strip_suffix(UPCOMING_SUFFIX) {
-            return Ok(Version::Upcoming(VersionUpcoming(Date::from_str(date)?)));
+            return Ok(Version::Upcoming(date.parse()?));
         }
 
-        // The value is a date
-        Ok(Version::Date(VersionDate(Date::from_str(value)?)))
-    }
-}
-
-impl FromStr for Version {
-    type Err = VersionError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::try_from(s)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct VersionDate(Date);
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Date {
-    year: u16,
-    month: u8,
-    day: u8,
-}
-
-#[derive(thiserror::Error, Debug)]
-pub enum DateError {
-    #[error("invalid date format, expected YYYY-MM-DD")]
-    InvalidDateFormat,
-}
-
-fn next_date_part<'a, T: FromStr, I: Iterator<Item = &'a str>>(
-    parts: &mut I,
-) -> Result<T, DateError> {
-    parts
-        .next()
-        .ok_or(DateError::InvalidDateFormat)?
-        .parse::<T>()
-        .map_err(|_| DateError::InvalidDateFormat)
-}
-
-impl TryFrom<&str> for Date {
-    type Error = DateError;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        let mut parts = value.splitn(3, '-');
-
-        let year = next_date_part(&mut parts)?;
-        let month = next_date_part(&mut parts)?;
-        let day = next_date_part(&mut parts)?;
-
-        Ok(Date { year, month, day })
-    }
-}
-
-impl FromStr for Date {
-    type Err = DateError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::try_from(s)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct VersionPreview;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct VersionUpcoming(Date);
-
-impl fmt::Display for Date {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
+        Ok(Version::Date(value.parse()?))
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Version::Date(VersionDate(date)) => write!(f, "{PREFIX}{date}"),
-            Version::Preview(_) => write!(f, "{PREFIX}{PREVIEW_SUFFIX}"),
-            Version::Upcoming(VersionUpcoming(date)) => {
-                write!(f, "{PREFIX}{date}{UPCOMING_SUFFIX}")
-            }
+            Version::Date(date) => write!(f, "{PREFIX}{date}"),
+            Version::Preview => write!(f, "{PREFIX}{PREVIEW_SUFFIX}"),
+            Version::Upcoming(date) => write!(f, "{PREFIX}{date}{UPCOMING_SUFFIX}"),
         }
+    }
+}
+
+/// A calendar date in the years 0000 to 9999, which is what `YYYY-MM-DD` can
+/// spell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Date(NaiveDate);
+
+#[derive(thiserror::Error, Debug, PartialEq, Eq)]
+#[error("{year:04}-{month:02}-{day:02} is not a calendar date in the years 0000 to 9999")]
+pub struct InvalidDate {
+    year: i32,
+    month: u32,
+    day: u32,
+}
+
+impl Date {
+    /// `const` so that the `operation` macro can check a version when the
+    /// code is compiled.
+    pub const fn new(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
+        let invalid = InvalidDate { year, month, day };
+        if year < 0 || year > 9999 {
+            return Err(invalid);
+        }
+        match NaiveDate::from_ymd_opt(year, month, day) {
+            Some(date) => Ok(Self(date)),
+            None => Err(invalid),
+        }
+    }
+}
+
+#[derive(thiserror::Error, Debug, PartialEq, Eq)]
+pub enum DateError {
+    #[error("invalid date format, expected YYYY-MM-DD")]
+    InvalidDateFormat,
+}
+
+impl FromStr for Date {
+    type Err = DateError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        // chrono also takes a sign and a month or day of one digit.
+        if value.len() != DATE_LENGTH || value.starts_with(['+', '-']) {
+            return Err(DateError::InvalidDateFormat);
+        }
+
+        NaiveDate::parse_from_str(value, DATE_FORMAT)
+            .map(Self)
+            .map_err(|_| DateError::InvalidDateFormat)
+    }
+}
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0.format(DATE_FORMAT))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
-    #[test]
-    fn version_parse_preview() {
-        let v = Version::try_from("application/vnd.atlas.preview").unwrap();
-        assert!(matches!(v, Version::Preview(_)));
+    #[rstest]
+    #[case("application/vnd.atlas.preview", Version::Preview)]
+    #[case("application/vnd.atlas.2024-01-15", Version::date(2024, 1, 15).unwrap())]
+    #[case("application/vnd.atlas.0001-01-01", Version::date(1, 1, 1).unwrap())]
+    #[case("application/vnd.atlas.2024-02-29", Version::date(2024, 2, 29).unwrap())]
+    #[case(
+        "application/vnd.atlas.2024-01-15.upcoming",
+        Version::upcoming(2024, 1, 15).unwrap()
+    )]
+    #[case(
+        "application/vnd.atlas.9999-12-31.upcoming",
+        Version::upcoming(9999, 12, 31).unwrap()
+    )]
+    fn parses_and_displays_as_the_same_text(#[case] text: &str, #[case] version: Version) {
+        assert_eq!(text.parse::<Version>(), Ok(version));
+        assert_eq!(version.to_string(), text);
     }
 
-    #[test]
-    fn version_parse_date() {
-        let v = Version::try_from("application/vnd.atlas.2024-01-15").unwrap();
-        assert!(matches!(v, Version::Date(_)));
+    #[rstest]
+    #[case("", VersionError::MissingPrefix)]
+    #[case("2024-01-15", VersionError::MissingPrefix)]
+    #[case("application/json", VersionError::MissingPrefix)]
+    #[case("application/vnd.atlas.", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.not-a-date", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024-01", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024-1-5", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.+2024-1-5", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024-13-45", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2023-02-29", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024-01-15-01", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024-01-15.preview", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas..upcoming", DateError::InvalidDateFormat.into())]
+    fn rejects(#[case] text: &str, #[case] expected: VersionError) {
+        assert_eq!(text.parse::<Version>(), Err(expected));
     }
 
-    #[test]
-    fn version_parse_date_edge() {
-        let v = Version::try_from("application/vnd.atlas.2000-12-31").unwrap();
-        assert!(matches!(v, Version::Date(_)));
-    }
-
-    #[test]
-    fn version_parse_upcoming() {
-        let v = Version::try_from("application/vnd.atlas.2024-01-15.upcoming").unwrap();
-        assert!(matches!(v, Version::Upcoming(_)));
-    }
-
-    #[test]
-    fn version_parse_upcoming_edge() {
-        let v = Version::try_from("application/vnd.atlas.1999-01-01.upcoming").unwrap();
-        assert!(matches!(v, Version::Upcoming(_)));
-    }
-
-    #[test]
-    fn version_parse_missing_prefix_empty() {
-        let err = Version::try_from("").unwrap_err();
-        assert!(matches!(err, VersionError::MissingPrefix));
-    }
-
-    #[test]
-    fn version_parse_missing_prefix_no_prefix() {
-        let err = Version::try_from("2024-01-15").unwrap_err();
-        assert!(matches!(err, VersionError::MissingPrefix));
-    }
-
-    #[test]
-    fn version_parse_missing_prefix_wrong_prefix() {
-        let err = Version::try_from("vnd.atlas.2024-01-15").unwrap_err();
-        assert!(matches!(err, VersionError::MissingPrefix));
-    }
-
-    #[test]
-    fn version_parse_missing_prefix_wrong_vendor() {
-        let err = Version::try_from("application/vnd.other.2024-01-15").unwrap_err();
-        assert!(matches!(err, VersionError::MissingPrefix));
-    }
-
-    #[test]
-    fn version_parse_prefix_only_empty_remainder() {
-        let err = Version::try_from("application/vnd.atlas.").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_invalid_date_not_a_date() {
-        let err = Version::try_from("application/vnd.atlas.not-a-date").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_invalid_date_too_few_parts() {
-        let err = Version::try_from("application/vnd.atlas.2024-01").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_invalid_date_extra_junk() {
-        let err = Version::try_from("application/vnd.atlas.2024-01-15-00").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_preview_extra_not_preview() {
-        let err = Version::try_from("application/vnd.atlas.preview.extra").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_upcoming_extra() {
-        let err = Version::try_from("application/vnd.atlas.2024-01-15.upcoming.extra").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_parse_upcoming_case_sensitive() {
-        let err = Version::try_from("application/vnd.atlas.2024-01-15.Upcoming").unwrap_err();
-        assert!(matches!(err, VersionError::InvalidDate(_)));
-    }
-
-    #[test]
-    fn version_from_str() {
-        let v: Version = "application/vnd.atlas.preview".parse().unwrap();
-        assert!(matches!(v, Version::Preview(_)));
-    }
-
-    #[test]
-    fn version_display_date() {
+    #[rstest]
+    #[case(2024, 13, 1)]
+    #[case(2024, 0, 1)]
+    #[case(2024, 1, 32)]
+    #[case(2023, 2, 29)]
+    #[case(-1, 1, 1)]
+    #[case(10000, 1, 1)]
+    fn date_rejects_what_is_not_a_calendar_date(
+        #[case] year: i32,
+        #[case] month: u32,
+        #[case] day: u32,
+    ) {
         assert_eq!(
-            Version::date(2024, 10, 23).to_string(),
-            "application/vnd.atlas.2024-10-23"
+            Date::new(year, month, day),
+            Err(InvalidDate { year, month, day })
         );
-    }
-
-    #[test]
-    fn version_display_date_pads_month_and_day() {
-        assert_eq!(
-            Version::date(2024, 1, 5).to_string(),
-            "application/vnd.atlas.2024-01-05"
-        );
-    }
-
-    #[test]
-    fn version_display_preview() {
-        assert_eq!(
-            Version::preview().to_string(),
-            "application/vnd.atlas.preview"
-        );
-    }
-
-    #[test]
-    fn version_display_upcoming() {
-        assert_eq!(
-            Version::upcoming(2024, 10, 23).to_string(),
-            "application/vnd.atlas.2024-10-23.upcoming"
-        );
-    }
-
-    #[test]
-    fn version_display_roundtrips_with_parse() {
-        let versions = [
-            Version::date(2024, 10, 23),
-            Version::preview(),
-            Version::upcoming(2025, 3, 1),
-        ];
-        for v in versions {
-            let s = v.to_string();
-            let parsed: Version = s.parse().unwrap();
-            assert_eq!(v, parsed);
-        }
-    }
-
-    #[test]
-    fn date_parse_valid() {
-        let _ = Date::from_str("2024-01-15").unwrap();
-    }
-
-    #[test]
-    fn date_parse_too_few_parts() {
-        let err = Date::from_str("2024-01").unwrap_err();
-        assert!(matches!(err, DateError::InvalidDateFormat));
-    }
-
-    #[test]
-    fn date_parse_not_a_date() {
-        let err = Date::from_str("not-a-date").unwrap_err();
-        assert!(matches!(err, DateError::InvalidDateFormat));
-    }
-
-    #[test]
-    fn date_parse_empty() {
-        let err = Date::from_str("").unwrap_err();
-        assert!(matches!(err, DateError::InvalidDateFormat));
     }
 }

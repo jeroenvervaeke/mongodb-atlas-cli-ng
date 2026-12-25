@@ -12,9 +12,12 @@
 //!   - **ServiceAccount**: OAuth2 client credentials grant
 //!   - **ApiKeys**: HTTP Digest authentication
 //!
-//! - [`AuthError`]: Error type for authentication failures.
+//! - [`AuthError`]: Error type for authentication failures, with
+//!   [`OAuthError`], [`DiscoveryError`] and [`DigestError`] for what went
+//!   wrong in each flow.
 //!
-//! - [`OAuthTokenResponse`]: The parsed response from an OAuth2 token endpoint.
+//! - [`OAuthTokenResponse`] and [`CachedToken`]: The response of an OAuth2
+//!   token endpoint and the token the middleware keeps from it.
 //!
 //! Token acquisition is handled internally by the middleware — it uses the
 //! inner Tower service to POST to the token endpoint, so no separate HTTP
@@ -24,13 +27,13 @@
 //!
 //! ```rust,ignore
 //! use tower::ServiceBuilder;
-//! use mongodb_atlas_cli::client::AuthenticationLayer;
+//! use mongodb_atlas_cli::{client::AuthenticationLayer, secrets::ApiKeys};
 //!
 //! // Digest auth (ApiKeys) — simplest setup, no token endpoint needed.
-//! let auth_layer = AuthenticationLayer::api_keys(
-//!     "my-public-key".into(),
-//!     "my-private-key".into(),
-//! );
+//! let auth_layer = AuthenticationLayer::api_keys(ApiKeys::new(
+//!     "my-public-key".parse()?,
+//!     "my-private-key".parse()?,
+//! ));
 //!
 //! let client = ServiceBuilder::new()
 //!     .layer(auth_layer)
@@ -39,10 +42,14 @@
 
 pub mod auth;
 mod auth_server;
-pub mod digest;
+mod cached_token;
+mod digest;
 pub mod error;
 pub mod oauth;
 
-pub use auth::{AuthMethod, Authentication, AuthenticationLayer};
+pub use auth::{Authentication, AuthenticationLayer, TokenPersistence};
+pub use auth_server::DiscoveryError;
+pub use cached_token::CachedToken;
+pub use digest::DigestError;
 pub use error::{AuthError, FromConfigError};
-pub use oauth::{CachedToken, OAuthError, OAuthTokenResponse};
+pub use oauth::{OAuthError, OAuthTokenResponse};

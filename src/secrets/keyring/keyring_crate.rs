@@ -15,48 +15,59 @@
 
 use keyring::Entry;
 
-use crate::secrets::{SecretStoreError, encoding::EncodedSecret, keyring::KeychainService};
+use crate::secrets::{
+    SecretStoreError,
+    encoding::EncodedSecret,
+    keyring::{KeychainService, KeyringBackend},
+};
 
-pub fn is_available(service: &KeychainService, account: &str) -> bool {
-    let Ok(entry) = entry(service, account) else {
-        return false;
-    };
-    is_reachable(entry.get_secret())
-}
+/// The keyring of the OS, through the `keyring` crate.
+pub struct KeyringCrate;
 
-pub fn get(
-    service: &KeychainService,
-    account: &str,
-) -> Result<Option<EncodedSecret>, SecretStoreError> {
-    match entry(service, account)?.get_secret() {
-        Ok(bytes) => String::from_utf8(bytes)
-            .map(|s| Some(EncodedSecret(s)))
-            .map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
-                reason: format!("secret is not valid UTF-8: {e}"),
-            }),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(backend_error(e)),
+impl KeyringBackend for KeyringCrate {
+    fn is_available(&self, service: &KeychainService, account: &str) -> bool {
+        let Ok(entry) = entry(service, account) else {
+            return false;
+        };
+        is_reachable(entry.get_secret())
     }
-}
 
-pub fn set(
-    service: &KeychainService,
-    account: &str,
-    value: &EncodedSecret,
-) -> Result<(), SecretStoreError> {
-    entry(service, account)?
-        .set_secret(value.as_str().as_bytes())
-        .map_err(backend_error)
-}
+    fn get(
+        &self,
+        service: &KeychainService,
+        account: &str,
+    ) -> Result<Option<EncodedSecret>, SecretStoreError> {
+        match entry(service, account)?.get_secret() {
+            Ok(bytes) => String::from_utf8(bytes)
+                .map(|s| Some(EncodedSecret(s)))
+                .map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
+                    reason: format!("secret is not valid UTF-8: {e}"),
+                }),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(backend_error(e)),
+        }
+    }
 
-pub fn delete(service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
-    delete_entry(&entry(service, account)?)?;
-    // Releases before the go-keyring naming fix stored Windows credentials under
-    // keyring-rs's default `<account>.<service>` target. Drop those too so
-    // `logout` doesn't leave live keys behind in Credential Manager.
-    #[cfg(windows)]
-    delete_entry(&Entry::new(service.as_str(), account).map_err(invalid_entry)?)?;
-    Ok(())
+    fn set(
+        &self,
+        service: &KeychainService,
+        account: &str,
+        value: &EncodedSecret,
+    ) -> Result<(), SecretStoreError> {
+        entry(service, account)?
+            .set_secret(value.as_str().as_bytes())
+            .map_err(backend_error)
+    }
+
+    fn delete(&self, service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
+        delete_entry(&entry(service, account)?)?;
+        // Releases before the go-keyring naming fix stored Windows credentials under
+        // keyring-rs's default `<account>.<service>` target. Drop those too so
+        // `logout` doesn't leave live keys behind in Credential Manager.
+        #[cfg(windows)]
+        delete_entry(&Entry::new(service.as_str(), account).map_err(invalid_entry)?)?;
+        Ok(())
+    }
 }
 
 fn delete_entry(entry: &Entry) -> Result<(), SecretStoreError> {

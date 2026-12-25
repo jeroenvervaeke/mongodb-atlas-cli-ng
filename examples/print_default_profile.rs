@@ -4,8 +4,10 @@ use mongodb_atlas_cli::{
 };
 
 pub fn main() {
+    let profile = ProfileName::default();
+
     // Load the config
-    let config = config::load_config(Some("default")).unwrap();
+    let config = config::load_config(Some(&profile)).unwrap();
     println!("{:#?}", config);
 
     // Get the authentication type used in the config
@@ -16,7 +18,6 @@ pub fn main() {
 
     // Get the secret store
     let secret_store = get_secret_store().unwrap();
-    let profile = ProfileName::new("default").unwrap();
     let secret = secret_store
         .get(&profile, auth_type.into())
         .unwrap()

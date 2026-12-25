@@ -13,9 +13,10 @@
 use std::fs;
 use std::sync::mpsc::{Receiver, channel};
 
-use http::header::{AUTHORIZATION, CONTENT_LENGTH, TRANSFER_ENCODING};
+use http::header::{AUTHORIZATION, CONTENT_LENGTH};
 use http::{Method, Request, StatusCode};
 use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient, operation};
+use mongodb_atlas_cli::base_url::BaseUrl;
 use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
 use mongodb_atlas_cli::path;
 use mongodb_atlas_cli::secrets::{ProfileName, Secret, get_secret_store};
@@ -23,6 +24,9 @@ use serde::Deserialize;
 use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
 use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
 use wasip3::wit_stream;
+
+mod http_stub;
+use http_stub::{Answer, GZIPPED_CLUSTER, parse_request};
 
 const CONFIG: &str = include_str!("fixtures/wasi.toml");
 const PROFILE: &str = "default";
@@ -109,13 +113,6 @@ fn post_sends_the_request_body() {
 
 #[test]
 fn gzip_response_is_decompressed() {
-    // `{"name":"cluster0"}`, compressed with gzip.
-    const GZIPPED_CLUSTER: &[u8] = &[
-        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xab, 0x56, 0xca, 0x4b, 0xcc,
-        0x4d, 0x55, 0xb2, 0x52, 0x4a, 0xce, 0x29, 0x2d, 0x2e, 0x49, 0x2d, 0x32, 0x50, 0xaa, 0x05,
-        0x00, 0x63, 0xba, 0x44, 0xa4, 0x13, 0x00, 0x00, 0x00,
-    ];
-
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
@@ -188,7 +185,8 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
             .unwrap();
         match stored {
             Some(Secret::ServiceAccount(account)) => {
-                assert_eq!(account.access_token.as_deref(), Some("new-token"));
+                let token = account.cached_token.expect("the token is persisted");
+                assert_eq!(token.token.expose(), "new-token");
             }
             other => panic!("expected a service account, got {other:?}"),
         }
@@ -235,16 +233,17 @@ fn unreachable_server_is_a_service_error() {
 
 /// A client for `profile` of a fresh copy of the config file.
 fn client_for(profile: &str, base_url: &str) -> AtlasClient {
-    fs::create_dir_all(path::home_directory().unwrap()).unwrap();
+    fs::create_dir_all(path::config_directory().unwrap()).unwrap();
     fs::write(path::config_file().unwrap(), CONFIG).unwrap();
-    let mut config = load_config(Some(profile)).unwrap();
-    config.ops_manager_url = Some(base_url.to_string());
+    let profile = ProfileName::new(profile).unwrap();
+    let mut config = load_config(Some(&profile)).unwrap();
+    config.ops_manager_url = Some(BaseUrl::new(base_url).expect("the stub server has an http URL"));
 
     AtlasClient::new(
         config,
-        profile,
+        &profile,
         get_secret_store().unwrap(),
-        get_session_store(profile).unwrap(),
+        get_session_store(&profile).unwrap(),
     )
     .unwrap()
 }
@@ -263,23 +262,6 @@ fn get_cluster() -> GetClusterOperation {
 /// Plays the Atlas API on a local port.
 struct AtlasStub {
     listener: TcpSocket,
-}
-
-/// One response of the stub.
-struct Answer {
-    status: StatusCode,
-    content_encoding: &'static str,
-    body: &'static [u8],
-}
-
-impl Answer {
-    fn json(status: StatusCode, body: &'static str) -> Self {
-        Self {
-            status,
-            content_encoding: "identity",
-            body: body.as_bytes(),
-        }
-    }
 }
 
 impl AtlasStub {
@@ -318,18 +300,10 @@ impl AtlasStub {
                 let (mut incoming, _received) = connection.receive();
                 received.send(read_request(&mut incoming).await).unwrap();
 
-                let mut response = format!(
-                    "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-encoding: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                    answer.status,
-                    answer.content_encoding,
-                    answer.body.len()
-                )
-                .into_bytes();
-                response.extend(answer.body);
                 let (mut outgoing, data) = wit_stream::new();
                 let sent = connection.send(data);
                 // `write_all` returns what the client did not take.
-                assert!(outgoing.write_all(response).await.is_empty());
+                assert!(outgoing.write_all(answer.into_response()).await.is_empty());
                 // Ends the stream, else `sent` never completes.
                 drop(outgoing);
                 sent.await.unwrap();
@@ -353,34 +327,4 @@ async fn read_request(incoming: &mut StreamReader<u8>) -> Request<String> {
         );
         received.extend(chunk);
     }
-}
-
-/// `None` until the head and the whole body have been received.
-fn parse_request(received: &[u8]) -> Option<Request<String>> {
-    let mut header_buffer = [httparse::EMPTY_HEADER; 32];
-    let mut head = httparse::Request::new(&mut header_buffer);
-    let httparse::Status::Complete(head_length) = head.parse(received).unwrap() else {
-        return None;
-    };
-    let mut request = Request::builder()
-        .method(head.method.unwrap())
-        .uri(head.path.unwrap());
-    for header in head.headers {
-        request = request.header(header.name, header.value);
-    }
-
-    let headers = request.headers_ref().unwrap();
-    assert!(
-        !headers.contains_key(TRANSFER_ENCODING),
-        "the stub only reads a body that has a content-length"
-    );
-    let content_length = headers
-        .get(CONTENT_LENGTH)
-        .map_or(0, |length| length.to_str().unwrap().parse().unwrap());
-    let body = &received[head_length..];
-    (body.len() >= content_length).then(|| {
-        request
-            .body(String::from_utf8(body.to_vec()).unwrap())
-            .unwrap()
-    })
 }

@@ -12,6 +12,8 @@ use super::{
     migrate,
     version::{ConfigVersion, InvalidConfigVersion},
 };
+use crate::secrets::ProfileName;
+use crate::toml_file::{self, ReadTomlFileError};
 
 const VERSION: &str = "version";
 const GLOBAL_ORIGIN: &str = "global";
@@ -42,19 +44,38 @@ pub enum ParseConfigFileError {
     InvalidVersion(#[from] InvalidConfigVersion),
 }
 
+impl From<ReadTomlFileError> for ReadConfigFileError {
+    fn from(error: ReadTomlFileError) -> Self {
+        match error {
+            ReadTomlFileError::Read(path, e) => ReadConfigFileError::ReadFile(path, e),
+            ReadTomlFileError::Parse(_, e) => ParseConfigFileError::InvalidToml(e).into(),
+        }
+    }
+}
+
+impl From<InvalidConfigVersion> for ReadConfigFileError {
+    fn from(error: InvalidConfigVersion) -> Self {
+        ParseConfigFileError::InvalidVersion(error).into()
+    }
+}
+
+/// The error of reading a file that does not exist.
+pub(super) fn not_found() -> std::io::Error {
+    std::io::ErrorKind::NotFound.into()
+}
+
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 #[error("Profile {0} is not a table")]
 pub struct ProfileNotATable(String);
 
 impl ConfigFile {
     pub(super) fn read(path: &Path) -> Result<Self, ReadConfigFileError> {
-        let content = std::fs::read_to_string(path)
-            .map_err(|e| ReadConfigFileError::ReadFile(path.to_path_buf(), e))?;
-        Ok(Self::parse(&content)?)
+        let root = toml_file::read(path)?
+            .ok_or_else(|| ReadConfigFileError::ReadFile(path.to_path_buf(), not_found()))?;
+        Ok(Self::from_root(root)?)
     }
 
-    fn parse(content: &str) -> Result<Self, ParseConfigFileError> {
-        let root: Table = toml::from_str(content)?;
+    fn from_root(root: Table) -> Result<Self, InvalidConfigVersion> {
         let version = ConfigVersion::from_property(root.get(VERSION))?;
         Ok(Self { version, root })
     }
@@ -74,14 +95,17 @@ impl ConfigFile {
 
     /// The properties of one profile, in the latest format. A profile that
     /// is not in the file has none.
-    pub(super) fn profile(&self, profile_name: &str) -> Result<Properties, ProfileNotATable> {
-        let mut profile = match self.root.get(profile_name) {
+    pub(super) fn profile(
+        &self,
+        profile_name: &ProfileName,
+    ) -> Result<Properties, ProfileNotATable> {
+        let mut profile = match self.root.get(profile_name.as_str()) {
             None => Table::new(),
             Some(toml::Value::Table(profile)) => profile.clone(),
             Some(_) => return Err(ProfileNotATable(profile_name.to_string())),
         };
         migrate::to_latest(self.version, &mut profile);
-        Ok(Properties::new(profile_name, profile))
+        Ok(Properties::new(profile_name.as_str(), profile))
     }
 }
 
@@ -142,11 +166,12 @@ impl Source for Properties {
 mod tests {
     use super::*;
 
+    fn parse(content: &str) -> ConfigFile {
+        ConfigFile::from_root(toml::from_str(content).unwrap()).unwrap()
+    }
+
     fn auth_type(file: &str, profile_name: &str) -> Option<String> {
-        let profile = ConfigFile::parse(file)
-            .unwrap()
-            .profile(profile_name)
-            .unwrap();
+        let profile = parse(file).profile(&profile_name.parse().unwrap()).unwrap();
         profile
             .collect()
             .unwrap()
@@ -170,10 +195,10 @@ mod tests {
 
     #[test]
     fn a_profile_that_is_not_in_the_file_has_no_properties() {
-        let file = ConfigFile::parse("version = 3").unwrap();
+        let file = parse("version = 3");
 
         assert!(
-            file.profile("default")
+            file.profile(&ProfileName::default())
                 .unwrap()
                 .collect()
                 .unwrap()
@@ -183,19 +208,19 @@ mod tests {
 
     #[test]
     fn rejects_a_profile_that_is_not_a_table() {
-        let file = ConfigFile::parse("default = 'cloud'").unwrap();
+        let file = parse("default = 'cloud'");
 
         assert_eq!(
-            file.profile("default").unwrap_err(),
+            file.profile(&ProfileName::default()).unwrap_err(),
             ProfileNotATable("default".to_string())
         );
     }
 
     #[test]
     fn debug_output_leaves_out_the_values() {
-        let file = ConfigFile::parse("[default]\nprivate_api_key = 'S3CR3T'").unwrap();
+        let file = parse("[default]\nprivate_api_key = 'S3CR3T'");
 
-        let debug = format!("{:?}", file.profile("default").unwrap());
+        let debug = format!("{:?}", file.profile(&ProfileName::default()).unwrap());
 
         assert!(debug.contains("private_api_key"), "{debug}");
         assert!(!debug.contains("S3CR3T"), "{debug}");
@@ -203,7 +228,7 @@ mod tests {
 
     #[test]
     fn global_properties_leave_out_the_profiles() {
-        let file = ConfigFile::parse("skip_update_check = true\n[default]\norg_id = 'a'").unwrap();
+        let file = parse("skip_update_check = true\n[default]\norg_id = 'a'");
 
         let global = file.global().collect().unwrap();
 

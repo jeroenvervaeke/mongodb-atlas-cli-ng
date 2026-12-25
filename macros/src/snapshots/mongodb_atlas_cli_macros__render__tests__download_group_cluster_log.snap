@@ -1,0 +1,61 @@
+---
+source: macros/src/render.rs
+expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
+---
+mod __generated {
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct DownloadGroupClusterLogRequest {}
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+    pub struct DownloadGroupClusterLogOperationUrlParams {
+        pub group_id: String,
+        pub host_name: String,
+        pub log_name: String,
+    }
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+    pub struct DownloadGroupClusterLogOperation {
+        pub url_parameters: DownloadGroupClusterLogOperationUrlParams,
+    }
+    impl ::mongodb_atlas_cli::atlas::Operation for DownloadGroupClusterLogOperation {
+        type Response = ::mongodb_atlas_cli::atlas::__private::bytes::Bytes;
+        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+            ::mongodb_atlas_cli::atlas::__private::http::Method::GET
+        }
+        fn url(&self) -> String {
+            format!(
+                "/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz",
+                group_id = ::mongodb_atlas_cli::atlas::__private::path_segment(& self
+                .url_parameters.group_id), host_name =
+                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
+                .host_name), log_name =
+                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
+                .log_name)
+            )
+        }
+        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+            {
+                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::__private::date_version(
+                    2023i32,
+                    2u32,
+                    1u32,
+                );
+                VERSION
+            }
+        }
+        fn response_type(&self) -> ::mongodb_atlas_cli::atlas::ResponseType {
+            ::mongodb_atlas_cli::atlas::ResponseType::Gzip
+        }
+        fn parse_response(
+            bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
+        ) -> ::std::result::Result<
+            Self::Response,
+            ::mongodb_atlas_cli::atlas::OperationError,
+        > {
+            ::std::result::Result::Ok(bytes)
+        }
+    }
+}

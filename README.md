@@ -18,16 +18,6 @@
 - **Better UX**: Improved user experience with more intuitive commands and outputs
 - **Library support**: Use as a Rust library to programmatically interact with MongoDB Atlas
 
-## Installation
-
-### From source
-
-```bash
-git clone https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng
-cd atlas-cli-ng
-cargo install --path .
-```
-
 ## Using as a Library
 
 ### Adding to your project
@@ -36,7 +26,7 @@ Add the following to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-mongodb-atlas-cli = "0.0.1"
+mongodb-atlas-cli = "0.4.0"
 ```
 
 ### Examples

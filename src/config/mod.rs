@@ -5,7 +5,12 @@ use config::{Config, ConfigError, Environment};
 use file::ConfigFile;
 use serde::Deserialize;
 
-use crate::{https_url::HttpsUrl, path::GetCLICfgFilePathError, secrets::SecretKind};
+use crate::{
+    base_url::BaseUrl,
+    https_url::HttpsUrl,
+    path::GetCLICfgFilePathError,
+    secrets::{ProfileName, SecretKind},
+};
 
 pub mod auth_server;
 mod file;
@@ -42,7 +47,7 @@ pub enum LoadCLIConfigError {
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct AtlasCLIConfig {
-    /// The image to used for local deployments
+    /// The image to use for local deployments
     pub local_deployment_image: Option<String>,
     /// The path to the mongosh binary
     pub mongosh_path: Option<String>,
@@ -66,7 +71,7 @@ pub struct AtlasCLIConfig {
     ///
     /// When set, this overrides the default service-based URL for both API
     /// requests and token endpoints. Used for dev/staging environments.
-    pub ops_manager_url: Option<String>,
+    pub ops_manager_url: Option<BaseUrl>,
 
     /// OAuth2 client ID override. Dev/staging environments use a different
     /// client ID than production. When set, this takes priority over the
@@ -88,16 +93,13 @@ pub struct AtlasCLIConfig {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum AuthType {
     /// The Authorization Code flow against the dedicated Authorization Server.
-    #[serde(rename = "user_account")]
     UserAccount,
     /// The device flow, which was `user_account` before config version 3.
-    #[serde(rename = "user_account_legacy")]
     UserAccountLegacy,
-    #[serde(rename = "api_keys")]
     ApiKeys,
-    #[serde(rename = "service_account")]
     ServiceAccount,
 }
 
@@ -112,10 +114,9 @@ impl From<AuthType> for SecretKind {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum Service {
-    #[serde(rename = "cloud")]
     Cloud,
-    #[serde(rename = "cloudgov")]
     CloudGov,
 }
 
@@ -125,12 +126,10 @@ impl AtlasCLIConfig {
     /// Priority (matching the Go CLI):
     /// 1. `ops_manager_url` from the config (custom/dev environments)
     /// 2. Default URL derived from the `service` field
-    pub fn base_url(&self) -> &str {
-        if let Some(url) = &self.ops_manager_url {
-            url.trim_end_matches('/')
-        } else {
-            self.service.unwrap_or(Service::Cloud).default_base_url()
-        }
+    pub fn base_url(&self) -> BaseUrl {
+        self.ops_manager_url
+            .clone()
+            .unwrap_or_else(|| self.service.unwrap_or(Service::Cloud).default_base_url())
     }
 
     /// Returns the OAuth2 client ID for device-flow authentication.
@@ -174,11 +173,12 @@ impl AtlasCLIConfig {
 
 impl Service {
     /// The default base URL for this service environment.
-    pub fn default_base_url(&self) -> &'static str {
-        match self {
+    pub fn default_base_url(&self) -> BaseUrl {
+        let base_url = match self {
             Service::Cloud => "https://cloud.mongodb.com",
             Service::CloudGov => "https://cloud.mongodbgov.com",
-        }
+        };
+        BaseUrl::new(base_url).expect("the literal is an absolute https URL")
     }
 
     /// The well-known OAuth2 client ID for the Atlas CLI device flow.
@@ -204,16 +204,17 @@ impl Service {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
-    #[serde(rename = "json")]
     Json,
-    #[serde(rename = "plaintext")]
     Plaintext,
 }
 
 /// Load the config from the default file and environment variables for a given profile
 /// If no profile name is provided, the default profile is loaded
-pub fn load_config(profile_name: Option<&str>) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
+pub fn load_config(
+    profile_name: Option<&ProfileName>,
+) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     // Get the default path to the config file
     let config_file_path = crate::path::config_file()?;
 
@@ -228,9 +229,11 @@ pub fn load_config(profile_name: Option<&str>) -> Result<AtlasCLIConfig, LoadCLI
 pub fn load_config_from_file(
     config_file_path: impl AsRef<Path>,
     load_environment_variables: bool,
-    profile_name: Option<&str>,
+    profile_name: Option<&ProfileName>,
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let config_file = ConfigFile::read(config_file_path.as_ref())?;
+    let default_profile = ProfileName::default();
+    let profile_name = profile_name.unwrap_or(&default_profile);
 
     // Build the config using the same logic as the current CLI implementation
     //
@@ -241,21 +244,98 @@ pub fn load_config_from_file(
     // 4. Environment variables with new prefix "MONGODB_ATLAS_" (optionally loaded for testing)
     let mut config_builder = Config::builder()
         .add_source(config_file.global())
-        .add_source(config_file.profile(profile_name.unwrap_or("default"))?);
+        .add_source(config_file.profile(profile_name)?);
 
     // Add the environment variables if enabled
     if load_environment_variables {
         config_builder = config_builder
-            .add_source(Environment::with_prefix("MCLI"))
-            .add_source(Environment::with_prefix("MONGODB_ATLAS"));
+            .add_source(environment("MCLI"))
+            .add_source(environment("MONGODB_ATLAS"));
     }
 
     Ok(config_builder.build()?.try_deserialize()?)
 }
 
+/// The environment variables with a prefix. An empty variable counts as not
+/// set, as it does for the Go Atlas CLI.
+fn environment(prefix: &str) -> Environment {
+    Environment::with_prefix(prefix).ignore_empty(true)
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use rstest::rstest;
+
     use super::*;
+
+    #[test]
+    fn empty_environment_variable_does_not_override_the_config() {
+        let variables = HashMap::from([
+            ("MONGODB_ATLAS_ORG_ID".to_string(), String::new()),
+            ("MONGODB_ATLAS_SERVICE".to_string(), String::new()),
+            (
+                "MONGODB_ATLAS_PROJECT_ID".to_string(),
+                "from-env".to_string(),
+            ),
+        ]);
+
+        let config: AtlasCLIConfig = Config::builder()
+            .set_default("org_id", "from-file")
+            .unwrap()
+            .add_source(environment("MONGODB_ATLAS").source(Some(variables)))
+            .build()
+            .unwrap()
+            .try_deserialize()
+            .unwrap();
+
+        assert_eq!(config.org_id.as_deref(), Some("from-file"));
+        assert_eq!(config.service, None);
+        assert_eq!(config.project_id.as_deref(), Some("from-env"));
+    }
+
+    #[rstest]
+    #[case(None, None, "https://cloud.mongodb.com")]
+    #[case(None, Some(Service::Cloud), "https://cloud.mongodb.com")]
+    #[case(None, Some(Service::CloudGov), "https://cloud.mongodbgov.com")]
+    #[case(
+        Some("http://localhost:8080/"),
+        Some(Service::CloudGov),
+        "http://localhost:8080"
+    )]
+    fn base_url_prefers_the_ops_manager_url_over_the_service_default(
+        #[case] ops_manager_url: Option<&str>,
+        #[case] service: Option<Service>,
+        #[case] expected: &str,
+    ) {
+        let config = AtlasCLIConfig {
+            ops_manager_url: ops_manager_url.map(|url| BaseUrl::new(url).unwrap()),
+            service,
+            ..Default::default()
+        };
+
+        assert_eq!(config.base_url().as_str(), expected);
+    }
+
+    #[rstest]
+    #[case(None, None, "0oabtxactgS3gHIR0297")]
+    #[case(None, Some(Service::Cloud), "0oabtxactgS3gHIR0297")]
+    #[case(None, Some(Service::CloudGov), "0oabtyfelbTBdoucy297")]
+    #[case(Some("custom-client"), Some(Service::CloudGov), "custom-client")]
+    fn cli_client_id_prefers_the_configured_client_id_over_the_service_default(
+        #[case] client_id: Option<&str>,
+        #[case] service: Option<Service>,
+        #[case] expected: &str,
+    ) {
+        let config = AtlasCLIConfig {
+            client_id: client_id.map(String::from),
+            service,
+            ..Default::default()
+        };
+
+        assert_eq!(config.cli_client_id(), expected);
+    }
 
     #[test]
     fn auth_server_issuer_prefers_the_configured_url_over_the_service_default() {
@@ -284,7 +364,7 @@ mod tests {
         }
     }
 
-    #[rstest::rstest]
+    #[rstest]
     #[case(AuthType::ApiKeys, SecretKind::ApiKeys)]
     #[case(AuthType::ServiceAccount, SecretKind::ServiceAccount)]
     #[case(AuthType::UserAccount, SecretKind::UserAccount)]

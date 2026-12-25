@@ -6,14 +6,19 @@ use http::Method;
 #[cfg(feature = "derive")]
 pub use mongodb_atlas_cli_macros::operation;
 
+#[cfg(feature = "derive")]
+#[doc(hidden)]
+pub mod __private;
 pub mod client;
+mod error;
 pub mod layer;
 pub mod paginated;
 mod version;
 
-pub use layer::OperationError;
-pub use version::Version;
+pub use error::{AtlasApiError, OperationError};
+pub use version::{Date, DateError, InvalidDate, Version, VersionError};
 
+/// The response format an operation asks for in the `Accept` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResponseType {
     #[default]
@@ -30,22 +35,32 @@ impl fmt::Display for ResponseType {
     }
 }
 
+/// One call to the Atlas Admin API: what to send and how to read the answer.
 pub trait Operation {
+    /// What a successful call returns.
     type Response;
 
+    /// The HTTP method of the request.
     fn method(&self) -> Method;
+    /// The path and query string, starting with `/`. It is appended to the
+    /// base URL of the config, so it must not contain a scheme or host.
     fn url(&self) -> String;
+    /// The API version, sent in the `Accept` and `Content-Type` headers.
     fn version(&self) -> Version;
+    /// The format asked for in the `Accept` header. JSON unless overridden.
     fn response_type(&self) -> ResponseType {
         ResponseType::Json
     }
-    fn request_body(&self) -> Bytes {
-        Bytes::new()
+    /// The JSON request body. Empty (the default) sends no body and no
+    /// `Content-Type` header.
+    fn request_body(&self) -> Result<Bytes, OperationError> {
+        Ok(Bytes::new())
     }
     /// Convert raw response bytes into `Self::Response`.
     ///
     /// The macro generates this automatically:
     /// - JSON operations deserialize with `serde_json`.
     /// - Gzip / binary operations return the bytes as-is.
-    fn parse_response(bytes: Bytes) -> Result<Self::Response, layer::OperationError>;
+    /// - Operations without a response body ignore the bytes.
+    fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError>;
 }

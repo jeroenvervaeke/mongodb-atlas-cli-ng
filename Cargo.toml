@@ -9,7 +9,6 @@ authors = ["Jeroen Vervaeke <atlas-cli-ng.s29p5@simplelogin.com>"]
 description = "Opinionated alternative CLI and library to interact with the MongoDB Atlas Admin API"
 license = "MIT"
 repository = "https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng"
-homepage = "https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng"
 readme = "README.md"
 keywords = ["mongodb", "atlas", "cli", "atlas-cli"]
 categories = ["command-line-utilities", "database"]
@@ -46,6 +45,7 @@ hex = "0.4.3"
 http = "1.4.1"
 http-body = "1.0.1"
 http-body-util = "0.1.3"
+secrecy = "0.10.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0.18"
@@ -85,6 +85,7 @@ pretty_assertions = "1.4.1"
 anyhow = "1.0.102"
 clap = { version = "4.6.1", features = ["derive"] }
 rstest = "0.29.1"
+httparse = "1.10.1"
 
 # Neither builds for WASI as it is used here. tempfile takes getrandom 0.3 or
 # 0.4, and Cargo picks the 0.3 that other dependencies already use. Only
@@ -95,5 +96,4 @@ tempfile = "3.27.0"
 tokio = { version = "1", features = ["full"] }
 
 [target.'cfg(target_os = "wasi")'.dev-dependencies]
-httparse = "1.10.1"
 tokio = { version = "1", features = ["macros", "rt"] }

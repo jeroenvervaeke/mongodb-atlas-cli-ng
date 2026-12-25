@@ -65,7 +65,7 @@ mod tests {
     }
 
     fn secret(public_api_key: &str) -> Secret {
-        ApiKeys::new(public_api_key.into(), "private".into()).into()
+        ApiKeys::new(public_api_key.parse().unwrap(), "private".parse().unwrap()).into()
     }
 
     fn unavailable() -> SecretStoreError {

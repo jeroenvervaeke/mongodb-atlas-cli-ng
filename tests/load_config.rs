@@ -1,15 +1,10 @@
 use mongodb_atlas_cli::config;
+use mongodb_atlas_cli::secrets::ProfileName;
 use pretty_assertions::assert_eq;
 use rstest::rstest;
 
 mod helper;
-use helper::fixture_path;
-
-fn file_with(content: &str) -> tempfile::NamedTempFile {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(file.path(), content).unwrap();
-    file
-}
+use helper::{copy_of_fixture, file_with, fixture_path};
 
 #[test]
 fn minimal_config() {
@@ -57,7 +52,7 @@ fn user_account_profile_config() {
     let actual = config::load_config_from_file(
         fixture_path("02-user-account.toml"),
         false,
-        Some("profile_1"),
+        Some(&profile_name("profile_1")),
     )
     .expect("should be able to load config file");
 
@@ -89,7 +84,7 @@ fn all_options_config_profile_with_user_account() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some("profile_with_user_account"),
+        Some(&profile_name("profile_with_user_account")),
     )
     .expect("should be able to load config file");
 
@@ -109,7 +104,7 @@ fn user_account_session_is_read_from_the_profile() {
     let actual = config::load_config_from_file(
         fixture_path("05-all-credential-types.toml"),
         false,
-        Some("profile_with_user_account"),
+        Some(&profile_name("profile_with_user_account")),
     )
     .expect("should be able to load config file");
 
@@ -121,7 +116,7 @@ fn all_options_config_profile_with_user_account_legacy() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some("profile_with_user_account_legacy"),
+        Some(&profile_name("profile_with_user_account_legacy")),
     )
     .expect("should be able to load config file");
 
@@ -144,7 +139,7 @@ fn all_options_config_profile_with_api_keys() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some("profile_with_api_keys"),
+        Some(&profile_name("profile_with_api_keys")),
     )
     .expect("should be able to load config file");
 
@@ -170,7 +165,7 @@ fn all_options_config_profile_with_service_account() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some("profile_with_service_account"),
+        Some(&profile_name("profile_with_service_account")),
     )
     .expect("should be able to load config file");
 
@@ -187,8 +182,9 @@ fn older_versions_load_as_the_latest_auth_types(
     #[case] profile: &str,
     #[case] expected: Option<config::AuthType>,
 ) {
-    let actual = config::load_config_from_file(fixture_path(fixture), false, Some(profile))
-        .expect("should be able to load config file");
+    let actual =
+        config::load_config_from_file(fixture_path(fixture), false, Some(&profile_name(profile)))
+            .expect("should be able to load config file");
 
     assert_eq!(expected, actual.auth_type);
 }
@@ -215,9 +211,12 @@ fn an_older_version_loads_its_profile_and_global_properties(
         ..global_properties
     };
 
-    let actual =
-        config::load_config_from_file(fixture_path(fixture), false, Some("profile_with_api_keys"))
-            .expect("should be able to load config file");
+    let actual = config::load_config_from_file(
+        fixture_path(fixture),
+        false,
+        Some(&profile_name("profile_with_api_keys")),
+    )
+    .expect("should be able to load config file");
 
     assert_eq!(expected, actual);
 }
@@ -225,10 +224,14 @@ fn an_older_version_loads_its_profile_and_global_properties(
 #[test]
 fn loading_an_older_version_leaves_the_file_as_it_is() {
     let fixture = std::fs::read_to_string(fixture_path("07-version-1.toml")).unwrap();
-    let file = file_with(&fixture);
+    let file = copy_of_fixture("07-version-1.toml");
 
-    config::load_config_from_file(file.path(), false, Some("profile_with_user_account"))
-        .expect("should be able to load config file");
+    config::load_config_from_file(
+        file.path(),
+        false,
+        Some(&profile_name("profile_with_user_account")),
+    )
+    .expect("should be able to load config file");
 
     assert_eq!(fixture, std::fs::read_to_string(file.path()).unwrap());
 }
@@ -301,4 +304,8 @@ fn rejects_a_profile_that_is_not_a_table() {
         result,
         Err(config::LoadCLIConfigError::InvalidProfile(_))
     ));
+}
+
+fn profile_name(name: &str) -> ProfileName {
+    name.parse().expect("a valid profile name")
 }

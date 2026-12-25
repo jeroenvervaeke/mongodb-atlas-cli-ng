@@ -40,205 +40,185 @@
 use std::borrow::Cow;
 
 use digest_auth::{AuthContext, HttpMethod, WwwAuthenticateHeader};
-use http::header::WWW_AUTHENTICATE;
-use http::{HeaderValue, Response, StatusCode};
+use std::str::Utf8Error;
 
-use super::error::AuthError;
+use http::header::{InvalidHeaderValue, WWW_AUTHENTICATE};
+use http::{HeaderValue, Method, Response, StatusCode};
 
-/// Extract a Digest authentication challenge from an HTTP response.
+use crate::secrets::ApiKeys;
+
+const DIGEST_SCHEME: &[u8] = b"digest";
+
+/// A source error of this module's dependency, kept out of the public API.
+type Source = Box<dyn std::error::Error + Send + Sync>;
+
+/// What can go wrong when answering a Digest challenge.
+#[derive(Debug, thiserror::Error)]
+pub enum DigestError {
+    /// The Digest challenge of the server is not text.
+    #[error("the Digest challenge is not UTF-8: {0}")]
+    InvalidChallengeText(#[source] Utf8Error),
+
+    /// The Digest challenge of the server could not be parsed.
+    #[error("the Digest challenge is invalid: {0}")]
+    InvalidChallenge(#[source] Source),
+
+    /// The response to the challenge could not be computed, for example
+    /// because the server asks for an algorithm that is not supported.
+    #[error("failed to compute the Digest response: {0}")]
+    ComputeResponse(#[source] Source),
+
+    /// The computed response cannot be sent in an `Authorization` header.
+    #[error("the Digest response contains characters that are invalid in a header: {0}")]
+    InvalidHeader(#[source] InvalidHeaderValue),
+}
+
+/// The Digest challenge of a `401 Unauthorized` response.
 ///
-/// Checks if the response is a `401 Unauthorized` with a
-/// `WWW-Authenticate: Digest ...` header. If so, parses the challenge
-/// and returns the parsed [`WwwAuthenticateHeader`].
-///
-/// Returns `Ok(None)` if:
-/// - The response status is not 401
-/// - There's no `WWW-Authenticate` header
-/// - The `WWW-Authenticate` header uses a different scheme (e.g., Basic)
-///
-/// Returns `Err(AuthError::DigestAuthFailed)` if the header is present
-/// and starts with "Digest" but can't be parsed.
-pub fn extract_digest_challenge<B, E>(
+/// `Ok(None)` when the response is not a 401 or offers no Digest challenge.
+/// A server can offer several schemes, each in its own `WWW-Authenticate`
+/// header, and scheme names are case-insensitive (RFC 9110 §11.1).
+pub(crate) fn extract_digest_challenge<B>(
     response: &Response<B>,
-) -> Result<Option<WwwAuthenticateHeader>, AuthError<E>> {
+) -> Result<Option<WwwAuthenticateHeader>, DigestError> {
     if response.status() != StatusCode::UNAUTHORIZED {
         return Ok(None);
     }
 
-    let Some(www_auth) = response.headers().get(WWW_AUTHENTICATE) else {
-        return Ok(None);
-    };
-
-    // The header value must be valid ASCII for digest auth
-    let www_auth_str = www_auth.to_str().map_err(|e| {
-        AuthError::DigestAuthFailed(format!("non-ASCII WWW-Authenticate header: {e}"))
-    })?;
-
-    // Only handle Digest challenges — ignore Basic, Bearer, etc.
-    if !www_auth_str.starts_with("Digest ") {
-        return Ok(None);
+    for value in response.headers().get_all(WWW_AUTHENTICATE) {
+        let Some(parameters) = digest_parameters(value.as_bytes()) else {
+            continue;
+        };
+        let parameters = str::from_utf8(parameters).map_err(DigestError::InvalidChallengeText)?;
+        // digest_auth only knows the scheme as it is spelled here.
+        return digest_auth::parse(&format!("Digest {parameters}"))
+            .map(Some)
+            .map_err(|e| DigestError::InvalidChallenge(e.into()));
     }
 
-    // Parse the challenge header into its components (realm, nonce, qop,
-    // algorithm, opaque, etc.). The digest_auth crate handles all the
-    // parsing complexity defined in RFC 2617 and 7616.
-    let challenge = digest_auth::parse(www_auth_str).map_err(|e| {
-        AuthError::DigestAuthFailed(format!("failed to parse digest challenge: {e}"))
-    })?;
-
-    Ok(Some(challenge))
+    Ok(None)
 }
 
-/// Compute an `Authorization: Digest ...` header value from a challenge.
+/// What follows the scheme of a Digest challenge. `None` for another scheme.
+fn digest_parameters(challenge: &[u8]) -> Option<&[u8]> {
+    let scheme_end = challenge.iter().position(|byte| *byte == b' ')?;
+    let (scheme, parameters) = challenge.split_at(scheme_end);
+    scheme
+        .eq_ignore_ascii_case(DIGEST_SCHEME)
+        .then_some(parameters.trim_ascii_start())
+}
+
+/// The `Authorization: Digest ...` header that answers `challenge` for a
+/// request with `method` to `uri` (path and query).
 ///
-/// Takes a parsed digest challenge (from [`extract_digest_challenge`]),
-/// the user's credentials, and the request details (method, URI), and
-/// computes the appropriate digest response hash.
-///
-/// The [`digest_auth`] crate handles all the cryptographic details:
-/// - Generating a random `cnonce` (client nonce) for replay protection
-/// - Computing the response hash using MD5 or SHA-256 (server-negotiated)
-/// - Formatting the complete `Authorization: Digest ...` header value
-/// - Tracking the nonce count (`nc`) for nonce reuse
-///
-/// # Arguments
-///
-/// * `challenge` - Mutable because the `digest_auth` crate tracks the nonce
-///   count (`nc`) internally, incrementing it on each call to `respond()`.
-/// * `username` - The public API key (used as the digest username).
-/// * `password` - The private API key (used as the digest password).
-/// * `method` - The HTTP method string (e.g., "GET", "POST").
-/// * `uri` - The request URI path (e.g., "/api/atlas/v2/groups").
-pub fn compute_authorization_header<E>(
+/// The public API key is the Digest username, the private one the password.
+/// `challenge` is mutable because it counts how often its nonce was used.
+pub(crate) fn compute_authorization_header(
     challenge: &mut WwwAuthenticateHeader,
-    username: &str,
-    password: &str,
-    method: &str,
+    keys: &ApiKeys,
+    method: &Method,
     uri: &str,
-) -> Result<HeaderValue, AuthError<E>> {
-    // The digest_auth crate uses Cow<str> for its string fields,
-    // allowing both borrowed and owned strings. We use Cow::Borrowed
-    // since we already have string slices.
+) -> Result<HeaderValue, DigestError> {
     let context = AuthContext {
-        username: Cow::Borrowed(username),
-        password: Cow::Borrowed(password),
+        username: Cow::Borrowed(keys.public_api_key.as_str()),
+        password: Cow::Borrowed(keys.private_api_key.expose()),
         uri: Cow::Borrowed(uri),
         // The body is only needed for qop=auth-int (integrity protection).
         // MongoDB Atlas uses qop=auth, which only protects the URI.
         body: None,
-        method: HttpMethod(Cow::Owned(method.to_string())),
-        // When cnonce is None, digest_auth generates a cryptographically
-        // random one automatically. Only set this for testing.
+        method: HttpMethod(Cow::Borrowed(method.as_str())),
+        // `None` makes digest_auth generate a random client nonce.
         cnonce: None,
     };
 
-    // Compute the digest response. This performs:
-    //   HA1 = H(username:realm:password)
-    //   HA2 = H(method:uri)
-    //   response = H(HA1:nonce:nc:cnonce:qop:HA2)
-    // where H is MD5 or SHA-256 depending on the server's algorithm parameter.
-    let answer = challenge.respond(&context).map_err(|e| {
-        AuthError::DigestAuthFailed(format!("failed to compute digest response: {e}"))
-    })?;
+    let answer = challenge
+        .respond(&context)
+        .map_err(|e| DigestError::ComputeResponse(e.into()))?;
 
-    // The to_string() output is the complete header value:
-    //   Digest username="...", realm="...", nonce="...", uri="...", response="...", ...
-    HeaderValue::from_str(&answer.to_string()).map_err(|e| {
-        AuthError::DigestAuthFailed(format!("digest header contains invalid characters: {e}"))
-    })
+    let mut header =
+        HeaderValue::from_str(&answer.to_string()).map_err(DigestError::InvalidHeader)?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use bytes::Bytes;
     use http_body_util::Full;
+    use rstest::rstest;
 
-    #[test]
-    fn extract_challenge_from_401_with_digest() {
-        let response = Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .header(
-                WWW_AUTHENTICATE,
-                r#"Digest realm="test@example.org", qop="auth", algorithm=MD5, nonce="abc123", opaque="xyz""#,
-            )
-            .body(Full::<Bytes>::new(Bytes::new()))
+    use super::*;
+
+    const DIGEST_CHALLENGE: &str = r#"Digest realm="test@example.org", qop="auth", algorithm=MD5, nonce="abc123", opaque="xyz""#;
+
+    fn unauthorized(challenges: &[&str]) -> Response<Full<Bytes>> {
+        let mut response = Response::builder().status(StatusCode::UNAUTHORIZED);
+        for challenge in challenges {
+            response = response.header(WWW_AUTHENTICATE, *challenge);
+        }
+        response.body(Full::new(Bytes::new())).unwrap()
+    }
+
+    #[rstest]
+    #[case::only_digest(&[DIGEST_CHALLENGE])]
+    #[case::after_another_scheme(&[r#"Basic realm="test""#, DIGEST_CHALLENGE])]
+    #[case::lowercase_scheme(&[r#"digest realm="test@example.org", qop="auth", nonce="abc123""#])]
+    fn finds_the_digest_challenge_of_a_401(#[case] challenges: &[&str]) {
+        let challenge = extract_digest_challenge(&unauthorized(challenges))
+            .unwrap()
             .unwrap();
 
-        let challenge: Result<Option<WwwAuthenticateHeader>, AuthError<String>> =
-            extract_digest_challenge(&response);
-
-        assert!(challenge.is_ok());
-        let challenge = challenge.unwrap();
-        assert!(challenge.is_some());
-
-        let challenge = challenge.unwrap();
         assert_eq!(challenge.realm, "test@example.org");
         assert_eq!(challenge.nonce, "abc123");
     }
 
+    #[rstest]
+    #[case::no_challenge(&[])]
+    #[case::another_scheme(&[r#"Basic realm="test""#])]
+    #[case::scheme_that_starts_with_digest(&[r#"DigestX realm="test""#])]
+    fn a_401_without_digest_challenge_has_none(#[case] challenges: &[&str]) {
+        let challenge = extract_digest_challenge(&unauthorized(challenges)).unwrap();
+
+        assert!(challenge.is_none());
+    }
+
     #[test]
-    fn extract_challenge_returns_none_for_200() {
+    fn a_response_that_is_not_a_401_has_no_challenge() {
         let response = Response::builder()
             .status(StatusCode::OK)
-            .body(Full::<Bytes>::new(Bytes::new()))
+            .header(WWW_AUTHENTICATE, DIGEST_CHALLENGE)
+            .body(Full::new(Bytes::new()))
             .unwrap();
 
-        let challenge: Result<Option<WwwAuthenticateHeader>, AuthError<String>> =
-            extract_digest_challenge(&response);
-
-        assert!(challenge.unwrap().is_none());
+        assert!(extract_digest_challenge(&response).unwrap().is_none());
     }
 
     #[test]
-    fn extract_challenge_returns_none_for_basic_auth() {
-        let response = Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .header(WWW_AUTHENTICATE, "Basic realm=\"test\"")
-            .body(Full::<Bytes>::new(Bytes::new()))
-            .unwrap();
+    fn a_digest_challenge_that_cannot_be_parsed_is_an_error() {
+        let result = extract_digest_challenge(&unauthorized(&["Digest this-is-not-valid"]));
 
-        let challenge: Result<Option<WwwAuthenticateHeader>, AuthError<String>> =
-            extract_digest_challenge(&response);
-
-        assert!(challenge.unwrap().is_none());
+        assert!(matches!(result, Err(DigestError::InvalidChallenge(_))));
     }
 
     #[test]
-    fn extract_challenge_returns_none_for_401_without_header() {
-        let response = Response::builder()
-            .status(StatusCode::UNAUTHORIZED)
-            .body(Full::<Bytes>::new(Bytes::new()))
-            .unwrap();
-
-        let challenge: Result<Option<WwwAuthenticateHeader>, AuthError<String>> =
-            extract_digest_challenge(&response);
-
-        assert!(challenge.unwrap().is_none());
-    }
-
-    #[test]
-    fn compute_digest_header_produces_valid_output() {
-        let www_auth = r#"Digest realm="test@example.org", qop="auth", algorithm=MD5, nonce="test-nonce", opaque="test-opaque""#;
-        let mut challenge = digest_auth::parse(www_auth).unwrap();
-
-        let header: Result<HeaderValue, AuthError<String>> = compute_authorization_header(
-            &mut challenge,
-            "my-username",
-            "my-password",
-            "GET",
-            "/api/v2/test",
+    fn the_authorization_header_answers_the_challenge_with_the_api_keys() {
+        let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();
+        let keys = ApiKeys::new(
+            "my-public-key".parse().unwrap(),
+            "my-private-key".parse().unwrap(),
         );
 
-        assert!(header.is_ok());
-        let header = header.unwrap();
-        let header_str = header.to_str().unwrap();
+        let header =
+            compute_authorization_header(&mut challenge, &keys, &Method::GET, "/api/v2/test")
+                .unwrap();
 
-        assert!(header_str.starts_with("Digest "));
-        assert!(header_str.contains("username=\"my-username\""));
-        assert!(header_str.contains("realm=\"test@example.org\""));
-        assert!(header_str.contains("nonce=\"test-nonce\""));
-        assert!(header_str.contains("uri=\"/api/v2/test\""));
-        assert!(header_str.contains("response=\""));
+        let header = header.to_str().unwrap();
+        assert!(header.starts_with("Digest "));
+        assert!(header.contains("username=\"my-public-key\""));
+        assert!(header.contains("realm=\"test@example.org\""));
+        assert!(header.contains("nonce=\"abc123\""));
+        assert!(header.contains("uri=\"/api/v2/test\""));
+        assert!(header.contains("response=\""));
+        assert!(!header.contains("my-private-key"));
     }
 }

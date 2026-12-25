@@ -6,7 +6,7 @@ use super::Operation;
 use super::layer::{OperationError, OperationLayer};
 use crate::client::AuthenticationLayer;
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
-use crate::secrets::{self, SecretStore};
+use crate::secrets::{self, ProfileName, SecretStore};
 use crate::transport::{HttpClient, http_client};
 
 #[derive(thiserror::Error, Debug)]
@@ -36,7 +36,7 @@ pub enum AtlasClientError {
 /// - [`AtlasClient::new`] — full control: caller provides config, profile, secret store and
 ///   session store.
 /// - [`AtlasClient::with_profile`] — provide a profile name; config and secrets auto-loaded.
-/// - [`AtlasClient::from_defaults`] — everything auto-detected using the `"default"` profile.
+/// - [`AtlasClient::from_defaults`] — everything auto-detected using the default profile.
 pub struct AtlasClient {
     config: AtlasCLIConfig,
     http_client: HttpClient,
@@ -47,17 +47,21 @@ impl AtlasClient {
     /// Build from explicit parts — nothing loaded from disk.
     pub fn new(
         config: AtlasCLIConfig,
-        profile: &str,
+        profile: &ProfileName,
         secret_store: Box<dyn SecretStore>,
         session_store: Box<dyn UserAccountSessionStore>,
     ) -> Result<Self, AtlasClientError> {
         let auth_layer =
             AuthenticationLayer::from_config(&config, profile, secret_store, session_store)?;
-        Ok(Self::build(config, auth_layer))
+        Ok(Self {
+            config,
+            http_client: http_client(),
+            auth_layer,
+        })
     }
 
     /// Build using a named profile — config and secret store loaded from default paths.
-    pub fn with_profile(profile: &str) -> Result<Self, AtlasClientError> {
+    pub fn with_profile(profile: &ProfileName) -> Result<Self, AtlasClientError> {
         let config = config::load_config(Some(profile))?;
         Self::new(
             config,
@@ -67,9 +71,9 @@ impl AtlasClient {
         )
     }
 
-    /// Build with all defaults — `"default"` profile, default config path, auto-detected secrets.
+    /// Build with all defaults — default profile, default config path, auto-detected secrets.
     pub fn from_defaults() -> Result<Self, AtlasClientError> {
-        Self::with_profile("default")
+        Self::with_profile(&ProfileName::default())
     }
 
     /// Execute an [`Operation`] and return its response.
@@ -96,13 +100,5 @@ impl AtlasClient {
     /// Returns the underlying config.
     pub fn config(&self) -> &AtlasCLIConfig {
         &self.config
-    }
-
-    fn build(config: AtlasCLIConfig, auth_layer: AuthenticationLayer) -> Self {
-        Self {
-            config,
-            http_client: http_client(),
-            auth_layer,
-        }
     }
 }

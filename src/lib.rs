@@ -2,9 +2,11 @@
 compile_error!("on WASI, only the wasm32-wasip3 target with the `wasi` feature is supported");
 
 pub mod atlas;
+pub mod base_url;
 pub mod client;
 pub mod config;
 pub mod https_url;
 pub mod path;
 pub mod secrets;
+mod toml_file;
 mod transport;

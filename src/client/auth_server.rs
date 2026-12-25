@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use bytes::{Buf, Bytes};
+use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
 use http::{
     HeaderMap, Request, Response,
@@ -11,10 +11,11 @@ use http::{
 };
 use http_body::Body;
 use http_body_util::BodyExt;
-use tower::Service;
+use tower::{Service, ServiceExt};
 use tracing::debug;
 use url::Url;
 
+use super::error::AuthError;
 use crate::{
     config::auth_server::{AuthServerMetadata, CachedAuthServerMetadata},
     https_url::HttpsUrl,
@@ -26,34 +27,40 @@ const WELL_KNOWN_PATH: &str = "/.well-known/oauth-authorization-server";
 /// Same as the Go Atlas SDK.
 const DEFAULT_CACHE_TTL: TimeDelta = TimeDelta::days(7);
 
+/// What can go wrong when discovering an Authorization Server, apart from
+/// the transport.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum DiscoveryError {
-    #[error("authorization server discovery request failed: {0}")]
-    Request(String),
+pub enum DiscoveryError {
+    /// The discovery request could not be built.
+    #[error("failed to build the authorization server discovery request: {0}")]
+    InvalidRequest(#[source] http::Error),
 
+    /// The body of the discovery response could not be read.
+    #[error("failed to read the authorization server discovery response: {0}")]
+    ReadResponse(String),
+
+    /// The discovery endpoint answered with an error status.
     #[error("authorization server discovery endpoint returned HTTP {0}")]
     Status(u16),
 
+    /// The discovery document is not valid metadata.
     #[error("authorization server discovery response is invalid: {0}")]
-    InvalidMetadata(#[from] serde_json::Error),
+    InvalidMetadata(#[source] serde_json::Error),
 
+    /// The discovery document is about another Authorization Server.
     #[error("authorization server discovery issuer {actual} does not match issuer {expected}")]
     IssuerMismatch { expected: String, actual: String },
 }
 
 /// Fetch the metadata of `issuer` through the provided Tower service.
-///
-/// The caller is responsible for readying the service first.
 pub(crate) async fn discover<S, ReqBody, ResBody>(
     inner: &mut S,
     issuer: &HttpsUrl,
-) -> Result<CachedAuthServerMetadata, DiscoveryError>
+) -> Result<CachedAuthServerMetadata, AuthError<S::Error>>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
-    S::Error: fmt::Debug,
     ReqBody: From<Bytes>,
     ResBody: Body,
-    ResBody::Data: Buf,
     ResBody::Error: fmt::Debug,
 {
     let url = discovery_url(issuer);
@@ -62,29 +69,35 @@ where
     let request = Request::get(url.as_str())
         .header(ACCEPT, "application/json")
         .body(ReqBody::from(Bytes::new()))
-        .map_err(|e| DiscoveryError::Request(e.to_string()))?;
+        .map_err(DiscoveryError::InvalidRequest)?;
 
     let response = inner
+        .ready()
+        .await
+        .map_err(AuthError::Inner)?
         .call(request)
         .await
-        .map_err(|e| DiscoveryError::Request(format!("{e:?}")))?;
+        .map_err(AuthError::Inner)?;
 
     if !response.status().is_success() {
-        return Err(DiscoveryError::Status(response.status().as_u16()));
+        return Err(DiscoveryError::Status(response.status().as_u16()).into());
     }
 
     let (parts, body) = response.into_parts();
     let body = BodyExt::collect(body)
         .await
-        .map_err(|e| DiscoveryError::Request(format!("{e:?}")))?
+        // The error of a body is only known to be `Debug`.
+        .map_err(|e| DiscoveryError::ReadResponse(format!("{e:?}")))?
         .to_bytes();
 
-    let metadata: AuthServerMetadata = serde_json::from_slice(&body)?;
+    let metadata: AuthServerMetadata =
+        serde_json::from_slice(&body).map_err(DiscoveryError::InvalidMetadata)?;
     if metadata.issuer != *issuer {
         return Err(DiscoveryError::IssuerMismatch {
             expected: issuer.to_string(),
             actual: metadata.issuer.into(),
-        });
+        }
+        .into());
     }
 
     Ok(CachedAuthServerMetadata {
@@ -93,13 +106,11 @@ where
     })
 }
 
-/// The well-known path goes in front of the issuer's own path (RFC 8414 §3.1).
+/// The well-known path goes in front of the issuer's own path, which loses
+/// its trailing `/` first (RFC 8414 §3.1).
 fn discovery_url(issuer: &HttpsUrl) -> Url {
     let mut url = issuer.as_url().clone();
-    let path = match url.path() {
-        "/" => WELL_KNOWN_PATH.to_string(),
-        issuer_path => format!("{WELL_KNOWN_PATH}{issuer_path}"),
-    };
+    let path = format!("{WELL_KNOWN_PATH}{}", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_query(None);
     url.set_fragment(None);
@@ -200,7 +211,7 @@ mod tests {
         status: StatusCode,
         body: String,
     ) -> (
-        Result<CachedAuthServerMetadata, DiscoveryError>,
+        Result<CachedAuthServerMetadata, AuthError<Infallible>>,
         Option<http::Uri>,
     ) {
         let mut service = StubService {
@@ -233,6 +244,10 @@ mod tests {
             (
                 "https://example.com/tenant/a?x=1#y",
                 "https://example.com/.well-known/oauth-authorization-server/tenant/a",
+            ),
+            (
+                "https://example.com/tenant/",
+                "https://example.com/.well-known/oauth-authorization-server/tenant",
             ),
         ] {
             let url = discovery_url(&HttpsUrl::new(issuer).unwrap());
@@ -293,20 +308,33 @@ mod tests {
         let (result, _) =
             discover_with(StatusCode::OK, metadata_document("https://evil.example")).await;
 
-        assert!(matches!(result, Err(DiscoveryError::IssuerMismatch { .. })));
+        assert!(matches!(
+            result,
+            Err(AuthError::AuthServerDiscovery(
+                DiscoveryError::IssuerMismatch { .. }
+            ))
+        ));
     }
 
     #[tokio::test]
     async fn discover_rejects_an_error_status() {
         let (result, _) = discover_with(StatusCode::NOT_FOUND, metadata_document(ISSUER)).await;
 
-        assert!(matches!(result, Err(DiscoveryError::Status(404))));
+        assert!(matches!(
+            result,
+            Err(AuthError::AuthServerDiscovery(DiscoveryError::Status(404)))
+        ));
     }
 
     #[tokio::test]
     async fn discover_rejects_an_invalid_document() {
         let (result, _) = discover_with(StatusCode::OK, r#"{"issuer": 1}"#.to_string()).await;
 
-        assert!(matches!(result, Err(DiscoveryError::InvalidMetadata(_))));
+        assert!(matches!(
+            result,
+            Err(AuthError::AuthServerDiscovery(
+                DiscoveryError::InvalidMetadata(_)
+            ))
+        ));
     }
 }

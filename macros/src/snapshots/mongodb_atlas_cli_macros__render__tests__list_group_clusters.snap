@@ -1,19 +1,20 @@
 ---
 source: macros/src/render.rs
-assertion_line: 351
-expression: formatted
+expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
 ---
 mod __generated {
     #[allow(dead_code)]
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct ListGroupClustersRequest {}
-    #[derive(Debug, Default, Clone, PartialEq, Eq)]
-    #[derive(::typed_builder::TypedBuilder)]
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
     pub struct ListGroupClustersOperationUrlParams {
         pub group_id: String,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
-    #[derive(::typed_builder::TypedBuilder)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
     pub struct ListGroupClustersOperation {
         pub url_parameters: ListGroupClustersOperationUrlParams,
         #[builder(default)]
@@ -23,26 +24,35 @@ mod __generated {
         type Response = ::mongodb_atlas_cli::atlas::paginated::PaginatedResponse<
             ClusterDescription20240805,
         >;
-        fn method(&self) -> ::http::Method {
-            ::http::Method::GET
+        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+            ::mongodb_atlas_cli::atlas::__private::http::Method::GET
         }
         fn url(&self) -> String {
             let mut url = format!(
-                "/api/atlas/v2/groups/{}/clusters", self.url_parameters.group_id
+                "/api/atlas/v2/groups/{group_id}/clusters", group_id =
+                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
+                .group_id)
             );
             self.pagination.append_to(&mut url);
             url
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024u16, 8u8, 5u8)
+            {
+                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::__private::date_version(
+                    2024i32,
+                    8u32,
+                    5u32,
+                );
+                VERSION
+            }
         }
         fn parse_response(
-            bytes: ::bytes::Bytes,
+            bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
         ) -> ::std::result::Result<
             Self::Response,
             ::mongodb_atlas_cli::atlas::OperationError,
         > {
-            ::serde_json::from_slice(&bytes)
+            ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
                 .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
         }
     }

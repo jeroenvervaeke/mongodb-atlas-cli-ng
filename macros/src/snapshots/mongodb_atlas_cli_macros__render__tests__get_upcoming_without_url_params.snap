@@ -1,0 +1,41 @@
+---
+source: macros/src/render.rs
+expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
+---
+mod __generated {
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct GetClustersRequest {}
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+    pub struct GetClustersOperation {}
+    impl ::mongodb_atlas_cli::atlas::Operation for GetClustersOperation {
+        type Response = ClusterDescription20240805;
+        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+            ::mongodb_atlas_cli::atlas::__private::http::Method::GET
+        }
+        fn url(&self) -> String {
+            "/api/atlas/v2/clusters".to_string()
+        }
+        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+            {
+                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::__private::upcoming_version(
+                    2025i32,
+                    1u32,
+                    1u32,
+                );
+                VERSION
+            }
+        }
+        fn parse_response(
+            bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
+        ) -> ::std::result::Result<
+            Self::Response,
+            ::mongodb_atlas_cli::atlas::OperationError,
+        > {
+            ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
+                .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
+        }
+    }
+}
