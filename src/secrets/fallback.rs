@@ -1,0 +1,202 @@
+use super::{ProfileName, Secret, SecretKind, SecretStore, SecretStoreError};
+
+/// Reads from `primary` and, when it has no secret, from `fallback`.
+///
+/// With the keyring as `primary` and the config file as `fallback` this is
+/// how the Go Atlas CLI finds the credentials of a profile that was never
+/// migrated to the keyring, like every profile of config version 1.
+///
+/// `set` writes to `primary`. If `fallback` already holds a secret of that
+/// kind, `set` then replaces it there too; otherwise `fallback` is not
+/// written. `primary` goes first: when its write fails nothing has changed,
+/// and when the write to `fallback` fails `get` still reads the new secret.
+/// `delete` deletes from `fallback` first, then from `primary`: when the
+/// delete from `fallback` fails, `primary` still holds the secret, instead
+/// of `get` reading back the copy that was left in `fallback`.
+///
+/// The copy in `fallback` is kept in step because a stale one would come
+/// back after a delete, and the Go Atlas CLI would move it over the newer
+/// one when it migrates.
+pub struct FallbackSecretStore<P, F> {
+    primary: P,
+    fallback: F,
+}
+
+impl<P, F> FallbackSecretStore<P, F> {
+    pub fn new(primary: P, fallback: F) -> Self {
+        Self { primary, fallback }
+    }
+}
+
+impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
+    fn get(
+        &self,
+        profile_name: &ProfileName,
+        kind: SecretKind,
+    ) -> Result<Option<Secret>, SecretStoreError> {
+        match self.primary.get(profile_name, kind)? {
+            Some(secret) => Ok(Some(secret)),
+            None => self.fallback.get(profile_name, kind),
+        }
+    }
+
+    fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
+        let fallback_has_a_copy = self.fallback.get(profile_name, secret.kind())?.is_some();
+        self.primary.set(profile_name, secret.clone())?;
+        if fallback_has_a_copy {
+            self.fallback.set(profile_name, secret)?;
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
+        self.fallback.delete(profile_name)?;
+        self.primary.delete(profile_name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::secrets::{ApiKeys, MockSecretStore};
+
+    fn profile() -> ProfileName {
+        ProfileName::new("default").unwrap()
+    }
+
+    fn secret(public_api_key: &str) -> Secret {
+        ApiKeys::new(public_api_key.into(), "private".into()).into()
+    }
+
+    fn unavailable() -> SecretStoreError {
+        SecretStoreError::KeyStoreUnavailable {
+            reason: "locked".into(),
+        }
+    }
+
+    fn is_unavailable<T>(result: Result<T, SecretStoreError>) -> bool {
+        matches!(result, Err(SecretStoreError::KeyStoreUnavailable { .. }))
+    }
+
+    /// A store that is asked once for API keys and answers `found`.
+    fn store_with(found: Result<Option<Secret>, SecretStoreError>) -> MockSecretStore {
+        let mut store = MockSecretStore::new();
+        store
+            .expect_get()
+            .withf(|_, kind| *kind == SecretKind::ApiKeys)
+            .times(1)
+            .return_once(move |_, _| found);
+        store
+    }
+
+    fn expect_set(mut store: MockSecretStore) -> MockSecretStore {
+        store
+            .expect_set()
+            .withf(|_, new| *new == secret("new"))
+            .times(1)
+            .returning(|_, _| Ok(()));
+        store
+    }
+
+    fn get(
+        primary: MockSecretStore,
+        fallback: MockSecretStore,
+    ) -> Result<Option<Secret>, SecretStoreError> {
+        FallbackSecretStore::new(primary, fallback).get(&profile(), SecretKind::ApiKeys)
+    }
+
+    #[test]
+    fn reads_the_primary_store_first() {
+        let found = get(
+            store_with(Ok(Some(secret("primary")))),
+            MockSecretStore::new(),
+        );
+
+        assert_eq!(found.unwrap(), Some(secret("primary")));
+    }
+
+    #[test]
+    fn reads_the_fallback_when_the_primary_has_no_secret() {
+        let found = get(
+            store_with(Ok(None)),
+            store_with(Ok(Some(secret("fallback")))),
+        );
+
+        assert_eq!(found.unwrap(), Some(secret("fallback")));
+    }
+
+    #[test]
+    fn has_no_secret_when_neither_store_has_one() {
+        let found = get(store_with(Ok(None)), store_with(Ok(None)));
+
+        assert_eq!(found.unwrap(), None);
+    }
+
+    #[test]
+    fn a_failing_primary_is_an_error_and_the_fallback_is_not_read() {
+        let found = get(store_with(Err(unavailable())), MockSecretStore::new());
+
+        assert!(is_unavailable(found));
+    }
+
+    #[test]
+    fn a_secret_the_fallback_does_not_hold_is_only_written_to_the_primary() {
+        let mut store =
+            FallbackSecretStore::new(expect_set(MockSecretStore::new()), store_with(Ok(None)));
+
+        store.set(&profile(), secret("new")).unwrap();
+    }
+
+    #[test]
+    fn a_secret_the_fallback_holds_is_replaced_there_too() {
+        let mut store = FallbackSecretStore::new(
+            expect_set(MockSecretStore::new()),
+            expect_set(store_with(Ok(Some(secret("old"))))),
+        );
+
+        store.set(&profile(), secret("new")).unwrap();
+    }
+
+    #[test]
+    fn a_failing_fallback_read_is_an_error_and_the_primary_is_not_written() {
+        let mut store =
+            FallbackSecretStore::new(MockSecretStore::new(), store_with(Err(unavailable())));
+
+        assert!(is_unavailable(store.set(&profile(), secret("new"))));
+    }
+
+    #[test]
+    fn a_failing_primary_write_is_an_error_and_the_fallback_is_not_written() {
+        let mut primary = MockSecretStore::new();
+        primary
+            .expect_set()
+            .times(1)
+            .returning(|_, _| Err(unavailable()));
+        let mut store = FallbackSecretStore::new(primary, store_with(Ok(Some(secret("old")))));
+
+        assert!(is_unavailable(store.set(&profile(), secret("new"))));
+    }
+
+    #[test]
+    fn deletes_from_both_stores() {
+        let mut primary = MockSecretStore::new();
+        primary.expect_delete().times(1).returning(|_| Ok(()));
+        let mut fallback = MockSecretStore::new();
+        fallback.expect_delete().times(1).returning(|_| Ok(()));
+        let mut store = FallbackSecretStore::new(primary, fallback);
+
+        store.delete(&profile()).unwrap();
+    }
+
+    #[test]
+    fn a_failing_fallback_delete_is_an_error_and_the_primary_keeps_its_secret() {
+        let mut fallback = MockSecretStore::new();
+        fallback
+            .expect_delete()
+            .times(1)
+            .returning(|_| Err(unavailable()));
+        let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
+
+        assert!(is_unavailable(store.delete(&profile())));
+    }
+}

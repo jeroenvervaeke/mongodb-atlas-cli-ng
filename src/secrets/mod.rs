@@ -4,8 +4,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use toml::{Table, Value};
+
 use crate::{
-    config::AuthType,
     path::{GetCLICfgFilePathError, config_file},
     secrets::legacy::LegacySecretStore,
 };
@@ -13,6 +14,7 @@ use crate::{
 // Only the keyring stores encode their values, and WASI has no keyring.
 #[cfg(not(target_os = "wasi"))]
 pub mod encoding;
+pub mod fallback;
 #[cfg(not(target_os = "wasi"))]
 pub mod keyring;
 pub mod legacy;
@@ -44,7 +46,7 @@ pub trait SecretStore: Send + Sync {
     fn get(
         &self,
         profile_name: &ProfileName,
-        auth_type: AuthType,
+        kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError>;
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError>;
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError>;
@@ -52,12 +54,20 @@ pub trait SecretStore: Send + Sync {
 
 /// The keyring of the OS when it is reachable, else the config file. WASI has
 /// no keyring, so there it is always the config file.
+///
+/// Credentials the keyring does not have are still read from the config
+/// file: that is where config version 1 keeps them, and where they stay
+/// when the Go Atlas CLI could not move them to a keyring.
 pub fn get_secret_store() -> Result<Box<dyn SecretStore>, SecretStoreError> {
+    let config_file = LegacySecretStore::new(config_file()?);
     #[cfg(not(target_os = "wasi"))]
-    if let Some(keyring_secret_store) = keyring::KeyringSecretStore::new() {
-        return Ok(Box::new(keyring_secret_store));
+    if let Some(keyring) = keyring::KeyringSecretStore::new() {
+        return Ok(Box::new(fallback::FallbackSecretStore::new(
+            keyring,
+            config_file,
+        )));
     }
-    Ok(Box::new(LegacySecretStore::new(config_file()?)))
+    Ok(Box::new(config_file))
 }
 
 /// A CLI profile name, validated once so every store can rely on it.
@@ -125,8 +135,6 @@ pub(crate) enum SecretKey {
 impl SecretKey {
     // ponytail: hand-maintained list; `as_str` is the exhaustive match that
     // fails to compile when a variant is added, add it here too.
-    // Not on WASI: only the keyring uses it, to delete a secret entry by entry.
-    #[cfg(not(target_os = "wasi"))]
     pub(crate) const ALL: [SecretKey; 8] = [
         SecretKey::AccessToken,
         SecretKey::RefreshToken,
@@ -137,6 +145,19 @@ impl SecretKey {
         SecretKey::ServiceAccountAccessToken,
         SecretKey::ServiceAccountTokenExpiresAt,
     ];
+
+    /// Whether a profile of the config file holds a value for this key.
+    ///
+    /// The Go Atlas CLI clears a secret by writing an empty string, or an
+    /// empty table when it moved the secret to the keyring.
+    pub(crate) fn is_set_in(self, profile: &Table) -> bool {
+        match profile.get(self.as_str()) {
+            None => false,
+            Some(Value::String(value)) => !value.is_empty(),
+            Some(Value::Table(value)) => !value.is_empty(),
+            Some(_) => true,
+        }
+    }
 
     pub(crate) fn as_str(self) -> &'static str {
         match self {
@@ -193,6 +214,25 @@ pub enum Secret {
     ApiKeys(ApiKeys),
     ServiceAccount(ServiceAccount),
     UserAccount(UserAccount),
+}
+
+impl Secret {
+    pub fn kind(&self) -> SecretKind {
+        match self {
+            Secret::ApiKeys(_) => SecretKind::ApiKeys,
+            Secret::ServiceAccount(_) => SecretKind::ServiceAccount,
+            Secret::UserAccount(_) => SecretKind::UserAccount,
+        }
+    }
+}
+
+/// Which [`Secret`] a profile authenticates with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretKind {
+    ApiKeys,
+    ServiceAccount,
+    /// The tokens of both user account auth types.
+    UserAccount,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -311,6 +351,27 @@ mod tests {
         assert!(ProfileName::new("").is_err());
         assert!(ProfileName::new("a\nb").is_err());
         assert!(ProfileName::new("a\rb").is_err());
+    }
+
+    #[rstest::rstest]
+    #[case(ApiKeys::new("a".into(), "b".into()).into(), SecretKind::ApiKeys)]
+    #[case(UserAccount::new("a".into(), "b".into()).into(), SecretKind::UserAccount)]
+    #[case(ServiceAccount::new("a".into(), "b".into()).into(), SecretKind::ServiceAccount)]
+    fn each_secret_is_of_its_own_kind(#[case] secret: Secret, #[case] expected: SecretKind) {
+        assert_eq!(secret.kind(), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::absent("", false)]
+    #[case::empty_string("access_token = ''", false)]
+    #[case::empty_table("[access_token]", false)]
+    #[case::string("access_token = 'a'", true)]
+    #[case::not_a_string("access_token = 1", true)]
+    #[case::table("[access_token]\nx = 1", true)]
+    fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
+        let profile: Table = toml::from_str(profile).unwrap();
+
+        assert_eq!(SecretKey::AccessToken.is_set_in(&profile), expected);
     }
 
     #[test]

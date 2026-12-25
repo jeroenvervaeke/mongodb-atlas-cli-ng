@@ -1,0 +1,22 @@
+# Version 1: no `version`, no `auth_type`, credentials in the profile.
+skip_update_check = true
+
+[profile_with_api_keys]
+org_id = '689eeba6559f4608e426b000'
+project_id = '689eebca5ebb720663a2d123'
+service = 'cloud'
+output = 'json'
+public_api_key = 'api_keys-1234567890'
+private_api_key = 'api_keys-0987654321'
+
+[profile_with_user_account]
+service = 'cloudgov'
+access_token = 'user_account-1234567890'
+refresh_token = 'user_account-0987654321'
+
+[profile_with_service_account]
+client_id = 'service_account-1234567890'
+client_secret = 'service_account-0987654321'
+
+[profile_without_credentials]
+org_id = '689eeba6559f4608e426b000'

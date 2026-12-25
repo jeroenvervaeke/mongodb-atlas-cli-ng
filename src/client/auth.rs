@@ -666,7 +666,7 @@ impl AuthenticationLayer {
         let auth_type = config.auth_type.ok_or(FromConfigError::MissingAuthType)?;
 
         let secret = secret_store
-            .get(&profile_name, auth_type)?
+            .get(&profile_name, auth_type.into())?
             .ok_or(FromConfigError::SecretNotFound)?;
 
         let base_url = config.base_url();
@@ -2034,11 +2034,12 @@ mod tests {
     }
 
     fn layer_from_config(config: &AtlasCLIConfig) -> AuthenticationLayer {
-        let expected = config.auth_type;
         let mut mock_store = MockSecretStore::new();
         mock_store
             .expect_get()
-            .withf(move |profile, auth_type| profile == "default" && Some(*auth_type) == expected)
+            .withf(|profile, kind| {
+                profile == "default" && *kind == crate::secrets::SecretKind::UserAccount
+            })
             .times(1)
             .returning(|_, _| Ok(Some(Secret::UserAccount(stored_tokens()))));
 

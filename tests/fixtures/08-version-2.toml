@@ -1,0 +1,20 @@
+# Version 2: `auth_type` is set and `user_account` is the device flow.
+version = 2
+telemetry_enabled = false
+
+[profile_with_api_keys]
+auth_type = 'api_keys'
+org_id = '689eeba6559f4608e426b000'
+project_id = '689eebca5ebb720663a2d123'
+service = 'cloud'
+output = 'json'
+
+[profile_with_user_account]
+auth_type = 'user_account'
+service = 'cloudgov'
+
+[profile_with_service_account]
+auth_type = 'service_account'
+
+[profile_without_credentials]
+org_id = '689eeba6559f4608e426b000'

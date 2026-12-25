@@ -1,8 +1,15 @@
 use mongodb_atlas_cli::config;
 use pretty_assertions::assert_eq;
+use rstest::rstest;
 
 mod helper;
 use helper::fixture_path;
+
+fn file_with(content: &str) -> tempfile::NamedTempFile {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+    file
+}
 
 #[test]
 fn minimal_config() {
@@ -171,20 +178,127 @@ fn all_options_config_profile_with_service_account() {
     assert_eq!(expected, actual);
 }
 
-#[test]
-fn load_config_from_file_invalid_version() {
-    let result =
-        config::load_config_from_file(fixture_path("04-invalid-version.toml"), false, None);
-    assert!(result.is_err());
+#[rstest]
+#[case("profile_with_user_account", Some(config::AuthType::UserAccountLegacy))]
+#[case("profile_with_service_account", Some(config::AuthType::ServiceAccount))]
+#[case("profile_without_credentials", None)]
+fn older_versions_load_as_the_latest_auth_types(
+    #[values("07-version-1.toml", "08-version-2.toml")] fixture: &str,
+    #[case] profile: &str,
+    #[case] expected: Option<config::AuthType>,
+) {
+    let actual = config::load_config_from_file(fixture_path(fixture), false, Some(profile))
+        .expect("should be able to load config file");
+
+    assert_eq!(expected, actual.auth_type);
+}
+
+#[rstest]
+#[case::version_1(
+    "07-version-1.toml",
+    config::AtlasCLIConfig { skip_update_check: Some(true), ..Default::default() }
+)]
+#[case::version_2(
+    "08-version-2.toml",
+    config::AtlasCLIConfig { telemetry_enabled: Some(false), ..Default::default() }
+)]
+fn an_older_version_loads_its_profile_and_global_properties(
+    #[case] fixture: &str,
+    #[case] global_properties: config::AtlasCLIConfig,
+) {
+    let expected = config::AtlasCLIConfig {
+        auth_type: Some(config::AuthType::ApiKeys),
+        org_id: Some("689eeba6559f4608e426b000".to_string()),
+        project_id: Some("689eebca5ebb720663a2d123".to_string()),
+        service: Some(config::Service::Cloud),
+        output: Some(config::OutputFormat::Json),
+        ..global_properties
+    };
+
+    let actual =
+        config::load_config_from_file(fixture_path(fixture), false, Some("profile_with_api_keys"))
+            .expect("should be able to load config file");
+
+    assert_eq!(expected, actual);
 }
 
 #[test]
-fn load_config_from_file_outdated_version() {
-    let result =
-        config::load_config_from_file(fixture_path("06-outdated-version.toml"), false, None);
+fn loading_an_older_version_leaves_the_file_as_it_is() {
+    let fixture = std::fs::read_to_string(fixture_path("07-version-1.toml")).unwrap();
+    let file = file_with(&fixture);
+
+    config::load_config_from_file(file.path(), false, Some("profile_with_user_account"))
+        .expect("should be able to load config file");
+
+    assert_eq!(fixture, std::fs::read_to_string(file.path()).unwrap());
+}
+
+#[test]
+fn an_empty_file_is_an_empty_version_1_config() {
+    let file = file_with("");
+
+    let actual = config::load_config_from_file(file.path(), false, None)
+        .expect("should be able to load config file");
+
+    assert_eq!(config::AtlasCLIConfig::default(), actual);
+}
+
+#[rstest]
+#[case::not_an_integer(
+    "04-invalid-version.toml",
+    config::InvalidConfigVersion::NotAnInteger("string")
+)]
+#[case::newer("06-newer-version.toml", config::InvalidConfigVersion::Unsupported(4))]
+fn rejects_a_version_it_cannot_read(
+    #[case] fixture: &str,
+    #[case] expected: config::InvalidConfigVersion,
+) {
+    let result = config::load_config_from_file(fixture_path(fixture), false, None);
 
     assert!(matches!(
         result,
-        Err(config::LoadCLIConfigError::UnsupportedConfigVersion(2))
+        Err(config::LoadCLIConfigError::FailedToReadConfigFile(
+            config::ReadConfigFileError::Parse(config::ParseConfigFileError::InvalidVersion(actual))
+        )) if actual == expected
+    ));
+}
+
+#[test]
+fn a_missing_file_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let result = config::load_config_from_file(dir.path().join("config.toml"), false, None);
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::FailedToReadConfigFile(
+            config::ReadConfigFileError::ReadFile(..)
+        ))
+    ));
+}
+
+#[test]
+fn rejects_a_file_that_is_not_toml() {
+    let file = file_with("version = ");
+
+    let result = config::load_config_from_file(file.path(), false, None);
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::FailedToReadConfigFile(
+            config::ReadConfigFileError::Parse(config::ParseConfigFileError::InvalidToml(_))
+        ))
+    ));
+}
+
+#[test]
+fn rejects_a_profile_that_is_not_a_table() {
+    let file = file_with("default = 'cloud'");
+
+    let result = config::load_config_from_file(file.path(), false, None);
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::InvalidProfile(_))
     ));
 }

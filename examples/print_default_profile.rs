@@ -17,7 +17,10 @@ pub fn main() {
     // Get the secret store
     let secret_store = get_secret_store().unwrap();
     let profile = ProfileName::new("default").unwrap();
-    let secret = secret_store.get(&profile, auth_type).unwrap().unwrap();
+    let secret = secret_store
+        .get(&profile, auth_type.into())
+        .unwrap()
+        .unwrap();
 
     // Print the secret (secret fields are redacted in Debug output)
     println!("{:#?}", secret);

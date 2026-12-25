@@ -1,16 +1,34 @@
-use std::{fs::File, io::copy};
+use rstest::rstest;
+use std::{fs::File, io::copy, path::Path};
 use tempfile::NamedTempFile;
 
 use mongodb_atlas_cli::{
-    config::AuthType,
+    config,
     secrets::{
-        ApiKeys, ProfileName, Secret, SecretStore, ServiceAccount, UserAccount,
-        legacy::LegacySecretStore,
+        ApiKeys, ProfileName, Secret, SecretKind, SecretStore, SecretStoreError, ServiceAccount,
+        UserAccount, fallback::FallbackSecretStore, legacy::LegacySecretStore,
     },
 };
 
 mod helper;
 use helper::fixture_path;
+
+fn file_with(content: &str) -> NamedTempFile {
+    let file = NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), content).unwrap();
+    file
+}
+
+fn content(file: &NamedTempFile) -> String {
+    std::fs::read_to_string(file.path()).unwrap()
+}
+
+fn profile_with_only_an_org_id() -> toml::Table {
+    toml::toml! {
+        [default]
+        org_id = "org"
+    }
+}
 
 fn profile(name: &str) -> ProfileName {
     ProfileName::new(name).unwrap()
@@ -26,7 +44,10 @@ fn legacy_store_get_user_account_profile() {
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
 
     let actual = legacy_store
-        .get(&profile("profile_with_user_account"), AuthType::UserAccount)
+        .get(
+            &profile("profile_with_user_account"),
+            SecretKind::UserAccount,
+        )
         .expect("should be able to load config file")
         .expect("tokens should be present");
 
@@ -46,12 +67,124 @@ fn legacy_store_get_user_account_legacy_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_user_account_legacy"),
-            AuthType::UserAccountLegacy,
+            SecretKind::UserAccount,
         )
         .expect("should be able to load config file")
         .expect("tokens should be present");
 
     assert_eq!(expected, actual);
+}
+
+#[test]
+fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
+    let path = fixture_path("07-version-1.toml");
+    let expected = Secret::UserAccount(UserAccount::new(
+        "user_account-1234567890".to_string(),
+        "user_account-0987654321".to_string(),
+    ));
+
+    let auth_type = config::load_config_from_file(&path, false, Some("profile_with_user_account"))
+        .expect("should be able to load config file")
+        .auth_type
+        .expect("version 1 tokens stand for an auth type");
+    let actual = LegacySecretStore::new(path)
+        .get(&profile("profile_with_user_account"), auth_type.into())
+        .expect("should be able to load config file");
+
+    assert_eq!(Some(expected), actual);
+}
+
+#[test]
+fn legacy_store_has_no_secret_without_a_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_store = LegacySecretStore::new(dir.path().join("config.toml"));
+
+    let actual = legacy_store
+        .get(&profile("default"), SecretKind::ApiKeys)
+        .expect("a missing file is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
+fn legacy_store_delete_removes_the_secrets_and_keeps_the_profile() {
+    let file = file_with(
+        "[default]\norg_id = 'org'\npublic_api_key = 'public'\nprivate_api_key = 'private'\n",
+    );
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+
+    legacy_store.delete(&profile("default")).unwrap();
+
+    assert_eq!(
+        profile_with_only_an_org_id(),
+        content(&file).parse::<toml::Table>().unwrap()
+    );
+}
+
+#[test]
+fn legacy_store_delete_without_a_config_file_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    LegacySecretStore::new(path.clone())
+        .delete(&profile("default"))
+        .expect("a missing file is not an error");
+
+    assert!(!path.exists());
+}
+
+#[test]
+fn legacy_store_delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
+    let original = "[other]\npublic_api_key = 'public'\n";
+    let file = file_with(original);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile("default"))
+        .unwrap();
+
+    assert_eq!(original, content(&file));
+}
+
+/// The Go Atlas CLI leaves an empty string after a logout and an empty table
+/// after it moved the secret to the keyring.
+#[rstest]
+#[case::empty_strings("[default]\naccess_token = ''\nrefresh_token = ''\n")]
+#[case::empty_tables("[default]\n[default.access_token]\n[default.refresh_token]\n")]
+fn legacy_store_has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) {
+    let file = file_with(content);
+
+    let actual = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile("default"), SecretKind::UserAccount)
+        .expect("a cleared secret is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
+fn legacy_store_delete_does_not_rewrite_a_profile_without_secrets() {
+    let original = "# mine\n[default]\norg_id = 'org'\n";
+    let file = file_with(original);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile("default"))
+        .unwrap();
+
+    assert_eq!(original, content(&file));
+}
+
+#[rstest]
+#[case::integer("[default]\naccess_token = 1\nrefresh_token = 'r'\n")]
+#[case::table("[default]\nrefresh_token = 'r'\n[default.access_token]\nx = 1\n")]
+fn legacy_store_rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
+    let file = file_with(content);
+
+    let result = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile("default"), SecretKind::UserAccount);
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
 }
 
 #[test]
@@ -64,7 +197,7 @@ fn legacy_store_get_api_keys_profile() {
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
 
     let actual = legacy_store
-        .get(&profile("profile_with_api_keys"), AuthType::ApiKeys)
+        .get(&profile("profile_with_api_keys"), SecretKind::ApiKeys)
         .expect("should be able to load config file")
         .expect("api keys should be present");
 
@@ -84,7 +217,7 @@ fn legacy_store_get_service_account_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_service_account"),
-            AuthType::ServiceAccount,
+            SecretKind::ServiceAccount,
         )
         .expect("should be able to load config file")
         .expect("service account should be present");
@@ -99,7 +232,7 @@ fn legacy_store_get_profile_not_found() {
 
     assert!(
         legacy_store
-            .get(&profile("profile_not_found"), AuthType::UserAccount)
+            .get(&profile("profile_not_found"), SecretKind::UserAccount)
             .expect("should be able to load config file")
             .is_none()
     );
@@ -152,7 +285,10 @@ fn legacy_store_update_user_account_profile() {
     ));
 
     let actual = legacy_store
-        .get(&profile("profile_with_user_account"), AuthType::UserAccount)
+        .get(
+            &profile("profile_with_user_account"),
+            SecretKind::UserAccount,
+        )
         .expect("should be able to load config file")
         .expect("user account should be present");
 
@@ -207,7 +343,7 @@ fn legacy_store_update_api_keys_profile() {
     ));
 
     let actual = legacy_store
-        .get(&profile("profile_with_api_keys"), AuthType::ApiKeys)
+        .get(&profile("profile_with_api_keys"), SecretKind::ApiKeys)
         .expect("should be able to load config file")
         .expect("api keys should be present");
 
@@ -264,7 +400,7 @@ fn legacy_store_update_service_account_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_with_service_account"),
-            AuthType::ServiceAccount,
+            SecretKind::ServiceAccount,
         )
         .expect("should be able to load config file")
         .expect("service account should be present");
@@ -322,11 +458,89 @@ fn legacy_store_set_new_profile() {
     let actual = legacy_store
         .get(
             &profile("profile_inserted_user_account"),
-            AuthType::UserAccount,
+            SecretKind::UserAccount,
         )
         .expect("should be able to load config file")
         .expect("new user account should be present");
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
+}
+
+// The fallback store with the config file store on both sides: the file
+// store is the only one that needs no keyring.
+
+fn fallback_store(
+    primary: &Path,
+    fallback: &Path,
+) -> FallbackSecretStore<LegacySecretStore, LegacySecretStore> {
+    FallbackSecretStore::new(
+        LegacySecretStore::new(primary.to_path_buf()),
+        LegacySecretStore::new(fallback.to_path_buf()),
+    )
+}
+
+#[rstest]
+#[case::api_keys(
+    "public_api_key = 'old'\nprivate_api_key = 'old'",
+    Secret::ApiKeys(ApiKeys::new("old".into(), "old".into())),
+    Secret::ApiKeys(ApiKeys::new("new".into(), "new".into()))
+)]
+#[case::user_account(
+    "access_token = 'old'\nrefresh_token = 'old'",
+    Secret::UserAccount(UserAccount::new("old".into(), "old".into())),
+    Secret::UserAccount(UserAccount::new("new".into(), "new".into()))
+)]
+fn fallback_store_reads_replaces_and_deletes_a_secret_in_the_fallback(
+    #[case] credentials: &str,
+    #[case] old: Secret,
+    #[case] new: Secret,
+) {
+    let kind = old.kind();
+    let primary = file_with("");
+    let fallback = file_with(&format!("[default]\norg_id = 'org'\n{credentials}\n"));
+    let mut store = fallback_store(primary.path(), fallback.path());
+
+    assert_eq!(Some(old), store.get(&profile("default"), kind).unwrap());
+
+    store.set(&profile("default"), new.clone()).unwrap();
+    assert_eq!(
+        Some(new.clone()),
+        store.get(&profile("default"), kind).unwrap()
+    );
+    assert_eq!(
+        Some(new),
+        LegacySecretStore::new(fallback.path().to_path_buf())
+            .get(&profile("default"), kind)
+            .unwrap()
+    );
+
+    store.delete(&profile("default")).unwrap();
+    assert_eq!(None, store.get(&profile("default"), kind).unwrap());
+    assert_eq!(
+        profile_with_only_an_org_id(),
+        content(&fallback).parse::<toml::Table>().unwrap()
+    );
+}
+
+/// A fallback the Go Atlas CLI cleared holds no copy to keep in step.
+#[rstest]
+#[case::no_credentials("[default]\norg_id = 'org'\n")]
+#[case::logged_out("[default]\npublic_api_key = ''\nprivate_api_key = ''\n")]
+#[case::moved_to_the_keyring("[default]\n[default.public_api_key]\n[default.private_api_key]\n")]
+fn fallback_store_does_not_write_a_secret_the_fallback_does_not_hold(
+    #[case] fallback_content: &str,
+) {
+    let new = Secret::ApiKeys(ApiKeys::new("new".into(), "new".into()));
+    let primary = file_with("");
+    let fallback = file_with(fallback_content);
+    let mut store = fallback_store(primary.path(), fallback.path());
+
+    store.set(&profile("default"), new.clone()).unwrap();
+
+    assert_eq!(fallback_content, content(&fallback));
+    assert_eq!(
+        Some(new),
+        store.get(&profile("default"), SecretKind::ApiKeys).unwrap()
+    );
 }
