@@ -1,12 +1,16 @@
 //! Integration tests for the `#[operation]` macro: the generated code compiles
 //! and behaves as an [`Operation`].
 
+use std::num::NonZeroU32;
+
 use bytes::Bytes;
 use http::Method;
 use serde::Deserialize;
 
 use mongodb_atlas_cli::atlas::paginated::PaginationRequest;
-use mongodb_atlas_cli::atlas::{Operation, ResponseType, Version, operation};
+use mongodb_atlas_cli::atlas::{
+    Operation, OperationError, PathParameter, ResponseType, Version, operation,
+};
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Cluster {
@@ -40,11 +44,15 @@ struct DownloadLogRequest {}
 #[response(empty)]
 struct DeleteClusterRequest {}
 
+fn parameter(value: &str) -> PathParameter {
+    PathParameter::new(value).unwrap()
+}
+
 fn list_clusters(group_id: &str, pagination: PaginationRequest) -> ListClustersOperation {
     ListClustersOperation::builder()
         .url_parameters(
             ListClustersOperationUrlParams::builder()
-                .group_id(group_id.to_string())
+                .group_id(parameter(group_id))
                 .build(),
         )
         .pagination(pagination)
@@ -54,7 +62,7 @@ fn list_clusters(group_id: &str, pagination: PaginationRequest) -> ListClustersO
 fn create_cluster(name: &str) -> CreateClusterOperation {
     CreateClusterOperation {
         url_parameters: CreateClusterOperationUrlParams {
-            group_id: "abc123".to_string(),
+            group_id: parameter("abc123"),
         },
         body: CreateClusterRequest {
             name: name.to_string(),
@@ -65,9 +73,9 @@ fn create_cluster(name: &str) -> CreateClusterOperation {
 fn download_log() -> DownloadLogOperation {
     DownloadLogOperation {
         url_parameters: DownloadLogOperationUrlParams {
-            group_id: "abc123".to_string(),
-            host_name: "host-0".to_string(),
-            log_name: "mongodb".to_string(),
+            group_id: parameter("abc123"),
+            host_name: parameter("host-0"),
+            log_name: parameter("mongodb"),
         },
     }
 }
@@ -75,8 +83,8 @@ fn download_log() -> DownloadLogOperation {
 fn delete_cluster(cluster_name: &str) -> DeleteClusterOperation {
     DeleteClusterOperation {
         url_parameters: DeleteClusterOperationUrlParams {
-            group_id: "abc123".to_string(),
-            cluster_name: cluster_name.to_string(),
+            group_id: parameter("abc123"),
+            cluster_name: parameter(cluster_name),
         },
     }
 }
@@ -105,7 +113,7 @@ fn url_percent_encodes_the_url_parameters() {
 #[test]
 fn url_of_a_paginated_operation_ends_in_the_pagination() {
     let pagination = PaginationRequest {
-        page_num: Some(2),
+        page_num: NonZeroU32::new(2),
         ..Default::default()
     };
 
@@ -152,6 +160,13 @@ fn json_response_is_deserialized() {
             name: "c0".to_string()
         }
     );
+}
+
+#[test]
+fn json_response_of_another_shape_is_a_deserialize_error() {
+    let result = CreateClusterOperation::parse_response(Bytes::from_static(b"{}"));
+
+    assert!(matches!(result, Err(OperationError::Deserialize(_))));
 }
 
 #[test]

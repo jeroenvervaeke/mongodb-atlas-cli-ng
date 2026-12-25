@@ -15,7 +15,7 @@
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-use mongodb_atlas_cli::atlas::{client::AtlasClient, operation};
+use mongodb_atlas_cli::atlas::{PathParameter, client::AtlasClient, operation};
 
 // Docs: https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listgroupclusters
 #[derive(Debug)]
@@ -36,13 +36,13 @@ async fn main() -> Result<()> {
     let group_id = client
         .config()
         .project_id
-        .clone()
+        .as_ref()
         .context("no project_id configured in profile")?;
 
     let op = ListGroupClusterOperation::builder()
         .url_parameters(
             ListGroupClusterOperationUrlParams::builder()
-                .group_id(group_id.clone())
+                .group_id(PathParameter::new(group_id.to_string())?)
                 .build(),
         )
         .build();

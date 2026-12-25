@@ -26,36 +26,19 @@ use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
 use wasip3::wit_stream;
 
 mod http_stub;
+mod operations;
 use http_stub::{Answer, GZIPPED_CLUSTER, parse_request};
+use operations::{Cluster, create_cluster, get_cluster, parameter};
 
 const CONFIG: &str = include_str!("fixtures/wasi.toml");
 const PROFILE: &str = "default";
 const PROFILE_WITHOUT_TOKEN: &str = "without_token";
 
 #[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
-#[response(Cluster)]
-struct GetClusterRequest {}
-
-#[derive(Debug)]
-#[operation(method = POST, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(Cluster)]
-struct CreateClusterRequest {
-    name: String,
-}
-
-#[derive(Debug)]
 #[operation(method = DELETE, version = "2024-08-05")]
 #[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
 #[response(Deleted)]
 struct DeleteClusterRequest {}
-
-#[derive(Debug, Deserialize, PartialEq)]
-pub struct Cluster {
-    name: String,
-}
 
 #[derive(Debug, Deserialize)]
 pub struct Deleted {}
@@ -91,16 +74,7 @@ fn post_sends_the_request_body() {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
         let requests = atlas.answer([Answer::json(StatusCode::CREATED, r#"{"name":"clüster0"}"#)]);
-        let create_cluster = CreateClusterOperation::builder()
-            .url_parameters(
-                CreateClusterOperationUrlParams::builder()
-                    .group_id("group0".to_string())
-                    .build(),
-            )
-            .body(CreateClusterRequest {
-                name: "clüster0".to_string(),
-            })
-            .build();
+        let create_cluster = create_cluster("clüster0");
 
         client.execute(create_cluster).await.unwrap();
 
@@ -142,8 +116,8 @@ fn request_without_a_body_is_not_sent_chunked() {
         let delete_cluster = DeleteClusterOperation::builder()
             .url_parameters(
                 DeleteClusterOperationUrlParams::builder()
-                    .group_id("group0".to_string())
-                    .cluster_name("cluster0".to_string())
+                    .group_id(parameter("group0"))
+                    .cluster_name(parameter("cluster0"))
                     .build(),
             )
             .build();
@@ -208,7 +182,7 @@ fn atlas_error_response_is_an_atlas_error() {
         match cluster {
             Err(OperationError::Atlas { status, error }) => {
                 assert_eq!(status, StatusCode::NOT_FOUND);
-                assert_eq!(error.error_code.as_deref(), Some("CLUSTER_NOT_FOUND"));
+                assert_eq!(error.error_code, "CLUSTER_NOT_FOUND");
             }
             other => panic!("expected an Atlas error, got {other:?}"),
         }
@@ -236,7 +210,7 @@ fn client_for(profile: &str, base_url: &str) -> AtlasClient {
     fs::create_dir_all(path::config_directory().unwrap()).unwrap();
     fs::write(path::config_file().unwrap(), CONFIG).unwrap();
     let profile = ProfileName::new(profile).unwrap();
-    let mut config = load_config(Some(&profile)).unwrap();
+    let mut config = load_config(&profile).unwrap();
     config.ops_manager_url = Some(BaseUrl::new(base_url).expect("the stub server has an http URL"));
 
     AtlasClient::new(
@@ -246,17 +220,6 @@ fn client_for(profile: &str, base_url: &str) -> AtlasClient {
         get_session_store(&profile).unwrap(),
     )
     .unwrap()
-}
-
-fn get_cluster() -> GetClusterOperation {
-    GetClusterOperation::builder()
-        .url_parameters(
-            GetClusterOperationUrlParams::builder()
-                .group_id("group0".to_string())
-                .cluster_name("cluster0".to_string())
-                .build(),
-        )
-        .build()
 }
 
 /// Plays the Atlas API on a local port.

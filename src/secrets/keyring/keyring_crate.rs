@@ -17,7 +17,6 @@ use keyring::Entry;
 
 use crate::secrets::{
     SecretStoreError,
-    encoding::EncodedSecret,
     keyring::{KeychainService, KeyringBackend},
 };
 
@@ -36,13 +35,13 @@ impl KeyringBackend for KeyringCrate {
         &self,
         service: &KeychainService,
         account: &str,
-    ) -> Result<Option<EncodedSecret>, SecretStoreError> {
+    ) -> Result<Option<String>, SecretStoreError> {
         match entry(service, account)?.get_secret() {
-            Ok(bytes) => String::from_utf8(bytes)
-                .map(|s| Some(EncodedSecret(s)))
-                .map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
+            Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|e| {
+                SecretStoreError::InvalidKeyStoreFormat {
                     reason: format!("secret is not valid UTF-8: {e}"),
-                }),
+                }
+            }),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(backend_error(e)),
         }
@@ -52,10 +51,10 @@ impl KeyringBackend for KeyringCrate {
         &self,
         service: &KeychainService,
         account: &str,
-        value: &EncodedSecret,
+        value: &str,
     ) -> Result<(), SecretStoreError> {
         entry(service, account)?
-            .set_secret(value.as_str().as_bytes())
+            .set_secret(value.as_bytes())
             .map_err(backend_error)
     }
 
@@ -136,41 +135,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_is_reachable_when_probe_item_exists() {
-        assert!(is_reachable(Ok(b"value".to_vec())));
+    #[rstest::rstest]
+    #[case::item_exists(Ok(b"value".to_vec()), true)]
+    #[case::item_is_missing(Err(keyring::Error::NoEntry), true)]
+    #[case::no_storage_access(Err(keyring::Error::NoStorageAccess("locked".into())), false)]
+    #[case::platform_failure(
+        Err(keyring::Error::PlatformFailure("no secret service".into())),
+        false
+    )]
+    fn is_reachable_unless_the_backend_is_missing(
+        #[case] probe: Result<Vec<u8>, keyring::Error>,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_reachable(probe), expected);
     }
 
-    #[test]
-    fn test_is_reachable_when_probe_item_is_missing() {
-        assert!(is_reachable(Err(keyring::Error::NoEntry)));
-    }
+    #[rstest::rstest]
+    #[case::duplicates(
+        keyring::Error::Ambiguous(Vec::new()),
+        |e: &SecretStoreError| matches!(e, SecretStoreError::InvalidKeyStoreFormat { reason } if reason.contains("duplicates"))
+    )]
+    #[case::anything_else(
+        keyring::Error::NoStorageAccess("locked".into()),
+        |e: &SecretStoreError| matches!(e, SecretStoreError::KeyStoreUnavailable { .. })
+    )]
+    fn backend_error_tells_a_content_problem_from_an_unavailable_backend(
+        #[case] error: keyring::Error,
+        #[case] is_expected: fn(&SecretStoreError) -> bool,
+    ) {
+        let error = backend_error(error);
 
-    #[test]
-    fn test_is_not_reachable_without_storage_access() {
-        assert!(!is_reachable(Err(keyring::Error::NoStorageAccess(
-            "locked".into()
-        ))));
-    }
-
-    #[test]
-    fn test_is_not_reachable_on_platform_failure() {
-        assert!(!is_reachable(Err(keyring::Error::PlatformFailure(
-            "no secret service".into()
-        ))));
-    }
-
-    #[test]
-    fn test_backend_error_reports_ambiguous_matches_as_store_format_problem() {
-        let err = backend_error(keyring::Error::Ambiguous(Vec::new()));
-        assert!(
-            matches!(err, SecretStoreError::InvalidKeyStoreFormat { reason } if reason.contains("duplicates"))
-        );
-    }
-
-    #[test]
-    fn test_backend_error_reports_other_errors_as_unavailable() {
-        let err = backend_error(keyring::Error::NoStorageAccess("locked".into()));
-        assert!(matches!(err, SecretStoreError::KeyStoreUnavailable { .. }));
+        assert!(is_expected(&error), "{error}");
     }
 }

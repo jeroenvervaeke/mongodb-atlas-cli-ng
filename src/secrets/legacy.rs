@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use toml::{Table, Value};
 
 use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
-use crate::toml_file::{self, ReadTomlFileError, WriteTomlFileError};
+use crate::toml_file::{self, ReadTomlFileError, UpdateTomlFileError, WriteTomlFileError};
 
 /// Keeps the secrets in the profile tables of the config file, in plain text.
 pub struct LegacySecretStore {
@@ -34,40 +34,38 @@ impl SecretStore for LegacySecretStore {
     }
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
-        let mut config = toml_file::read(&self.path)?.unwrap_or_default();
-        let profile = config
-            .entry(profile_name.as_str())
-            .or_insert_with(|| Value::Table(Table::new()));
-        let Value::Table(profile) = profile else {
-            return Err(SecretStoreError::InvalidKeyStoreFormat {
-                reason: format!("Profile {profile_name} is not a table"),
-            });
-        };
-
-        for (key, value) in secret.entries() {
-            toml_file::set_or_remove(profile, key.as_str(), value);
-        }
-
-        Ok(toml_file::write(&self.path, &config)?)
+        toml_file::update(&self.path, |config| {
+            let mut config = config.unwrap_or_default();
+            let Some(profile) = toml_file::table_mut(&mut config, profile_name.as_str()) else {
+                return Err(SecretStoreError::InvalidKeyStoreFormat {
+                    reason: format!("Profile {profile_name} is not a table"),
+                });
+            };
+            for (key, value) in secret.entries() {
+                toml_file::set_or_remove(profile, key.as_str(), value);
+            }
+            Ok(Some(config))
+        })?;
+        Ok(())
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
-        let Some(mut config) = toml_file::read(&self.path)? else {
-            return Ok(());
-        };
-        let Some(Value::Table(profile)) = config.get_mut(profile_name.as_str()) else {
-            return Ok(());
-        };
-        // Only the secrets: the rest of the profile is not ours to delete.
-        let mut held_a_secret = false;
-        for key in SecretKey::ALL {
-            held_a_secret |= profile.remove(key.as_str()).is_some();
-        }
-        // Saving re-serialises the whole file and drops its comments and
-        // formatting, so only save when this profile held a secret.
-        if held_a_secret {
-            toml_file::write(&self.path, &config)?;
-        }
+        toml_file::update(&self.path, |config| {
+            let Some(mut config) = config else {
+                return Ok(None);
+            };
+            let Some(Value::Table(profile)) = config.get_mut(profile_name.as_str()) else {
+                return Ok(None);
+            };
+            // Only the secrets: the rest of the profile is not ours to delete.
+            let mut held_a_secret = false;
+            for key in SecretKey::ALL {
+                held_a_secret |= profile.remove(key.as_str()).is_some();
+            }
+            // Saving re-serialises the whole file and drops its comments and
+            // formatting, so only save when this profile held a secret.
+            Ok::<_, SecretStoreError>(held_a_secret.then_some(config))
+        })?;
         Ok(())
     }
 }
@@ -82,6 +80,32 @@ fn string_of(profile: &Table, key: SecretKey) -> Result<Option<String>, SecretSt
         Some(_) => Err(SecretStoreError::InvalidKeyStoreFormat {
             reason: format!("Key {} is not a string", key.as_str()),
         }),
+    }
+}
+
+/// Whether a profile of the config file holds a value for `key`.
+///
+/// The Go Atlas CLI clears a secret by writing an empty string, or an empty
+/// table when it moved the secret to the keyring.
+pub(crate) fn is_set(profile: &Table, key: SecretKey) -> bool {
+    match profile.get(key.as_str()) {
+        None => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Table(value)) => !value.is_empty(),
+        Some(_) => true,
+    }
+}
+
+impl From<UpdateTomlFileError<SecretStoreError>> for SecretStoreError {
+    fn from(error: UpdateTomlFileError<SecretStoreError>) -> Self {
+        match error {
+            UpdateTomlFileError::Lock(..) => SecretStoreError::KeyStoreUnavailable {
+                reason: error.to_string(),
+            },
+            UpdateTomlFileError::Read(e) => e.into(),
+            UpdateTomlFileError::Change(e) => e,
+            UpdateTomlFileError::Write(e) => e.into(),
+        }
     }
 }
 
@@ -110,3 +134,7 @@ impl From<WriteTomlFileError> for SecretStoreError {
         }
     }
 }
+
+// `tempfile` does not build for WASI.
+#[cfg(all(test, not(target_os = "wasi")))]
+mod tests;

@@ -7,15 +7,14 @@ use std::{fmt, path::PathBuf, str::FromStr};
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Deserializer, de};
-use toml::{Table, Value};
 use tracing::warn;
 
-use super::{auth_server::CachedAuthServerMetadata, file::not_found};
+use super::auth_server::CachedAuthServerMetadata;
 use crate::{
     https_url::HttpsUrl,
     path::{GetCLICfgFilePathError, config_file},
     secrets::ProfileName,
-    toml_file::{self, ReadTomlFileError, WriteTomlFileError, set_or_remove},
+    toml_file::{self, ReadTomlFileError, UpdateTomlFileError, WriteTomlFileError, set_or_remove},
 };
 
 const TOKEN_EXPIRY: &str = "token_expiry";
@@ -48,25 +47,17 @@ pub trait UserAccountSessionStore: Send + Sync {
     fn save(&mut self, session: &UserAccountSession) -> Result<(), SaveUserAccountSessionError>;
 }
 
+/// Why a session could not be saved, in terms every store can use.
 #[derive(thiserror::Error, Debug)]
 pub enum SaveUserAccountSessionError {
-    #[error("Failed to read config file {0}: {1}")]
-    ReadFile(PathBuf, std::io::Error),
+    #[error("Session store unavailable: {reason}")]
+    Unavailable { reason: String },
 
-    #[error("Failed to parse config file: {0}")]
-    ParseFile(toml::de::Error),
+    #[error("Invalid session store format: {reason}")]
+    InvalidFormat { reason: String },
 
-    #[error("Profile {0} is not a table")]
-    ProfileNotATable(String),
-
-    #[error("Failed to serialize the authorization server metadata: {0}")]
-    SerializeMetadata(#[from] serde_json::Error),
-
-    #[error("Failed to serialize config file: {0}")]
-    SerializeFile(toml::ser::Error),
-
-    #[error("Failed to write config file {0}: {1}")]
-    WriteFile(PathBuf, std::io::Error),
+    #[error("Failed to serialize the session: {reason}")]
+    Serialization { reason: String },
 }
 
 /// The session store for `profile_name` in the default config file.
@@ -101,51 +92,58 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
             .auth_server_metadata
             .as_ref()
             .map(serde_json::to_string)
-            .transpose()?;
+            .transpose()
+            .map_err(|e| SaveUserAccountSessionError::Serialization {
+                reason: format!("authorization server metadata: {e}"),
+            })?;
 
-        let mut config = toml_file::read(&self.path)?
-            .ok_or_else(|| SaveUserAccountSessionError::ReadFile(self.path.clone(), not_found()))?;
-        let profile = config
-            .entry(self.profile_name.as_str())
-            .or_insert_with(|| Value::Table(Table::new()));
-        let Value::Table(profile) = profile else {
-            return Err(SaveUserAccountSessionError::ProfileNotATable(
-                self.profile_name.to_string(),
-            ));
-        };
+        toml_file::update(&self.path, |config| {
+            let mut config = config.ok_or_else(|| SaveUserAccountSessionError::Unavailable {
+                reason: format!("config file {} does not exist", self.path.display()),
+            })?;
+            let Some(profile) = toml_file::table_mut(&mut config, self.profile_name.as_str())
+            else {
+                return Err(SaveUserAccountSessionError::InvalidFormat {
+                    reason: format!("Profile {} is not a table", self.profile_name),
+                });
+            };
 
-        set_or_remove(
-            profile,
-            TOKEN_EXPIRY,
-            session
-                .token_expiry
-                .map(|expiry| expiry.to_rfc3339_opts(SecondsFormat::Secs, true)),
-        );
-        set_or_remove(
-            profile,
-            AUTH_SERVER_ISSUER,
-            session.auth_server_issuer.clone().map(String::from),
-        );
-        set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata);
+            set_or_remove(
+                profile,
+                TOKEN_EXPIRY,
+                session
+                    .token_expiry
+                    .map(|expiry| expiry.to_rfc3339_opts(SecondsFormat::Secs, true)),
+            );
+            set_or_remove(
+                profile,
+                AUTH_SERVER_ISSUER,
+                session.auth_server_issuer.clone().map(String::from),
+            );
+            set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata);
 
-        Ok(toml_file::write(&self.path, &config)?)
+            Ok(Some(config))
+        })?;
+        Ok(())
     }
 }
 
-impl From<ReadTomlFileError> for SaveUserAccountSessionError {
-    fn from(error: ReadTomlFileError) -> Self {
+impl From<UpdateTomlFileError<SaveUserAccountSessionError>> for SaveUserAccountSessionError {
+    fn from(error: UpdateTomlFileError<SaveUserAccountSessionError>) -> Self {
+        let reason = error.to_string();
         match error {
-            ReadTomlFileError::Read(path, e) => SaveUserAccountSessionError::ReadFile(path, e),
-            ReadTomlFileError::Parse(_, e) => SaveUserAccountSessionError::ParseFile(e),
-        }
-    }
-}
-
-impl From<WriteTomlFileError> for SaveUserAccountSessionError {
-    fn from(error: WriteTomlFileError) -> Self {
-        match error {
-            WriteTomlFileError::Serialize(_, e) => SaveUserAccountSessionError::SerializeFile(e),
-            WriteTomlFileError::Write(path, e) => SaveUserAccountSessionError::WriteFile(path, e),
+            UpdateTomlFileError::Change(e) => e,
+            UpdateTomlFileError::Lock(..)
+            | UpdateTomlFileError::Read(ReadTomlFileError::Read(..))
+            | UpdateTomlFileError::Write(WriteTomlFileError::Write(..)) => {
+                SaveUserAccountSessionError::Unavailable { reason }
+            }
+            UpdateTomlFileError::Read(ReadTomlFileError::Parse(..)) => {
+                SaveUserAccountSessionError::InvalidFormat { reason }
+            }
+            UpdateTomlFileError::Write(WriteTomlFileError::Serialize(..)) => {
+                SaveUserAccountSessionError::Serialization { reason }
+            }
         }
     }
 }
@@ -157,7 +155,7 @@ fn non_empty_string<'de, D: Deserializer<'de>>(
     Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
 }
 
-fn absent_if_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(super) fn absent_if_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: FromStr,
@@ -182,28 +180,6 @@ where
     }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn session(toml: &str) -> Result<UserAccountSession, toml::de::Error> {
-        toml::from_str(toml)
-    }
-
-    #[test]
-    fn treats_cleared_and_unreadable_values_as_absent() {
-        let session = session(
-            "token_expiry = 'yesterday'\n\
-             auth_server_issuer = ''\n\
-             auth_server_metadata = '{}'",
-        )
-        .unwrap();
-
-        assert_eq!(session, UserAccountSession::default());
-    }
-
-    #[test]
-    fn rejects_an_issuer_that_is_not_an_https_url() {
-        assert!(session("auth_server_issuer = 'http://example.com'").is_err());
-    }
-}
+// `tempfile` does not build for WASI.
+#[cfg(all(test, not(target_os = "wasi")))]
+mod tests;

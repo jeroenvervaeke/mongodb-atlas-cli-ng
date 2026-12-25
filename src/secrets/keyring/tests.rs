@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use mockall::predicate::always;
 
 use super::*;
-use crate::secrets::{ApiKeys, CachedAccessToken, ServiceAccount};
+use crate::secrets::{ApiKeys, CachedAccessToken, secret::test_service_account};
 
 const SERVICE: &str = "atlascli_default";
 
@@ -29,7 +29,7 @@ fn backend_with(items: &'static [(&'static str, &'static str)]) -> MockKeyringBa
         Ok(items
             .iter()
             .find(|(stored, _)| *stored == account)
-            .map(|(_, value)| encode_password(value)))
+            .map(|(_, value)| value.to_string()))
     });
     backend
 }
@@ -49,13 +49,6 @@ fn recording_backend() -> (MockKeyringBackend, Arc<Mutex<Vec<String>>>) {
         Ok(())
     });
     (backend, calls)
-}
-
-fn service_account(cached_token: Option<CachedAccessToken>) -> Secret {
-    Secret::ServiceAccount(ServiceAccount {
-        cached_token,
-        ..ServiceAccount::new("CLIENT".parse().unwrap(), "S3CR3T".parse().unwrap())
-    })
 }
 
 #[test]
@@ -108,7 +101,7 @@ fn set_clears_the_stale_token_before_it_writes_the_new_credentials() {
     let (backend, calls) = recording_backend();
 
     store(backend)
-        .set(&profile(), service_account(None))
+        .set(&profile(), test_service_account(None))
         .unwrap();
 
     assert_eq!(
@@ -130,7 +123,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
         .times(1)
         .returning(|_, _| Err(unavailable("locked")));
 
-    let result = store(backend).set(&profile(), service_account(None));
+    let result = store(backend).set(&profile(), test_service_account(None));
 
     assert!(matches!(
         result,
@@ -139,7 +132,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
 }
 
 #[test]
-fn set_stores_every_value_encoded() {
+fn set_stores_every_value_under_its_key() {
     let mut backend = MockKeyringBackend::new();
     backend
         .expect_set()
@@ -154,10 +147,10 @@ fn set_stores_every_value_encoded() {
                 other => panic!("unexpected account {other}"),
             };
             assert_eq!(service.as_str(), SERVICE);
-            assert_eq!(*value, encode_password(expected));
+            assert_eq!(value, expected);
             Ok(())
         });
-    let secret = service_account(Some(CachedAccessToken {
+    let secret = test_service_account(Some(CachedAccessToken {
         token: "T0K3N".parse().unwrap(),
         expires_at: Some("1700000000".parse().unwrap()),
     }));

@@ -31,14 +31,8 @@ pub enum ReadConfigFileError {
     #[error("Failed to read config file {0}: {1}")]
     ReadFile(PathBuf, std::io::Error),
 
-    #[error(transparent)]
-    Parse(#[from] ParseConfigFileError),
-}
-
-#[derive(thiserror::Error, Debug)]
-pub enum ParseConfigFileError {
     #[error("Failed to parse config file: {0}")]
-    InvalidToml(#[from] toml::de::Error),
+    InvalidToml(toml::de::Error),
 
     #[error(transparent)]
     InvalidVersion(#[from] InvalidConfigVersion),
@@ -48,20 +42,9 @@ impl From<ReadTomlFileError> for ReadConfigFileError {
     fn from(error: ReadTomlFileError) -> Self {
         match error {
             ReadTomlFileError::Read(path, e) => ReadConfigFileError::ReadFile(path, e),
-            ReadTomlFileError::Parse(_, e) => ParseConfigFileError::InvalidToml(e).into(),
+            ReadTomlFileError::Parse(_, e) => ReadConfigFileError::InvalidToml(e),
         }
     }
-}
-
-impl From<InvalidConfigVersion> for ReadConfigFileError {
-    fn from(error: InvalidConfigVersion) -> Self {
-        ParseConfigFileError::InvalidVersion(error).into()
-    }
-}
-
-/// The error of reading a file that does not exist.
-pub(super) fn not_found() -> std::io::Error {
-    std::io::ErrorKind::NotFound.into()
 }
 
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
@@ -70,8 +53,9 @@ pub struct ProfileNotATable(String);
 
 impl ConfigFile {
     pub(super) fn read(path: &Path) -> Result<Self, ReadConfigFileError> {
-        let root = toml_file::read(path)?
-            .ok_or_else(|| ReadConfigFileError::ReadFile(path.to_path_buf(), not_found()))?;
+        let root = toml_file::read(path)?.ok_or_else(|| {
+            ReadConfigFileError::ReadFile(path.to_path_buf(), std::io::ErrorKind::NotFound.into())
+        })?;
         Ok(Self::from_root(root)?)
     }
 

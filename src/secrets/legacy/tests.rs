@@ -1,0 +1,381 @@
+use rstest::rstest;
+
+use super::*;
+use crate::secrets::{ApiKeys, CachedAccessToken, ServiceAccount, UnixTimestamp, UserAccount};
+use crate::test_files::{content, file_with};
+
+/// A config file with a profile for every kind of secret.
+const FIXTURE: &str = "\
+version = 3
+
+[profile_with_user_account]
+auth_type = 'user_account'
+access_token = 'user_account-1234567890'
+refresh_token = 'user_account-0987654321'
+
+[profile_with_user_account_legacy]
+auth_type = 'user_account_legacy'
+access_token = 'user_account_legacy-1234567890'
+refresh_token = 'user_account_legacy-0987654321'
+
+[profile_with_api_keys]
+auth_type = 'api_keys'
+public_api_key = 'api_keys-1234567890'
+private_api_key = 'api_keys-0987654321'
+
+[profile_with_service_account]
+auth_type = 'service_account'
+client_id = 'service_account-1234567890'
+client_secret = 'service_account-0987654321'
+";
+
+fn api_keys(public_api_key: &str, private_api_key: &str) -> Secret {
+    ApiKeys::new(
+        public_api_key.parse().unwrap(),
+        private_api_key.parse().unwrap(),
+    )
+    .into()
+}
+
+fn user_account(access_token: &str, refresh_token: &str) -> Secret {
+    UserAccount::new(
+        access_token.parse().unwrap(),
+        refresh_token.parse().unwrap(),
+    )
+    .into()
+}
+
+fn service_account(client_id: &str, client_secret: &str) -> ServiceAccount {
+    ServiceAccount::new(client_id.parse().unwrap(), client_secret.parse().unwrap())
+}
+
+fn fixture_user_account() -> Secret {
+    user_account("user_account-1234567890", "user_account-0987654321")
+}
+
+fn fixture_api_keys() -> Secret {
+    api_keys("api_keys-1234567890", "api_keys-0987654321")
+}
+
+fn profile_with_only_an_org_id() -> Table {
+    toml::toml! {
+        [default]
+        org_id = "org"
+    }
+}
+
+fn profile_name(name: &str) -> ProfileName {
+    ProfileName::new(name).unwrap()
+}
+
+#[rstest]
+#[case::absent("", false)]
+#[case::empty_string("access_token = ''", false)]
+#[case::empty_table("[access_token]", false)]
+#[case::string("access_token = 'a'", true)]
+#[case::not_a_string("access_token = 1", true)]
+#[case::table("[access_token]\nx = 1", true)]
+fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
+    let profile: Table = toml::from_str(profile).unwrap();
+
+    assert_eq!(is_set(&profile, SecretKey::AccessToken), expected);
+}
+
+#[test]
+fn get_user_account_profile() {
+    let expected = fixture_user_account();
+
+    let fixture = file_with(FIXTURE);
+    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+
+    let actual = legacy_store
+        .get(
+            &profile_name("profile_with_user_account"),
+            SecretKind::UserAccount,
+        )
+        .expect("should be able to load config file")
+        .expect("tokens should be present");
+
+    assert_eq!(expected, actual);
+}
+
+#[test]
+fn get_user_account_legacy_profile() {
+    let expected = user_account(
+        "user_account_legacy-1234567890",
+        "user_account_legacy-0987654321",
+    );
+
+    let fixture = file_with(FIXTURE);
+    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+
+    let actual = legacy_store
+        .get(
+            &profile_name("profile_with_user_account_legacy"),
+            SecretKind::UserAccount,
+        )
+        .expect("should be able to load config file")
+        .expect("tokens should be present");
+
+    assert_eq!(expected, actual);
+}
+
+#[test]
+fn has_no_secret_without_a_config_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_store = LegacySecretStore::new(dir.path().join("config.toml"));
+
+    let actual = legacy_store
+        .get(&profile_name("default"), SecretKind::ApiKeys)
+        .expect("a missing file is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
+fn delete_removes_the_secrets_and_keeps_the_profile() {
+    let file = file_with(
+        "[default]\norg_id = 'org'\npublic_api_key = 'public'\nprivate_api_key = 'private'\n",
+    );
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+
+    legacy_store.delete(&profile_name("default")).unwrap();
+
+    assert_eq!(
+        profile_with_only_an_org_id(),
+        content(&file).parse::<toml::Table>().unwrap()
+    );
+}
+
+#[test]
+fn delete_without_a_config_file_does_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    LegacySecretStore::new(path.clone())
+        .delete(&profile_name("default"))
+        .expect("a missing file is not an error");
+
+    assert!(!path.exists());
+}
+
+#[test]
+fn delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
+    let original = "[other]\npublic_api_key = 'public'\n";
+    let file = file_with(original);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile_name("default"))
+        .unwrap();
+
+    assert_eq!(original, content(&file));
+}
+
+/// The Go Atlas CLI leaves an empty string after a logout and an empty table
+/// after it moved the secret to the keyring.
+#[rstest]
+#[case::empty_strings("[default]\naccess_token = ''\nrefresh_token = ''\n")]
+#[case::empty_tables("[default]\n[default.access_token]\n[default.refresh_token]\n")]
+fn has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) {
+    let file = file_with(content);
+
+    let actual = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile_name("default"), SecretKind::UserAccount)
+        .expect("a cleared secret is not an error");
+
+    assert_eq!(None, actual);
+}
+
+#[test]
+fn delete_does_not_rewrite_a_profile_without_secrets() {
+    let original = "# mine\n[default]\norg_id = 'org'\n";
+    let file = file_with(original);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile_name("default"))
+        .unwrap();
+
+    assert_eq!(original, content(&file));
+}
+
+#[rstest]
+#[case::integer("[default]\naccess_token = 1\nrefresh_token = 'r'\n")]
+#[case::table("[default]\nrefresh_token = 'r'\n[default.access_token]\nx = 1\n")]
+fn rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
+    let file = file_with(content);
+
+    let result = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile_name("default"), SecretKind::UserAccount);
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+}
+
+#[test]
+fn get_api_keys_profile() {
+    let expected = fixture_api_keys();
+
+    let fixture = file_with(FIXTURE);
+    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+
+    let actual = legacy_store
+        .get(&profile_name("profile_with_api_keys"), SecretKind::ApiKeys)
+        .expect("should be able to load config file")
+        .expect("api keys should be present");
+
+    assert_eq!(expected, actual);
+}
+
+#[test]
+fn get_service_account_profile() {
+    let expected = Secret::ServiceAccount(service_account(
+        "service_account-1234567890",
+        "service_account-0987654321",
+    ));
+
+    let fixture = file_with(FIXTURE);
+    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+
+    let actual = legacy_store
+        .get(
+            &profile_name("profile_with_service_account"),
+            SecretKind::ServiceAccount,
+        )
+        .expect("should be able to load config file")
+        .expect("service account should be present");
+
+    assert_eq!(expected, actual);
+}
+
+#[test]
+fn get_profile_not_found() {
+    let fixture = file_with(FIXTURE);
+    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+
+    assert!(
+        legacy_store
+            .get(&profile_name("profile_not_found"), SecretKind::UserAccount)
+            .expect("should be able to load config file")
+            .is_none()
+    );
+}
+
+/// A secret of any kind replaces what the profile held, creates a profile
+/// that is not in the file yet, and leaves the other profiles alone.
+#[rstest]
+#[case::user_account("profile_with_user_account", user_account("new-access", "new-refresh"))]
+#[case::api_keys("profile_with_api_keys", api_keys("new-public", "new-private"))]
+#[case::service_account(
+    "profile_with_service_account",
+    Secret::ServiceAccount(service_account("new-id", "new-secret"))
+)]
+#[case::new_profile("new_profile", user_account("new-access", "new-refresh"))]
+fn set_replaces_the_secret_of_a_profile(#[case] name: &str, #[case] secret: Secret) {
+    let file = file_with(FIXTURE);
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+
+    legacy_store
+        .set(&profile_name(name), secret.clone())
+        .unwrap();
+
+    let stored = legacy_store
+        .get(&profile_name(name), secret.kind())
+        .unwrap();
+    assert_eq!(Some(secret), stored);
+    let untouched = legacy_store
+        .get(
+            &profile_name("profile_with_user_account_legacy"),
+            SecretKind::UserAccount,
+        )
+        .unwrap();
+    assert_eq!(
+        Some(user_account(
+            "user_account_legacy-1234567890",
+            "user_account_legacy-0987654321"
+        )),
+        untouched
+    );
+}
+
+#[test]
+fn set_creates_the_config_file_when_there_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut legacy_store = LegacySecretStore::new(dir.path().join("config.toml"));
+
+    legacy_store
+        .set(&profile_name("default"), fixture_api_keys())
+        .unwrap();
+
+    let stored = legacy_store.get(&profile_name("default"), SecretKind::ApiKeys);
+    assert_eq!(Some(fixture_api_keys()), stored.unwrap());
+}
+
+#[test]
+fn set_rejects_a_profile_that_is_not_a_table() {
+    let original = "default = 'cloud'\n";
+    let file = file_with(original);
+
+    let result = LegacySecretStore::new(file.path().to_path_buf())
+        .set(&profile_name("default"), fixture_api_keys());
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+    assert_eq!(original, content(&file));
+}
+
+/// The token a service account acquired is stored with its expiry, and both
+/// are removed again by a secret without one.
+#[test]
+fn keeps_the_cached_token_of_a_service_account_in_step() {
+    let name = profile_name("profile_with_service_account");
+    let file = file_with(FIXTURE);
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let without_token = service_account("id", "secret");
+    let with_token = ServiceAccount {
+        cached_token: Some(CachedAccessToken {
+            token: "token".parse().unwrap(),
+            expires_at: Some(UnixTimestamp::new(1_700_000_000).unwrap()),
+        }),
+        ..without_token.clone()
+    };
+
+    legacy_store.set(&name, with_token.clone().into()).unwrap();
+    let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
+    assert_eq!(Some(Secret::ServiceAccount(with_token)), stored.unwrap());
+
+    legacy_store
+        .set(&name, without_token.clone().into())
+        .unwrap();
+    let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
+    assert_eq!(Some(Secret::ServiceAccount(without_token)), stored.unwrap());
+    let written = content(&file);
+    assert!(
+        !written.contains("service_account_access_token"),
+        "{written}"
+    );
+    assert!(
+        !written.contains("service_account_token_expires_at"),
+        "{written}"
+    );
+}
+
+#[test]
+fn rejects_a_token_expiry_that_is_not_a_timestamp() {
+    let file = file_with(
+        "[default]\nclient_id = 'id'\nclient_secret = 'secret'\n\
+         service_account_access_token = 'token'\n\
+         service_account_token_expires_at = '18446744073709551615'\n",
+    );
+
+    let result = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile_name("default"), SecretKind::ServiceAccount);
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+}

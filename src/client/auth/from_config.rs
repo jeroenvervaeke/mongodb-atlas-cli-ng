@@ -23,7 +23,7 @@ impl AuthenticationLayer {
     /// The caller creates the stores (via
     /// [`get_secret_store()`](crate::secrets::get_secret_store) and
     /// [`get_session_store()`](crate::config::get_session_store), or its own
-    /// implementations), so this function only reads from them.
+    /// implementations): this function opens none itself.
     ///
     /// # Arguments
     ///
@@ -41,6 +41,7 @@ impl AuthenticationLayer {
     /// - `auth_type` is not set in the config
     /// - No credentials are found in the secret store for this profile
     /// - The secret type doesn't match the `auth_type`
+    /// - The secret store cannot be read
     ///
     /// # Example
     ///
@@ -52,7 +53,7 @@ impl AuthenticationLayer {
     /// };
     ///
     /// let profile = ProfileName::default();
-    /// let config = config::load_config(Some(&profile)).unwrap();
+    /// let config = config::load_config(&profile).unwrap();
     /// let secret_store = get_secret_store().unwrap();
     /// let session_store = config::get_session_store(&profile).unwrap();
     ///
@@ -96,7 +97,7 @@ impl AuthenticationLayer {
                     account,
                     session,
                     issuer,
-                    config.auth_code_client_id().to_string(),
+                    config.auth_code_client_id(),
                     secret_store,
                     session_store,
                     profile_name,
@@ -111,7 +112,7 @@ impl AuthenticationLayer {
                 Ok(Self::user_account_legacy(
                     account,
                     token_endpoint,
-                    config.cli_client_id().to_string(),
+                    config.cli_client_id(),
                     secret_store,
                     profile_name,
                 ))
@@ -138,15 +139,16 @@ mod tests {
     use chrono::{TimeDelta, Utc};
     use rstest::rstest;
 
-    use super::super::test_support::{
-        API_URL, CapturedRequest, MockHttpService, authorization, call_api, response,
-        stored_tokens, unauthorized_response,
-    };
     use super::*;
+    use crate::client::test_support::{
+        API_URL, CapturedRequest, ISSUER, MockHttpService, authorization, call_api, issuer,
+        metadata_document, response, stored_tokens, unauthorized_response,
+    };
+    use crate::config::auth_server::CachedAuthServerMetadata;
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::HttpsUrl;
-    use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, ServiceAccount};
+    use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, SecretStoreError, ServiceAccount};
 
     fn config_with(auth_type: AuthType) -> AtlasCLIConfig {
         AtlasCLIConfig {
@@ -212,23 +214,50 @@ mod tests {
     }
 
     #[rstest]
-    #[case::no_auth_type(AtlasCLIConfig::default(), Some(api_keys()), "MissingAuthType")]
-    #[case::no_secret(config_with(AuthType::ApiKeys), None, "SecretNotFound")]
+    #[case::no_auth_type(
+        AtlasCLIConfig::default(),
+        Some(api_keys()),
+        |e: &FromConfigError| matches!(e, FromConfigError::MissingAuthType)
+    )]
+    #[case::no_secret(
+        config_with(AuthType::ApiKeys),
+        None,
+        |e: &FromConfigError| matches!(e, FromConfigError::SecretNotFound)
+    )]
     #[case::another_kind_of_secret(
         config_with(AuthType::ApiKeys),
         Some(stored_tokens().into()),
-        "AuthTypeMismatch"
+        |e: &FromConfigError| matches!(e, FromConfigError::AuthTypeMismatch)
     )]
     fn rejects_a_profile_without_matching_credentials(
         #[case] config: AtlasCLIConfig,
         #[case] secret: Option<Secret>,
-        #[case] expected: &str,
+        #[case] is_expected: fn(&FromConfigError) -> bool,
     ) {
         let Err(error) = from_config(&config, secret) else {
-            panic!("expected {expected}");
+            panic!("expected an error");
         };
 
-        assert_eq!(format!("{error:?}"), expected);
+        assert!(is_expected(&error), "{error}");
+    }
+
+    #[test]
+    fn a_secret_store_that_cannot_be_read_is_an_error() {
+        let mut store = MockSecretStore::new();
+        store.expect_get().returning(|_, _| {
+            Err(SecretStoreError::KeyStoreUnavailable {
+                reason: "locked".to_string(),
+            })
+        });
+
+        let result = AuthenticationLayer::from_config(
+            &config_with(AuthType::ApiKeys),
+            &ProfileName::default(),
+            Box::new(store),
+            Box::new(MockUserAccountSessionStore::new()),
+        );
+
+        assert!(matches!(result, Err(FromConfigError::SecretStoreError(_))));
     }
 
     #[test]
@@ -271,6 +300,44 @@ mod tests {
         assert_eq!(
             requests[1].uri,
             "https://cloud.mongodbgov.com/api/private/unauth/account/device/token"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_user_account_legacy_login_is_refreshed_with_the_device_flow_client_id() {
+        let config = AtlasCLIConfig {
+            service: Some(Service::CloudGov),
+            ..config_with(AuthType::UserAccountLegacy)
+        };
+
+        let requests = requests(&config, stored_tokens().into()).await;
+
+        let form = String::from_utf8_lossy(&requests[1].body);
+        assert!(form.contains("client_id=0oabtyfelbTBdoucy297"), "{form}");
+    }
+
+    #[tokio::test]
+    async fn a_user_account_is_refreshed_with_the_auth_code_client_id() {
+        // Fresh metadata: the first request is the refresh, not a discovery.
+        let metadata = CachedAuthServerMetadata {
+            metadata: serde_json::from_value(metadata_document(ISSUER)).unwrap(),
+            cache_expiry: Utc::now() + TimeDelta::days(1),
+        };
+        let config = AtlasCLIConfig {
+            user_account_session: expired(UserAccountSession {
+                auth_server_issuer: Some(issuer()),
+                auth_server_metadata: Some(metadata),
+                ..Default::default()
+            }),
+            ..config_with(AuthType::UserAccount)
+        };
+
+        let requests = requests(&config, stored_tokens().into()).await;
+
+        let form = String::from_utf8_lossy(&requests[0].body);
+        assert!(
+            form.contains("client_id=https%3A%2F%2Fmongodb.com%2Fproducts%2Ftools%2Fatlas-cli"),
+            "{form}"
         );
     }
 

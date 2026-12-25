@@ -13,9 +13,11 @@ pub mod client;
 mod error;
 pub mod layer;
 pub mod paginated;
+mod path_parameter;
 mod version;
 
 pub use error::{AtlasApiError, OperationError};
+pub use path_parameter::{EmptyPathParameter, PathParameter};
 pub use version::{Date, DateError, InvalidDate, Version, VersionError};
 
 /// The response format an operation asks for in the `Accept` header.

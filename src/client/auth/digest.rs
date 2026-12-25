@@ -2,10 +2,9 @@
 
 use http::header::AUTHORIZATION;
 use http::{Request, Response};
-use tower::Service;
+use tower::{Service, ServiceExt};
 use tracing::debug;
 
-use super::service::send;
 use crate::client::digest;
 use crate::client::error::AuthError;
 use crate::secrets::ApiKeys;
@@ -27,7 +26,7 @@ where
     let mut retry = req.clone();
 
     debug!(uri = %req.uri(), method = %req.method(), "sending digest probe request");
-    let probe = send(&mut inner, req).await?;
+    let probe = (&mut inner).oneshot(req).await.map_err(AuthError::Inner)?;
     debug!(status = %probe.status(), "probe response received");
 
     let Some(mut challenge) = digest::extract_digest_challenge(&probe)? else {
@@ -44,7 +43,7 @@ where
         digest::compute_authorization_header(&mut challenge, keys, retry.method(), uri)?;
     retry.headers_mut().insert(AUTHORIZATION, authorization);
 
-    send(&mut inner, retry).await
+    inner.oneshot(retry).await.map_err(AuthError::Inner)
 }
 
 #[cfg(test)]
@@ -53,11 +52,11 @@ mod tests {
     use http::header::WWW_AUTHENTICATE;
 
     use super::super::AuthenticationLayer;
-    use super::super::test_support::{
-        MockHttpService, authorization, call_api, ok_response, unauthorized_response,
-    };
     use super::*;
     use crate::client::digest::DigestError;
+    use crate::client::test_support::{
+        MockHttpService, authorization, call_api, call_url, ok_response, unauthorized_response,
+    };
 
     fn api_keys_layer() -> AuthenticationLayer {
         AuthenticationLayer::api_keys(ApiKeys::new(
@@ -94,6 +93,22 @@ mod tests {
         assert!(answer.starts_with("Digest "), "{answer}");
         assert!(answer.contains(r#"username="my-public-key""#), "{answer}");
         assert!(answer.contains(r#"uri="/test""#), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn the_digest_answer_signs_the_path_and_the_query() {
+        let mock_svc = MockHttpService::new(vec![
+            challenge_response(r#"Digest realm="r", qop="auth", algorithm=MD5, nonce="n""#),
+            ok_response(),
+        ]);
+        let url = "http://api.example.com/test?pageNum=2";
+
+        let status = call_url(&api_keys_layer(), &mock_svc, url).await.unwrap();
+
+        assert_eq!(status, StatusCode::OK);
+        let captured = mock_svc.take_captured_requests();
+        let answer = authorization(&captured[1]);
+        assert!(answer.contains(r#"uri="/test?pageNum=2""#), "{answer}");
     }
 
     #[tokio::test]

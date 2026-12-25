@@ -15,7 +15,6 @@ use tower::{Service, ServiceExt};
 use tracing::debug;
 use url::Url;
 
-use super::error::AuthError;
 use crate::{
     config::auth_server::{AuthServerMetadata, CachedAuthServerMetadata},
     https_url::HttpsUrl,
@@ -52,11 +51,23 @@ pub enum DiscoveryError {
     IssuerMismatch { expected: String, actual: String },
 }
 
-/// Fetch the metadata of `issuer` through the provided Tower service.
+/// Why [`discover`] failed. `E` is the error of the inner service.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DiscoverError<E> {
+    /// The discovery request did not get an answer.
+    #[error("inner service error: {0}")]
+    Inner(E),
+    #[error(transparent)]
+    Discovery(#[from] DiscoveryError),
+}
+
+/// Fetch the metadata of `issuer` through the provided Tower service. `now`
+/// is when the request is sent: the metadata is cached from then on.
 pub(crate) async fn discover<S, ReqBody, ResBody>(
     inner: &mut S,
     issuer: &HttpsUrl,
-) -> Result<CachedAuthServerMetadata, AuthError<S::Error>>
+    now: DateTime<Utc>,
+) -> Result<CachedAuthServerMetadata, DiscoverError<S::Error>>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes>,
@@ -71,13 +82,7 @@ where
         .body(ReqBody::from(Bytes::new()))
         .map_err(DiscoveryError::InvalidRequest)?;
 
-    let response = inner
-        .ready()
-        .await
-        .map_err(AuthError::Inner)?
-        .call(request)
-        .await
-        .map_err(AuthError::Inner)?;
+    let response = inner.oneshot(request).await.map_err(DiscoverError::Inner)?;
 
     if !response.status().is_success() {
         return Err(DiscoveryError::Status(response.status().as_u16()).into());
@@ -102,7 +107,7 @@ where
 
     Ok(CachedAuthServerMetadata {
         metadata,
-        cache_expiry: cache_expiry(&parts.headers, Utc::now()),
+        cache_expiry: cache_expiry(&parts.headers, now),
     })
 }
 
@@ -159,68 +164,38 @@ fn cache_expiry(headers: &HeaderMap, now: DateTime<Utc>) -> DateTime<Utc> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        convert::Infallible,
-        future::{Ready, ready},
-        task::{Context, Poll},
-    };
+    use std::convert::Infallible;
 
     use http::{HeaderValue, StatusCode};
-    use http_body_util::Full;
 
     use super::*;
+    use crate::client::test_support::{MockHttpService, metadata_document, response};
 
     const ISSUER: &str = "https://authorize.mongodb.com";
 
-    /// Answers every request with the same response and remembers the last URI.
-    struct StubService {
-        status: StatusCode,
-        body: String,
-        requested: Option<http::Uri>,
+    fn now() -> DateTime<Utc> {
+        "2026-11-18T10:00:00Z".parse().unwrap()
     }
 
-    impl Service<Request<Full<Bytes>>> for StubService {
-        type Response = Response<Full<Bytes>>;
-        type Error = Infallible;
-        type Future = Ready<Result<Self::Response, Infallible>>;
-
-        fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
-            Poll::Ready(Ok(()))
-        }
-
-        fn call(&mut self, request: Request<Full<Bytes>>) -> Self::Future {
-            self.requested = Some(request.uri().clone());
-            ready(Ok(Response::builder()
-                .status(self.status)
-                .header(CACHE_CONTROL, "max-age=60")
-                .body(Full::new(Bytes::from(self.body.clone())))
-                .unwrap()))
-        }
-    }
-
-    fn metadata_document(issuer: &str) -> String {
-        serde_json::json!({
-            "issuer": issuer,
-            "authorization_endpoint": format!("{issuer}/authorize"),
-            "token_endpoint": format!("{issuer}/token"),
-        })
-        .to_string()
-    }
-
+    /// Discovers [`ISSUER`] at a server that answers with `status` and `body`
+    /// and `Cache-Control: max-age=60`. Also returns the URI it was asked for.
     async fn discover_with(
         status: StatusCode,
         body: String,
     ) -> (
-        Result<CachedAuthServerMetadata, AuthError<Infallible>>,
-        Option<http::Uri>,
+        Result<CachedAuthServerMetadata, DiscoverError<Infallible>>,
+        http::Uri,
     ) {
-        let mut service = StubService {
-            status,
-            body,
-            requested: None,
-        };
-        let result = discover(&mut service, &HttpsUrl::new(ISSUER).unwrap()).await;
-        (result, service.requested)
+        let mut answer = response(status, body);
+        answer
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
+        let mut service = MockHttpService::new(vec![answer]);
+
+        let result = discover(&mut service, &HttpsUrl::new(ISSUER).unwrap(), now()).await;
+
+        let requested = service.take_captured_requests().remove(0).uri;
+        (result, requested)
     }
 
     fn headers(pairs: &[(http::HeaderName, &'static str)]) -> HeaderMap {
@@ -287,30 +262,32 @@ mod tests {
 
     #[tokio::test]
     async fn discover_returns_the_metadata_with_its_cache_expiry() {
-        let before = Utc::now();
-        let (result, requested) = discover_with(StatusCode::OK, metadata_document(ISSUER)).await;
+        let (result, requested) =
+            discover_with(StatusCode::OK, metadata_document(ISSUER).to_string()).await;
         let cached = result.unwrap();
 
         assert_eq!(
-            requested.unwrap(),
+            requested,
             "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
         );
         assert_eq!(
             cached.metadata.token_endpoint.as_str(),
             "https://authorize.mongodb.com/token"
         );
-        assert!(cached.cache_expiry >= before + TimeDelta::seconds(60));
-        assert!(cached.cache_expiry <= Utc::now() + TimeDelta::seconds(60));
+        assert_eq!(cached.cache_expiry, now() + TimeDelta::seconds(60));
     }
 
     #[tokio::test]
     async fn discover_rejects_metadata_of_another_issuer() {
-        let (result, _) =
-            discover_with(StatusCode::OK, metadata_document("https://evil.example")).await;
+        let (result, _) = discover_with(
+            StatusCode::OK,
+            metadata_document("https://evil.example").to_string(),
+        )
+        .await;
 
         assert!(matches!(
             result,
-            Err(AuthError::AuthServerDiscovery(
+            Err(DiscoverError::Discovery(
                 DiscoveryError::IssuerMismatch { .. }
             ))
         ));
@@ -318,11 +295,12 @@ mod tests {
 
     #[tokio::test]
     async fn discover_rejects_an_error_status() {
-        let (result, _) = discover_with(StatusCode::NOT_FOUND, metadata_document(ISSUER)).await;
+        let (result, _) =
+            discover_with(StatusCode::NOT_FOUND, metadata_document(ISSUER).to_string()).await;
 
         assert!(matches!(
             result,
-            Err(AuthError::AuthServerDiscovery(DiscoveryError::Status(404)))
+            Err(DiscoverError::Discovery(DiscoveryError::Status(404)))
         ));
     }
 
@@ -332,9 +310,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(AuthError::AuthServerDiscovery(
-                DiscoveryError::InvalidMetadata(_)
-            ))
+            Err(DiscoverError::Discovery(DiscoveryError::InvalidMetadata(_)))
         ));
     }
 }

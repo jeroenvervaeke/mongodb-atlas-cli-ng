@@ -14,32 +14,34 @@ use http_body_util::Full;
 use tower::{Layer, Service, ServiceExt};
 use url::Url;
 
-use super::AuthenticationLayer;
+use crate::client::AuthenticationLayer;
 use crate::client::error::AuthError;
-use crate::secrets::UserAccount;
+use crate::https_url::HttpsUrl;
+use crate::secrets::{MockSecretStore, Secret, UserAccount};
 
-pub(super) const API_URL: &str = "http://api.example.com/test";
-pub(super) const TOKEN_ENDPOINT: &str = "https://example.com/token";
+pub(crate) const API_URL: &str = "http://api.example.com/test";
+pub(crate) const TOKEN_ENDPOINT: &str = "https://example.com/token";
+pub(crate) const ISSUER: &str = "https://authorize.example.com";
 
 /// A request the mock service received.
 #[derive(Debug)]
-pub(super) struct CapturedRequest {
-    pub(super) method: http::Method,
-    pub(super) uri: http::Uri,
-    pub(super) headers: http::HeaderMap,
-    pub(super) body: Bytes,
+pub(crate) struct CapturedRequest {
+    pub(crate) method: http::Method,
+    pub(crate) uri: http::Uri,
+    pub(crate) headers: http::HeaderMap,
+    pub(crate) body: Bytes,
 }
 
 /// An inner service that answers with the given responses, in order, and
 /// records the requests it gets.
 #[derive(Clone)]
-pub(super) struct MockHttpService {
+pub(crate) struct MockHttpService {
     responses: Arc<Mutex<VecDeque<Response<Full<Bytes>>>>>,
     captured_requests: Arc<Mutex<Vec<CapturedRequest>>>,
 }
 
 impl MockHttpService {
-    pub(super) fn new(responses: Vec<Response<Full<Bytes>>>) -> Self {
+    pub(crate) fn new(responses: Vec<Response<Full<Bytes>>>) -> Self {
         MockHttpService {
             responses: Arc::new(Mutex::new(VecDeque::from(responses))),
             captured_requests: Arc::new(Mutex::new(Vec::new())),
@@ -47,7 +49,7 @@ impl MockHttpService {
     }
 
     /// Drain and return all captured requests.
-    pub(super) fn take_captured_requests(&self) -> Vec<CapturedRequest> {
+    pub(crate) fn take_captured_requests(&self) -> Vec<CapturedRequest> {
         self.captured_requests.lock().unwrap().drain(..).collect()
     }
 }
@@ -90,23 +92,23 @@ impl Service<Request<Full<Bytes>>> for MockHttpService {
     }
 }
 
-pub(super) fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<Full<Bytes>> {
+pub(crate) fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)
         .body(Full::new(body.into()))
         .unwrap()
 }
 
-pub(super) fn ok_response() -> Response<Full<Bytes>> {
+pub(crate) fn ok_response() -> Response<Full<Bytes>> {
     response(StatusCode::OK, Bytes::new())
 }
 
-pub(super) fn unauthorized_response() -> Response<Full<Bytes>> {
+pub(crate) fn unauthorized_response() -> Response<Full<Bytes>> {
     response(StatusCode::UNAUTHORIZED, Bytes::new())
 }
 
 /// A token endpoint response.
-pub(super) fn token_endpoint_response(
+pub(crate) fn token_endpoint_response(
     access_token: &str,
     refresh_token: Option<&str>,
     expires_in: Option<u64>,
@@ -121,35 +123,74 @@ pub(super) fn token_endpoint_response(
     response(StatusCode::OK, json.to_string())
 }
 
-pub(super) fn token_endpoint() -> Url {
+pub(crate) fn token_endpoint() -> Url {
     TOKEN_ENDPOINT.parse().unwrap()
 }
 
 /// The tokens of a login, as they come from the secret store.
-pub(super) fn stored_tokens() -> UserAccount {
+pub(crate) fn stored_tokens() -> UserAccount {
     UserAccount::new(
         "old-access-token".parse().unwrap(),
         "old-refresh-token".parse().unwrap(),
     )
 }
 
+pub(crate) fn issuer() -> HttpsUrl {
+    HttpsUrl::new(ISSUER).unwrap()
+}
+
+/// The discovery document of the Authorization Server `issuer`.
+pub(crate) fn metadata_document(issuer: &str) -> serde_json::Value {
+    serde_json::json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{issuer}/authorize"),
+        "token_endpoint": format!("{issuer}/token"),
+    })
+}
+
+/// A secret store that expects one `set` with these tokens, for the default
+/// profile.
+pub(crate) fn store_expecting_tokens(
+    access_token: &'static str,
+    refresh_token: &'static str,
+) -> MockSecretStore {
+    let mut store = MockSecretStore::new();
+    store
+        .expect_set()
+        .withf(move |profile, secret| {
+            profile == "default"
+                && *secret
+                    == Secret::UserAccount(UserAccount::new(
+                        access_token.parse().unwrap(),
+                        refresh_token.parse().unwrap(),
+                    ))
+        })
+        .times(1)
+        .returning(|_, _| Ok(()));
+    store
+}
+
 /// Sends a GET to [`API_URL`] through `layer` on top of `mock_svc`.
-pub(super) async fn call_api(
+pub(crate) async fn call_api(
     layer: &AuthenticationLayer,
     mock_svc: &MockHttpService,
 ) -> Result<StatusCode, AuthError<Infallible>> {
-    let request = Request::get(API_URL).body(Full::new(Bytes::new())).unwrap();
-    let response = layer
-        .layer(mock_svc.clone())
-        .ready()
-        .await?
-        .call(request)
-        .await?;
+    call_url(layer, mock_svc, API_URL).await
+}
+
+/// Sends a GET to `url` through `layer` on top of `mock_svc`.
+pub(crate) async fn call_url(
+    layer: &AuthenticationLayer,
+    mock_svc: &MockHttpService,
+    url: &str,
+) -> Result<StatusCode, AuthError<Infallible>> {
+    let request = Request::get(url).body(Full::new(Bytes::new())).unwrap();
+    let response = layer.layer(mock_svc.clone()).oneshot(request).await?;
     Ok(response.status())
 }
 
 /// The value of the `Authorization` header of `request`.
-pub(super) fn authorization(request: &CapturedRequest) -> &str {
+pub(crate) fn authorization(request: &CapturedRequest) -> &str {
     request.headers[http::header::AUTHORIZATION]
         .to_str()
         .unwrap()

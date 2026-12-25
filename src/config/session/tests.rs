@@ -1,0 +1,155 @@
+use pretty_assertions::assert_eq;
+use tempfile::NamedTempFile;
+
+use super::*;
+use crate::config::{AtlasCLIConfig, AuthType, load_config_from_file};
+use crate::test_files::{content, file_with};
+
+const PROFILE: &str = "profile_with_user_account";
+
+/// A config file with a `user_account` profile that has a session.
+const FIXTURE: &str = r#"version = 3
+
+[profile_with_user_account]
+auth_type = 'user_account'
+org_id = '689eeba6559f4608e426b000'
+token_expiry = '2026-11-18T11:00:00+01:00'
+auth_server_issuer = 'https://authorize.mongodb.com'
+auth_server_metadata = '{"metadata":{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token"},"cache_expiry":"2026-11-25T10:00:00Z"}'
+"#;
+
+fn profile_name(name: &str) -> ProfileName {
+    name.parse().expect("a valid profile name")
+}
+
+fn load(config_file: &NamedTempFile) -> AtlasCLIConfig {
+    load_config_from_file(config_file.path(), false, &profile_name(PROFILE))
+        .expect("should be able to load config file")
+}
+
+fn session(toml: &str) -> Result<UserAccountSession, toml::de::Error> {
+    toml::from_str(toml)
+}
+
+#[test]
+fn treats_cleared_and_unreadable_values_as_absent() {
+    let session = session(
+        "token_expiry = 'yesterday'\n\
+         auth_server_issuer = ''\n\
+         auth_server_metadata = '{}'",
+    )
+    .unwrap();
+
+    assert_eq!(session, UserAccountSession::default());
+}
+
+#[test]
+fn rejects_an_issuer_that_is_not_an_https_url() {
+    assert!(session("auth_server_issuer = 'http://example.com'").is_err());
+}
+
+/// What a token refresh saves is what the next config load reads, and the
+/// rest of the profile is left alone.
+#[test]
+fn saved_session_is_read_back_by_load_config() {
+    let config_file = file_with(FIXTURE);
+    let before = load(&config_file);
+    let refreshed = UserAccountSession {
+        token_expiry: Some("2026-11-18T12:00:00Z".parse().unwrap()),
+        ..before.user_account_session.clone()
+    };
+
+    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
+        .save(&refreshed)
+        .expect("should be able to save the session");
+
+    let expected = AtlasCLIConfig {
+        user_account_session: refreshed,
+        ..before
+    };
+    assert_eq!(expected, load(&config_file));
+    assert_eq!(Some(AuthType::UserAccount), expected.auth_type);
+}
+
+/// The file is a contract with the Go Atlas CLI: it reads this format.
+#[test]
+fn the_token_expiry_is_saved_in_utc_without_fractions() {
+    let config_file = file_with(FIXTURE);
+    let session = UserAccountSession {
+        token_expiry: Some("2026-11-18T13:00:00.25+01:00".parse().unwrap()),
+        ..UserAccountSession::default()
+    };
+
+    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
+        .save(&session)
+        .expect("should be able to save the session");
+
+    let saved = content(&config_file);
+    assert!(
+        saved.contains("token_expiry = \"2026-11-18T12:00:00Z\"\n"),
+        "{saved}"
+    );
+}
+
+#[test]
+fn saving_an_empty_session_removes_it_from_the_profile() {
+    let config_file = file_with(FIXTURE);
+
+    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
+        .save(&UserAccountSession::default())
+        .expect("should be able to save the session");
+
+    assert_eq!(
+        UserAccountSession::default(),
+        load(&config_file).user_account_session
+    );
+    let content = content(&config_file);
+    assert!(!content.contains("token_expiry"), "{content}");
+}
+
+#[test]
+fn saving_creates_a_profile_that_is_not_in_the_file() {
+    let config_file = file_with(FIXTURE);
+    let session = UserAccountSession {
+        token_expiry: Some("2026-11-18T12:00:00Z".parse().unwrap()),
+        ..UserAccountSession::default()
+    };
+
+    ConfigFileSessionStore::new(config_file.path(), profile_name("new_profile"))
+        .save(&session)
+        .expect("should be able to save the session");
+
+    let loaded = load_config_from_file(config_file.path(), false, &profile_name("new_profile"))
+        .expect("should be able to load config file");
+    assert_eq!(session, loaded.user_account_session);
+}
+
+#[test]
+fn saving_to_a_profile_that_is_not_a_table_fails_and_leaves_the_file_as_it_is() {
+    let original = "default = 'cloud'\n";
+    let config_file = file_with(original);
+
+    let result = ConfigFileSessionStore::new(config_file.path(), profile_name("default"))
+        .save(&UserAccountSession::default());
+
+    assert!(matches!(
+        result,
+        Err(SaveUserAccountSessionError::InvalidFormat { .. })
+    ));
+    assert_eq!(original, content(&config_file));
+}
+
+#[test]
+fn saving_without_a_config_file_fails_and_creates_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+
+    let result = ConfigFileSessionStore::new(&path, profile_name(PROFILE))
+        .save(&UserAccountSession::default());
+
+    assert!(matches!(
+        result,
+        Err(SaveUserAccountSessionError::Unavailable { .. })
+    ));
+    assert!(!path.exists());
+}

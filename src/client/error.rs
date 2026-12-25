@@ -5,9 +5,9 @@
 //! middleware wraps the inner service's error type, allowing callers to handle
 //! errors from either the middleware or the underlying HTTP client.
 
-use super::auth_server::DiscoveryError;
+use super::auth_server::{DiscoverError, DiscoveryError};
 use super::digest::DigestError;
-use super::oauth::OAuthError;
+use super::oauth::{AcquireTokenError, OAuthError};
 use crate::config::SaveUserAccountSessionError;
 use crate::secrets::SecretStoreError;
 
@@ -67,6 +67,24 @@ pub enum AuthError<E> {
     /// Failed to persist the session of a refreshed token to the config.
     #[error("session store error: {0}")]
     SessionStoreError(#[from] SaveUserAccountSessionError),
+}
+
+impl<E> From<AcquireTokenError<E>> for AuthError<E> {
+    fn from(error: AcquireTokenError<E>) -> Self {
+        match error {
+            AcquireTokenError::Inner(e) => AuthError::Inner(e),
+            AcquireTokenError::OAuth(e) => AuthError::TokenAcquisitionFailed(e),
+        }
+    }
+}
+
+impl<E> From<DiscoverError<E>> for AuthError<E> {
+    fn from(error: DiscoverError<E>) -> Self {
+        match error {
+            DiscoverError::Inner(e) => AuthError::Inner(e),
+            DiscoverError::Discovery(e) => AuthError::AuthServerDiscovery(e),
+        }
+    }
 }
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`](super::AuthenticationLayer)

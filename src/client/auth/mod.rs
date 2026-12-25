@@ -55,7 +55,7 @@ use url::Url;
 
 use crate::config::{UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ApiKeys, ProfileName, SecretStore, ServiceAccount, UserAccount};
+use crate::secrets::{ApiKeys, ClientId, ProfileName, SecretStore, ServiceAccount, UserAccount};
 
 use super::cached_token::CachedToken;
 
@@ -64,22 +64,12 @@ mod bearer_state;
 mod digest;
 mod from_config;
 mod service;
-#[cfg(test)]
-mod test_support;
 
-use bearer_state::{BearerState, UserTokens};
+use bearer_state::{BearerKind, BearerState, UserTokens};
+use service::Auth;
 
 pub use bearer_state::TokenPersistence;
 pub use service::Authentication;
-
-/// How requests are authenticated. Shared by every service of a layer.
-#[derive(Clone)]
-enum Auth {
-    /// One of the OAuth2 auth types, with its token cache.
-    Bearer(Arc<Mutex<BearerState>>),
-    /// API keys. Nothing is cached: every request answers its own challenge.
-    Digest(Arc<ApiKeys>),
-}
 
 /// A Tower [`Layer`] that adds authentication to HTTP requests.
 ///
@@ -107,7 +97,8 @@ pub struct AuthenticationLayer {
 }
 
 impl AuthenticationLayer {
-    fn bearer(state: BearerState) -> Self {
+    fn bearer(cached_token: Option<CachedToken>, kind: BearerKind) -> Self {
+        let state = BearerState::new(cached_token, kind);
         AuthenticationLayer {
             auth: Auth::Bearer(Arc::new(Mutex::new(state))),
         }
@@ -136,7 +127,7 @@ impl AuthenticationLayer {
         account: UserAccount,
         session: UserAccountSession,
         issuer: HttpsUrl,
-        client_id: String,
+        client_id: ClientId,
         secret_store: Box<dyn SecretStore>,
         session_store: Box<dyn UserAccountSessionStore>,
         profile_name: ProfileName,
@@ -146,18 +137,20 @@ impl AuthenticationLayer {
             expires_at: session.token_expiry,
         };
 
-        Self::bearer(BearerState::UserAccount {
-            tokens: UserTokens {
-                cached_token: Some(cached_token),
-                refresh_token: account.refresh_token,
-                client_id,
-                secret_store,
-                profile_name,
+        Self::bearer(
+            Some(cached_token),
+            BearerKind::UserAccount {
+                tokens: UserTokens {
+                    refresh_token: account.refresh_token,
+                    client_id,
+                    secret_store,
+                    profile_name,
+                },
+                issuer,
+                metadata: session.auth_server_metadata.map(Box::new),
+                session_store,
             },
-            issuer,
-            metadata: session.auth_server_metadata.map(Box::new),
-            session_store,
-        })
+        )
     }
 
     /// Create a layer for **UserAccountLegacy** authentication.
@@ -178,20 +171,22 @@ impl AuthenticationLayer {
     pub fn user_account_legacy(
         account: UserAccount,
         token_endpoint: Url,
-        client_id: String,
+        client_id: ClientId,
         secret_store: Box<dyn SecretStore>,
         profile_name: ProfileName,
     ) -> Self {
-        Self::bearer(BearerState::UserAccountLegacy {
-            tokens: UserTokens {
-                cached_token: Some(CachedToken::new(account.access_token)),
-                refresh_token: account.refresh_token,
-                client_id,
-                secret_store,
-                profile_name,
+        Self::bearer(
+            Some(CachedToken::new(account.access_token)),
+            BearerKind::UserAccountLegacy {
+                tokens: UserTokens {
+                    refresh_token: account.refresh_token,
+                    client_id,
+                    secret_store,
+                    profile_name,
+                },
+                token_endpoint,
             },
-            token_endpoint,
-        })
+        )
     }
 
     /// Create a layer for **ServiceAccount** authentication.
@@ -212,13 +207,15 @@ impl AuthenticationLayer {
         token_endpoint: Url,
         persistence: Option<TokenPersistence>,
     ) -> Self {
-        Self::bearer(BearerState::ServiceAccount {
-            cached_token: account.cached_token.map(CachedToken::from),
-            client_id: account.client_id,
-            client_secret: account.client_secret,
-            token_endpoint,
-            persistence,
-        })
+        Self::bearer(
+            account.cached_token.map(CachedToken::from),
+            BearerKind::ServiceAccount {
+                client_id: account.client_id,
+                client_secret: account.client_secret,
+                token_endpoint,
+                persistence,
+            },
+        )
     }
 
     /// Create a layer for **ApiKeys** (HTTP Digest) authentication.

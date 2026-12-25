@@ -99,7 +99,7 @@ impl From<UserAccount> for Secret {
 }
 
 /// How a secret is split over [`SecretKey`]s. Every store reads and writes
-/// secrets through these two functions, so they all agree on it.
+/// secrets through `entries` and `from_entries`, so they all agree on it.
 impl Secret {
     pub fn kind(&self) -> SecretKind {
         match self {
@@ -218,6 +218,15 @@ where
     }
 }
 
+/// The service account every secrets test uses.
+#[cfg(test)]
+pub(crate) fn test_service_account(cached_token: Option<CachedAccessToken>) -> Secret {
+    Secret::ServiceAccount(ServiceAccount {
+        cached_token,
+        ..ServiceAccount::new("CLIENT".parse().unwrap(), "S3CR3T".parse().unwrap())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -232,13 +241,6 @@ mod tests {
 
     fn user_account() -> Secret {
         UserAccount::new("T0K3N".parse().unwrap(), "R3FR3SH".parse().unwrap()).into()
-    }
-
-    fn service_account(cached_token: Option<CachedAccessToken>) -> Secret {
-        Secret::ServiceAccount(ServiceAccount {
-            cached_token,
-            ..ServiceAccount::new("CLIENT".parse().unwrap(), "S3CR3T".parse().unwrap())
-        })
     }
 
     fn cached_token(expires_at: Option<u64>) -> Option<CachedAccessToken> {
@@ -258,7 +260,7 @@ mod tests {
     #[rstest]
     #[case(api_keys(), SecretKind::ApiKeys)]
     #[case(user_account(), SecretKind::UserAccount)]
-    #[case(service_account(None), SecretKind::ServiceAccount)]
+    #[case(test_service_account(None), SecretKind::ServiceAccount)]
     fn each_secret_is_of_its_own_kind(#[case] secret: Secret, #[case] expected: SecretKind) {
         assert_eq!(secret.kind(), expected);
     }
@@ -266,9 +268,9 @@ mod tests {
     #[rstest]
     #[case(api_keys())]
     #[case(user_account())]
-    #[case(service_account(None))]
-    #[case(service_account(cached_token(None)))]
-    #[case(service_account(cached_token(Some(1_700_000_000))))]
+    #[case(test_service_account(None))]
+    #[case(test_service_account(cached_token(None)))]
+    #[case(test_service_account(cached_token(Some(1_700_000_000))))]
     fn a_secret_is_read_back_from_its_entries(#[case] secret: Secret) {
         let entries = secret.entries();
 
@@ -305,7 +307,7 @@ mod tests {
 
         let read = read(SecretKind::ServiceAccount, &stored);
 
-        assert_eq!(read.unwrap(), Some(service_account(None)));
+        assert_eq!(read.unwrap(), Some(test_service_account(None)));
     }
 
     #[rstest]
@@ -345,7 +347,7 @@ mod tests {
     #[test]
     fn debug_output_redacts_secrets() {
         let secrets = [
-            service_account(cached_token(Some(1))),
+            test_service_account(cached_token(Some(1))),
             api_keys(),
             user_account(),
         ];

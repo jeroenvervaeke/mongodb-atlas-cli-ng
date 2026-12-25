@@ -7,11 +7,11 @@ mod __generated {
     #[derive(::mongodb_atlas_cli::atlas::__private::serde::Serialize)]
     #[serde(crate = "::mongodb_atlas_cli::atlas::__private::serde")]
     struct CreateGroupClusterRequest {}
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
     pub struct CreateGroupClusterOperationUrlParams {
-        pub group_id: String,
+        pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
@@ -27,9 +27,8 @@ mod __generated {
         }
         fn url(&self) -> String {
             format!(
-                "/api/atlas/v2/groups/{group_id}/clusters", group_id =
-                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
-                .group_id)
+                "/api/atlas/v2/groups/{group_id}/clusters", group_id = self
+                .url_parameters.group_id
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {

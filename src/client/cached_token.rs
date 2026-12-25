@@ -127,7 +127,7 @@ mod tests {
         let response = OAuthTokenResponse {
             access_token: access_token(),
             refresh_token: None,
-            expires_in,
+            expires_in: expires_in.map(std::time::Duration::from_secs),
         };
 
         let token = CachedToken::from_response(&response, at("2026-11-18T10:00:00Z"));

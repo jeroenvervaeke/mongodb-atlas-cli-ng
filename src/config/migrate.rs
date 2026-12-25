@@ -12,7 +12,7 @@
 use toml::{Table, Value};
 
 use super::version::ConfigVersion;
-use crate::secrets::SecretKey;
+use crate::secrets::{SecretKey, legacy};
 
 const AUTH_TYPE: &str = "auth_type";
 const USER_ACCOUNT: &str = "user_account";
@@ -50,7 +50,7 @@ pub(super) fn to_latest(version: ConfigVersion, profile: &mut Table) {
 fn set_auth_type_from_credentials(profile: &mut Table) {
     let auth_type = AUTH_TYPE_OF_CREDENTIALS
         .into_iter()
-        .find(|(credentials, _)| credentials.iter().all(|key| key.is_set_in(profile)))
+        .find(|(credentials, _)| credentials.iter().all(|key| legacy::is_set(profile, *key)))
         .map(|(_, auth_type)| auth_type);
 
     if let Some(auth_type) = auth_type {

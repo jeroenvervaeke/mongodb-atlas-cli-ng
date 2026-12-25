@@ -10,7 +10,6 @@ use tower::{Layer, Service};
 
 use super::Operation;
 use crate::base_url::BaseUrl;
-use crate::config::AtlasCLIConfig;
 
 pub use super::error::{AtlasApiError, OperationError};
 
@@ -19,12 +18,13 @@ pub use super::error::{AtlasApiError, OperationError};
 /// into `Operation::Response`.
 #[derive(Clone)]
 pub struct OperationLayer {
-    config: AtlasCLIConfig,
+    base_url: BaseUrl,
 }
 
 impl OperationLayer {
-    pub fn new(config: AtlasCLIConfig) -> Self {
-        Self { config }
+    /// `base_url` is what the URL of every operation is appended to.
+    pub fn new(base_url: BaseUrl) -> Self {
+        Self { base_url }
     }
 }
 
@@ -34,7 +34,7 @@ impl<S: Clone> Layer<S> for OperationLayer {
     fn layer(&self, inner: S) -> Self::Service {
         OperationService {
             inner,
-            config: self.config.clone(),
+            base_url: self.base_url.clone(),
         }
     }
 }
@@ -42,14 +42,14 @@ impl<S: Clone> Layer<S> for OperationLayer {
 /// Tower [`Service`] that accepts any [`Operation`] and returns `Operation::Response`.
 ///
 /// For each incoming operation it:
-/// 1. Joins the config's `base_url` with the operation's path
+/// 1. Joins the base URL with the operation's path
 /// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body
 /// 3. Forwards the request to the inner service
 /// 4. Converts the response body into `Operation::Response` via `Operation::parse_response`
 #[derive(Clone)]
 pub struct OperationService<S> {
     inner: S,
-    config: AtlasCLIConfig,
+    base_url: BaseUrl,
 }
 
 impl<S, O, ResBody> Service<O> for OperationService<S>
@@ -73,7 +73,7 @@ where
     }
 
     fn call(&mut self, op: O) -> Self::Future {
-        let request = http_request(&self.config.base_url(), &op);
+        let request = http_request(&self.base_url, &op);
         // `poll_ready` readied `self.inner`, not its clones. Move the readied
         // service into the future and leave the fresh clone for the next call.
         let clone = self.inner.clone();

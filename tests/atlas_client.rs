@@ -10,43 +10,25 @@ use std::net::SocketAddr;
 
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, USER_AGENT};
 use http::{Method, Request, StatusCode};
-use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient, operation};
+use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
 use mongodb_atlas_cli::base_url::BaseUrl;
 use mongodb_atlas_cli::config::{ConfigFileSessionStore, load_config_from_file};
 use mongodb_atlas_cli::secrets::legacy::LegacySecretStore;
-use mongodb_atlas_cli::secrets::{ProfileName, Secret, SecretKind, SecretStore};
-use serde::Deserialize;
+use mongodb_atlas_cli::secrets::{Secret, SecretKind, SecretStore};
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 mod helper;
 mod http_stub;
-use helper::copy_of_fixture;
+mod operations;
+use helper::{copy_of_fixture, profile_name};
 use http_stub::{Answer, GZIPPED_CLUSTER, parse_request};
+use operations::{Cluster, create_cluster, get_cluster};
 
 const PROFILE: &str = "default";
 const PROFILE_WITHOUT_TOKEN: &str = "without_token";
-
-#[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
-#[response(Cluster)]
-struct GetClusterRequest {}
-
-#[derive(Debug)]
-#[operation(method = POST, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(Cluster)]
-struct CreateClusterRequest {
-    name: String,
-}
-
-#[derive(Debug, Deserialize, PartialEq)]
-pub struct Cluster {
-    name: String,
-}
 
 #[tokio::test]
 async fn get_returns_the_parsed_response() {
@@ -91,16 +73,7 @@ async fn post_sends_the_request_body() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
     let mut requests = atlas.answer([Answer::json(StatusCode::CREATED, r#"{"name":"clüster0"}"#)]);
-    let create_cluster = CreateClusterOperation::builder()
-        .url_parameters(
-            CreateClusterOperationUrlParams::builder()
-                .group_id("group0".to_string())
-                .build(),
-        )
-        .body(CreateClusterRequest {
-            name: "clüster0".to_string(),
-        })
-        .build();
+    let create_cluster = create_cluster("clüster0");
 
     client.atlas.execute(create_cluster).await.unwrap();
 
@@ -174,7 +147,7 @@ async fn atlas_error_response_is_an_atlas_error() {
     match cluster {
         Err(OperationError::Atlas { status, error }) => {
             assert_eq!(status, StatusCode::NOT_FOUND);
-            assert_eq!(error.error_code.as_deref(), Some("CLUSTER_NOT_FOUND"));
+            assert_eq!(error.error_code, "CLUSTER_NOT_FOUND");
         }
         other => panic!("expected an Atlas error, got {other:?}"),
     }
@@ -182,8 +155,11 @@ async fn atlas_error_response_is_an_atlas_error() {
 
 #[tokio::test]
 async fn unreachable_server_is_a_service_error() {
-    // Dropping the stub closes its port, so it refuses connections.
-    let base_url = AtlasStub::bind().await.base_url();
+    // Bound but never listening, so the port refuses connections and no
+    // other test can be handed it.
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let base_url = format!("http://{}", socket.local_addr().unwrap());
     let client = TestClient::new(PROFILE, &base_url);
 
     let cluster = client.atlas.execute(get_cluster()).await;
@@ -204,8 +180,8 @@ struct TestClient {
 impl TestClient {
     fn new(profile: &str, base_url: &str) -> Self {
         let config_file = copy_of_fixture("wasi.toml");
-        let profile: ProfileName = profile.parse().unwrap();
-        let mut config = load_config_from_file(config_file.path(), false, Some(&profile)).unwrap();
+        let profile = profile_name(profile);
+        let mut config = load_config_from_file(config_file.path(), false, &profile).unwrap();
         config.ops_manager_url = Some(BaseUrl::new(base_url).unwrap());
 
         let atlas = AtlasClient::new(
@@ -224,20 +200,9 @@ impl TestClient {
 
     fn stored_secret(&self, profile: &str) -> Option<Secret> {
         LegacySecretStore::new(self.config_file.path().to_path_buf())
-            .get(&profile.parse().unwrap(), SecretKind::ServiceAccount)
+            .get(&profile_name(profile), SecretKind::ServiceAccount)
             .unwrap()
     }
-}
-
-fn get_cluster() -> GetClusterOperation {
-    GetClusterOperation::builder()
-        .url_parameters(
-            GetClusterOperationUrlParams::builder()
-                .group_id("group0".to_string())
-                .cluster_name("cluster0".to_string())
-                .build(),
-        )
-        .build()
 }
 
 /// Plays the Atlas API on a local port.

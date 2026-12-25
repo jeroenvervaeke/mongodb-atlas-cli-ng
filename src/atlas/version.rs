@@ -7,8 +7,6 @@ const PREFIX: &str = "application/vnd.atlas.";
 const PREVIEW_SUFFIX: &str = "preview";
 const UPCOMING_SUFFIX: &str = ".upcoming";
 const DATE_FORMAT: &str = "%Y-%m-%d";
-/// The length of `YYYY-MM-DD`.
-const DATE_LENGTH: usize = 10;
 
 /// A version of the Atlas Admin API, as sent in the `Accept` header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,15 +107,29 @@ impl FromStr for Date {
     type Err = DateError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        // chrono also takes a sign and a month or day of one digit.
-        if value.len() != DATE_LENGTH || value.starts_with(['+', '-']) {
+        // Split by hand: chrono also takes a sign, whitespace and a month or
+        // day of one digit.
+        let mut parts = value.split('-');
+        let (Some(year), Some(month), Some(day), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
             return Err(DateError::InvalidDateFormat);
-        }
+        };
 
-        NaiveDate::parse_from_str(value, DATE_FORMAT)
-            .map(Self)
-            .map_err(|_| DateError::InvalidDateFormat)
+        let year = digits(year, 4).and_then(|year| i32::try_from(year).ok());
+        match (year, digits(month, 2), digits(day, 2)) {
+            (Some(year), Some(month), Some(day)) => {
+                Self::new(year, month, day).map_err(|_| DateError::InvalidDateFormat)
+            }
+            _ => Err(DateError::InvalidDateFormat),
+        }
     }
+}
+
+/// The number that `part` spells with exactly `len` ASCII digits.
+fn digits(part: &str, len: usize) -> Option<u32> {
+    let is_digits = part.len() == len && part.bytes().all(|byte| byte.is_ascii_digit());
+    is_digits.then(|| part.parse().ok()).flatten()
 }
 
 impl fmt::Display for Date {
@@ -159,6 +171,9 @@ mod tests {
     #[case("application/vnd.atlas.2024-01", DateError::InvalidDateFormat.into())]
     #[case("application/vnd.atlas.2024-1-5", DateError::InvalidDateFormat.into())]
     #[case("application/vnd.atlas.+2024-1-5", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas.2024- 1- 5", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas. 2024-1-15", DateError::InvalidDateFormat.into())]
+    #[case("application/vnd.atlas. 024-01-05", DateError::InvalidDateFormat.into())]
     #[case("application/vnd.atlas.2024-13-45", DateError::InvalidDateFormat.into())]
     #[case("application/vnd.atlas.2023-02-29", DateError::InvalidDateFormat.into())]
     #[case("application/vnd.atlas.2024-01-15-01", DateError::InvalidDateFormat.into())]

@@ -8,5 +8,8 @@ pub mod config;
 pub mod https_url;
 pub mod path;
 pub mod secrets;
+// `tempfile` does not build for WASI.
+#[cfg(all(test, not(target_os = "wasi")))]
+mod test_files;
 mod toml_file;
 mod transport;

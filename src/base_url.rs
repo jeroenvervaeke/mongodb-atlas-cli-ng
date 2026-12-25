@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, str::FromStr};
 
 use serde::Deserialize;
 use url::Url;
@@ -7,13 +7,14 @@ use url::Url;
 ///
 /// An absolute `http://` or `https://` URL with a host, and without a query
 /// or fragment. `http` is allowed for Ops Manager and local test servers. It
-/// never ends in `/`, so a path that starts with `/` can be appended.
+/// never ends in `/`, so a path that starts with `/` can be appended. It is
+/// kept in the normalised form of the `url` crate: surrounding whitespace is
+/// gone and a space in the path is percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct BaseUrl {
-    /// The URL as text, without a trailing `/`.
-    trimmed: String,
-    /// The same URL, parsed. Its path has no trailing `/` either.
+    /// `Url` keeps `/` as the path of a URL that has none, so the text form
+    /// is trimmed again where it is read.
     parsed: Url,
 }
 
@@ -35,22 +36,19 @@ impl BaseUrl {
             {
                 let path = parsed.path().trim_end_matches('/').to_string();
                 parsed.set_path(&path);
-                Ok(Self {
-                    trimmed: raw.trim_end_matches('/').to_string(),
-                    parsed,
-                })
+                Ok(Self { parsed })
             }
             _ => Err(InvalidBaseUrl(raw)),
         }
     }
 
     pub fn as_str(&self) -> &str {
-        &self.trimmed
+        self.parsed.as_str().trim_end_matches('/')
     }
 
     /// The URL of `path` under this base URL. `path` starts with `/`.
     pub fn join(&self, path: &str) -> String {
-        format!("{}{path}", self.trimmed)
+        format!("{}{path}", self.as_str())
     }
 
     /// The endpoint at `path` under this base URL, as a parsed URL. `path`
@@ -71,9 +69,17 @@ impl TryFrom<String> for BaseUrl {
     }
 }
 
+impl FromStr for BaseUrl {
+    type Err = InvalidBaseUrl;
+
+    fn from_str(url: &str) -> Result<Self, Self::Err> {
+        Self::new(url)
+    }
+}
+
 impl fmt::Display for BaseUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.trimmed)
+        f.write_str(self.as_str())
     }
 }
 
@@ -88,6 +94,10 @@ mod tests {
     #[case("https://cloud.mongodb.com/", "https://cloud.mongodb.com")]
     #[case("http://localhost:8080//", "http://localhost:8080")]
     #[case("https://example.com/opsmanager/", "https://example.com/opsmanager")]
+    #[case("https://cloud.mongodb.com \n", "https://cloud.mongodb.com")]
+    #[case(" https://example.com", "https://example.com")]
+    #[case("https://example.com/a b/", "https://example.com/a%20b")]
+    #[case("https:\\\\example.com\\ops", "https://example.com/ops")]
     fn accepts_http_and_https_urls_without_their_trailing_slash(
         #[case] url: &str,
         #[case] expected: &str,

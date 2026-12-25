@@ -1,7 +1,6 @@
 use tracing::warn;
 
 use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
-use crate::secrets::encoding::{decode_password, encode_password};
 
 mod backend;
 #[cfg(test)]
@@ -20,8 +19,7 @@ mod keyring_crate;
 pub use keyring_crate::KeyringCrate as OsKeyring;
 
 // Same probe the Go Atlas CLI's secure store uses to decide between the
-// keyring and the config file.
-const PROBE_PROFILE: &str = "default";
+// keyring and the config file: this item of the default profile.
 const PROBE_PROPERTY: &str = "test";
 
 /// Keeps every value of a secret as its own item in the keyring of the OS.
@@ -40,7 +38,10 @@ impl<B: KeyringBackend> KeyringSecretStore<B> {
     /// `None` when `backend` cannot be reached.
     pub(crate) fn with_backend(backend: B) -> Option<Self> {
         backend
-            .is_available(&KeychainService::new(PROBE_PROFILE), PROBE_PROPERTY)
+            .is_available(
+                &KeychainService::for_profile(&ProfileName::default()),
+                PROBE_PROPERTY,
+            )
             .then_some(Self { backend })
     }
 
@@ -50,10 +51,7 @@ impl<B: KeyringBackend> KeyringSecretStore<B> {
         key: SecretKey,
     ) -> Result<Option<String>, SecretStoreError> {
         let service = KeychainService::for_profile(profile_name);
-        match self.backend.get(&service, key.as_str())? {
-            Some(value) => Ok(Some(decode_password(value)?)),
-            None => Ok(None),
-        }
+        self.backend.get(&service, key.as_str())
     }
 
     fn set_value(
@@ -63,8 +61,7 @@ impl<B: KeyringBackend> KeyringSecretStore<B> {
         value: &str,
     ) -> Result<(), SecretStoreError> {
         let service = KeychainService::for_profile(profile_name);
-        self.backend
-            .set(&service, key.as_str(), &encode_password(value))
+        self.backend.set(&service, key.as_str(), value)
     }
 
     fn delete_value(

@@ -4,14 +4,18 @@ use pretty_assertions::assert_eq;
 use rstest::rstest;
 
 mod helper;
-use helper::{copy_of_fixture, file_with, fixture_path};
+use helper::{copy_of_fixture, file_with, fixture_path, profile_name};
 
 #[test]
 fn minimal_config() {
     let expected = config::AtlasCLIConfig::default();
 
-    let actual = config::load_config_from_file(fixture_path("00-minimal.toml"), false, None)
-        .expect("should be able to load config file");
+    let actual = config::load_config_from_file(
+        fixture_path("00-minimal.toml"),
+        false,
+        &ProfileName::default(),
+    )
+    .expect("should be able to load config file");
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -29,9 +33,12 @@ fn global_properties_config() {
         ..Default::default()
     };
 
-    let actual =
-        config::load_config_from_file(fixture_path("01-global-properties.toml"), false, None)
-            .expect("should be able to load config file");
+    let actual = config::load_config_from_file(
+        fixture_path("01-global-properties.toml"),
+        false,
+        &ProfileName::default(),
+    )
+    .expect("should be able to load config file");
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -42,8 +49,8 @@ fn user_account_profile_config() {
     let expected = config::AtlasCLIConfig {
         skip_update_check: Some(true),
         auth_type: Some(config::AuthType::UserAccount),
-        org_id: Some("689eeba6559f4608e426b000".to_string()),
-        project_id: Some("689eebca5ebb720663a2d123".to_string()),
+        org_id: Some("689eeba6559f4608e426b000".parse().unwrap()),
+        project_id: Some("689eebca5ebb720663a2d123".parse().unwrap()),
         service: Some(config::Service::Cloud),
         output: Some(config::OutputFormat::Json),
         ..Default::default()
@@ -52,7 +59,7 @@ fn user_account_profile_config() {
     let actual = config::load_config_from_file(
         fixture_path("02-user-account.toml"),
         false,
-        Some(&profile_name("profile_1")),
+        &profile_name("profile_1"),
     )
     .expect("should be able to load config file");
 
@@ -70,21 +77,21 @@ fn all_options_config_profile_with_user_account() {
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         auth_type: Some(config::AuthType::UserAccount),
-        org_id: Some("689eeba6559f4608e426b000".to_string()),
-        project_id: Some("689eebca5ebb720663a2d123".to_string()),
+        org_id: Some("689eeba6559f4608e426b000".parse().unwrap()),
+        project_id: Some("689eebca5ebb720663a2d123".parse().unwrap()),
         service: Some(config::Service::Cloud),
         output: Some(config::OutputFormat::Json),
-        ops_manager_url: None,
-        client_id: None,
-        auth_server_url: None,
-        auth_client_id: None,
+        ops_manager_url: Some("http://localhost:8080".parse().unwrap()),
+        client_id: Some("custom-client".parse().unwrap()),
+        auth_server_url: Some("https://authorize.example.com".parse().unwrap()),
+        auth_client_id: Some("custom-auth-client".parse().unwrap()),
         user_account_session: config::UserAccountSession::default(),
     };
 
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some(&profile_name("profile_with_user_account")),
+        &profile_name("profile_with_user_account"),
     )
     .expect("should be able to load config file");
 
@@ -104,7 +111,7 @@ fn user_account_session_is_read_from_the_profile() {
     let actual = config::load_config_from_file(
         fixture_path("05-all-credential-types.toml"),
         false,
-        Some(&profile_name("profile_with_user_account")),
+        &profile_name("profile_with_user_account"),
     )
     .expect("should be able to load config file");
 
@@ -116,7 +123,7 @@ fn all_options_config_profile_with_user_account_legacy() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some(&profile_name("profile_with_user_account_legacy")),
+        &profile_name("profile_with_user_account_legacy"),
     )
     .expect("should be able to load config file");
 
@@ -139,7 +146,7 @@ fn all_options_config_profile_with_api_keys() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some(&profile_name("profile_with_api_keys")),
+        &profile_name("profile_with_api_keys"),
     )
     .expect("should be able to load config file");
 
@@ -165,7 +172,7 @@ fn all_options_config_profile_with_service_account() {
     let actual = config::load_config_from_file(
         fixture_path("03-all-options.toml"),
         false,
-        Some(&profile_name("profile_with_service_account")),
+        &profile_name("profile_with_service_account"),
     )
     .expect("should be able to load config file");
 
@@ -183,7 +190,7 @@ fn older_versions_load_as_the_latest_auth_types(
     #[case] expected: Option<config::AuthType>,
 ) {
     let actual =
-        config::load_config_from_file(fixture_path(fixture), false, Some(&profile_name(profile)))
+        config::load_config_from_file(fixture_path(fixture), false, &profile_name(profile))
             .expect("should be able to load config file");
 
     assert_eq!(expected, actual.auth_type);
@@ -204,8 +211,8 @@ fn an_older_version_loads_its_profile_and_global_properties(
 ) {
     let expected = config::AtlasCLIConfig {
         auth_type: Some(config::AuthType::ApiKeys),
-        org_id: Some("689eeba6559f4608e426b000".to_string()),
-        project_id: Some("689eebca5ebb720663a2d123".to_string()),
+        org_id: Some("689eeba6559f4608e426b000".parse().unwrap()),
+        project_id: Some("689eebca5ebb720663a2d123".parse().unwrap()),
         service: Some(config::Service::Cloud),
         output: Some(config::OutputFormat::Json),
         ..global_properties
@@ -214,7 +221,7 @@ fn an_older_version_loads_its_profile_and_global_properties(
     let actual = config::load_config_from_file(
         fixture_path(fixture),
         false,
-        Some(&profile_name("profile_with_api_keys")),
+        &profile_name("profile_with_api_keys"),
     )
     .expect("should be able to load config file");
 
@@ -229,7 +236,7 @@ fn loading_an_older_version_leaves_the_file_as_it_is() {
     config::load_config_from_file(
         file.path(),
         false,
-        Some(&profile_name("profile_with_user_account")),
+        &profile_name("profile_with_user_account"),
     )
     .expect("should be able to load config file");
 
@@ -240,7 +247,7 @@ fn loading_an_older_version_leaves_the_file_as_it_is() {
 fn an_empty_file_is_an_empty_version_1_config() {
     let file = file_with("");
 
-    let actual = config::load_config_from_file(file.path(), false, None)
+    let actual = config::load_config_from_file(file.path(), false, &ProfileName::default())
         .expect("should be able to load config file");
 
     assert_eq!(config::AtlasCLIConfig::default(), actual);
@@ -256,12 +263,13 @@ fn rejects_a_version_it_cannot_read(
     #[case] fixture: &str,
     #[case] expected: config::InvalidConfigVersion,
 ) {
-    let result = config::load_config_from_file(fixture_path(fixture), false, None);
+    let result =
+        config::load_config_from_file(fixture_path(fixture), false, &ProfileName::default());
 
     assert!(matches!(
         result,
         Err(config::LoadCLIConfigError::FailedToReadConfigFile(
-            config::ReadConfigFileError::Parse(config::ParseConfigFileError::InvalidVersion(actual))
+            config::ReadConfigFileError::InvalidVersion(actual)
         )) if actual == expected
     ));
 }
@@ -270,7 +278,11 @@ fn rejects_a_version_it_cannot_read(
 fn a_missing_file_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
 
-    let result = config::load_config_from_file(dir.path().join("config.toml"), false, None);
+    let result = config::load_config_from_file(
+        dir.path().join("config.toml"),
+        false,
+        &ProfileName::default(),
+    );
 
     assert!(matches!(
         result,
@@ -284,12 +296,12 @@ fn a_missing_file_is_an_error() {
 fn rejects_a_file_that_is_not_toml() {
     let file = file_with("version = ");
 
-    let result = config::load_config_from_file(file.path(), false, None);
+    let result = config::load_config_from_file(file.path(), false, &ProfileName::default());
 
     assert!(matches!(
         result,
         Err(config::LoadCLIConfigError::FailedToReadConfigFile(
-            config::ReadConfigFileError::Parse(config::ParseConfigFileError::InvalidToml(_))
+            config::ReadConfigFileError::InvalidToml(_)
         ))
     ));
 }
@@ -298,7 +310,7 @@ fn rejects_a_file_that_is_not_toml() {
 fn rejects_a_profile_that_is_not_a_table() {
     let file = file_with("default = 'cloud'");
 
-    let result = config::load_config_from_file(file.path(), false, None);
+    let result = config::load_config_from_file(file.path(), false, &ProfileName::default());
 
     assert!(matches!(
         result,
@@ -306,6 +318,29 @@ fn rejects_a_profile_that_is_not_a_table() {
     ));
 }
 
-fn profile_name(name: &str) -> ProfileName {
-    name.parse().expect("a valid profile name")
+#[test]
+fn a_profile_property_wins_over_a_global_one() {
+    let file = file_with(
+        "org_id = '689eeba6559f4608e426b000'\n[default]\norg_id = '689eebca5ebb720663a2d123'\n",
+    );
+
+    let actual = config::load_config_from_file(file.path(), false, &ProfileName::default())
+        .expect("should be able to load config file");
+
+    assert_eq!(
+        Some("689eebca5ebb720663a2d123".parse().unwrap()),
+        actual.org_id
+    );
+}
+
+#[test]
+fn rejects_an_ops_manager_url_that_is_not_http() {
+    let file = file_with("[default]\nops_manager_url = 'ftp://x'\n");
+
+    let result = config::load_config_from_file(file.path(), false, &ProfileName::default());
+
+    assert!(matches!(
+        result,
+        Err(config::LoadCLIConfigError::FailedToBuildConfig(_))
+    ));
 }

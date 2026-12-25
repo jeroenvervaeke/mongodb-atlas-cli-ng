@@ -25,7 +25,7 @@ use bytes::Bytes;
 use http::{HeaderValue, Request, header::USER_AGENT};
 use http_body_util::{BodyExt, Full};
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
-use tower::{Service, ServiceBuilder, ServiceExt};
+use tower::{ServiceBuilder, ServiceExt};
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
 use mongodb_atlas_cli::{
@@ -50,7 +50,7 @@ async fn main() {
     println!("Using profile: {profile}");
 
     // Step 1: Load the CLI config for the default profile.
-    let cfg = config::load_config(Some(profile)).unwrap_or_else(|e| {
+    let cfg = config::load_config(profile).unwrap_or_else(|e| {
         eprintln!("Failed to load config: {e}");
         std::process::exit(1);
     });
@@ -96,7 +96,7 @@ async fn main() {
 
     // Layers are applied bottom-to-top: the request flows through
     // SetRequestHeader → AuthenticationLayer → DecompressionLayer → Client.
-    let mut client = ServiceBuilder::new()
+    let client = ServiceBuilder::new()
         .layer(SetRequestHeaderLayer::overriding(
             USER_AGENT,
             HeaderValue::from_static("mongodb-atlas-cli-ng/0.0.1"),
@@ -109,7 +109,7 @@ async fn main() {
     //
     // The URI is built from the config's base URL so that dev/staging
     // environments are supported automatically.
-    let uri = format!("{}/api/atlas/v2/groups", cfg.base_url());
+    let uri = cfg.base_url().join("/api/atlas/v2/groups");
     println!("\nRequesting: {uri}");
 
     let request = Request::builder()
@@ -119,20 +119,15 @@ async fn main() {
         .body(Full::<Bytes>::default())
         .unwrap();
 
-    match client.ready().await {
-        Ok(ready_client) => match ready_client.call(request).await {
-            Ok(response) => {
-                println!("Status: {}", response.status());
-                let body = response.into_body();
-                let bytes = body.collect().await.unwrap().to_bytes();
-                println!("Body: {}", String::from_utf8_lossy(&bytes));
-            }
-            Err(e) => {
-                eprintln!("Request failed: {e}");
-            }
-        },
+    match client.oneshot(request).await {
+        Ok(response) => {
+            println!("Status: {}", response.status());
+            let body = response.into_body();
+            let bytes = body.collect().await.unwrap().to_bytes();
+            println!("Body: {}", String::from_utf8_lossy(&bytes));
+        }
         Err(e) => {
-            eprintln!("Service not ready: {e}");
+            eprintln!("Request failed: {e}");
         }
     }
 }

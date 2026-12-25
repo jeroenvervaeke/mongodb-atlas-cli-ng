@@ -12,6 +12,10 @@ project_id = '689eebca5ebb720663a2d123'
 
 auth_type = 'user_account'
 output = 'json'
+ops_manager_url = 'http://localhost:8080/'
+client_id = 'custom-client'
+auth_server_url = 'https://authorize.example.com'
+auth_client_id = 'custom-auth-client'
 
 [profile_with_user_account_legacy]
 auth_type = 'user_account_legacy'

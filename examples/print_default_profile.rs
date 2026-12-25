@@ -7,7 +7,7 @@ pub fn main() {
     let profile = ProfileName::default();
 
     // Load the config
-    let config = config::load_config(Some(&profile)).unwrap();
+    let config = config::load_config(&profile).unwrap();
     println!("{:#?}", config);
 
     // Get the authentication type used in the config

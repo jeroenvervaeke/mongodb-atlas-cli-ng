@@ -6,11 +6,11 @@ mod __generated {
     #[allow(dead_code)]
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct ListGroupClustersRequest {}
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
     pub struct ListGroupClustersOperationUrlParams {
-        pub group_id: String,
+        pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
@@ -29,9 +29,8 @@ mod __generated {
         }
         fn url(&self) -> String {
             let mut url = format!(
-                "/api/atlas/v2/groups/{group_id}/clusters", group_id =
-                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
-                .group_id)
+                "/api/atlas/v2/groups/{group_id}/clusters", group_id = self
+                .url_parameters.group_id
             );
             self.pagination.append_to(&mut url);
             url

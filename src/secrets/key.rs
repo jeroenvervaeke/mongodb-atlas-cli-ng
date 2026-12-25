@@ -1,5 +1,3 @@
-use toml::{Table, Value};
-
 /// Defines [`SecretKey`] from one list, so a new key cannot be left out of
 /// [`SecretKey::ALL`] or [`SecretKey::as_str`].
 macro_rules! secret_keys {
@@ -37,37 +35,9 @@ secret_keys! {
     ServiceAccountTokenExpiresAt => "service_account_token_expires_at",
 }
 
-impl SecretKey {
-    /// Whether a profile of the config file holds a value for this key.
-    ///
-    /// The Go Atlas CLI clears a secret by writing an empty string, or an
-    /// empty table when it moved the secret to the keyring.
-    pub(crate) fn is_set_in(self, profile: &Table) -> bool {
-        match profile.get(self.as_str()) {
-            None => false,
-            Some(Value::String(value)) => !value.is_empty(),
-            Some(Value::Table(value)) => !value.is_empty(),
-            Some(_) => true,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[rstest::rstest]
-    #[case::absent("", false)]
-    #[case::empty_string("access_token = ''", false)]
-    #[case::empty_table("[access_token]", false)]
-    #[case::string("access_token = 'a'", true)]
-    #[case::not_a_string("access_token = 1", true)]
-    #[case::table("[access_token]\nx = 1", true)]
-    fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
-        let profile: Table = toml::from_str(profile).unwrap();
-
-        assert_eq!(SecretKey::AccessToken.is_set_in(&profile), expected);
-    }
 
     /// The names are a contract with the Go Atlas CLI.
     #[test]

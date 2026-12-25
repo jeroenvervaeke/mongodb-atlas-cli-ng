@@ -11,15 +11,15 @@ use serde::Deserialize;
 pub struct AtlasApiError {
     pub detail: Option<String>,
     pub error: Option<u16>,
-    pub error_code: Option<String>,
+    /// Atlas always sends it, which tells its errors apart from the JSON of a
+    /// proxy in between.
+    pub error_code: String,
     pub reason: Option<String>,
 }
 
 impl fmt::Display for AtlasApiError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(code) = &self.error_code {
-            write!(f, "[{code}] ")?;
-        }
+        write!(f, "[{}] ", self.error_code)?;
         if let Some(detail) = &self.detail {
             write!(f, "{detail}")?;
         } else if let Some(reason) = &self.reason {
@@ -69,17 +69,15 @@ mod tests {
 
         assert_eq!(error.detail.as_deref(), Some("No cluster named c0."));
         assert_eq!(error.error, Some(404));
-        assert_eq!(error.error_code.as_deref(), Some("CLUSTER_NOT_FOUND"));
+        assert_eq!(error.error_code, "CLUSTER_NOT_FOUND");
         assert_eq!(error.reason.as_deref(), Some("Not Found"));
     }
 
     #[rstest::rstest]
-    #[case(Some("X"), Some("d"), Some("r"), "[X] d")]
-    #[case(Some("X"), None, Some("r"), "[X] r")]
-    #[case(None, Some("d"), None, "d")]
-    #[case(None, None, None, "")]
+    #[case(Some("d"), Some("r"), "[X] d")]
+    #[case(None, Some("r"), "[X] r")]
+    #[case(None, None, "[X] ")]
     fn atlas_api_error_displays_the_code_and_the_detail_or_else_the_reason(
-        #[case] error_code: Option<&str>,
         #[case] detail: Option<&str>,
         #[case] reason: Option<&str>,
         #[case] expected: &str,
@@ -87,7 +85,7 @@ mod tests {
         let error = AtlasApiError {
             detail: detail.map(String::from),
             error: None,
-            error_code: error_code.map(String::from),
+            error_code: "X".to_string(),
             reason: reason.map(String::from),
         };
 

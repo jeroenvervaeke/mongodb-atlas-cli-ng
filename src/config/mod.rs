@@ -9,18 +9,21 @@ use crate::{
     base_url::BaseUrl,
     https_url::HttpsUrl,
     path::GetCLICfgFilePathError,
-    secrets::{ProfileName, SecretKind},
+    secrets::{ClientId, ProfileName, SecretKind},
 };
 
 pub mod auth_server;
 mod file;
+mod id;
 mod migrate;
 pub mod session;
 mod version;
 
-pub use file::{ParseConfigFileError, ProfileNotATable, ReadConfigFileError};
+pub use file::{ProfileNotATable, ReadConfigFileError};
+pub use id::{InvalidId, OrgId, ProjectId};
 pub use version::InvalidConfigVersion;
 
+use session::absent_if_empty;
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
     UserAccountSessionStore, get_session_store,
@@ -59,9 +62,11 @@ pub struct AtlasCLIConfig {
     /// The authentication type to use
     pub auth_type: Option<AuthType>,
     /// The organization ID to use
-    pub org_id: Option<String>,
+    #[serde(default, deserialize_with = "absent_if_empty")]
+    pub org_id: Option<OrgId>,
     /// The project ID to use
-    pub project_id: Option<String>,
+    #[serde(default, deserialize_with = "absent_if_empty")]
+    pub project_id: Option<ProjectId>,
     /// The service to use
     pub service: Option<Service>,
     /// The output format to use
@@ -76,7 +81,8 @@ pub struct AtlasCLIConfig {
     /// OAuth2 client ID override. Dev/staging environments use a different
     /// client ID than production. When set, this takes priority over the
     /// hardcoded per-service defaults.
-    pub client_id: Option<String>,
+    #[serde(default, deserialize_with = "absent_if_empty")]
+    pub client_id: Option<ClientId>,
 
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
@@ -85,7 +91,8 @@ pub struct AtlasCLIConfig {
     /// OAuth2 client ID override for `user_account` logins. Set through
     /// `MONGODB_ATLAS_AUTH_CLIENT_ID`. Not `client_id`, which is also the
     /// service account client ID.
-    pub auth_client_id: Option<String>,
+    #[serde(default, deserialize_with = "absent_if_empty")]
+    pub auth_client_id: Option<ClientId>,
 
     /// What the profile records about the tokens of a `user_account` login.
     #[serde(flatten)]
@@ -137,12 +144,10 @@ impl AtlasCLIConfig {
     /// Priority:
     /// 1. `client_id` from the config (dev/staging environments)
     /// 2. Hardcoded per-service default (production Cloud / CloudGov)
-    pub fn cli_client_id(&self) -> &str {
-        if let Some(id) = &self.client_id {
-            id
-        } else {
-            self.service.unwrap_or(Service::Cloud).cli_client_id()
-        }
+    pub fn cli_client_id(&self) -> ClientId {
+        self.client_id
+            .clone()
+            .unwrap_or_else(|| self.service.unwrap_or(Service::Cloud).cli_client_id())
     }
 
     /// Returns the Authorization Server issuer for a `user_account` login
@@ -164,10 +169,10 @@ impl AtlasCLIConfig {
     /// Priority (matching the Go CLI):
     /// 1. `auth_client_id` from the config
     /// 2. The registered public client of the Atlas CLI
-    pub fn auth_code_client_id(&self) -> &str {
-        self.auth_client_id
-            .as_deref()
-            .unwrap_or(AUTH_CODE_CLIENT_ID)
+    pub fn auth_code_client_id(&self) -> ClientId {
+        self.auth_client_id.clone().unwrap_or_else(|| {
+            ClientId::new(AUTH_CODE_CLIENT_ID).expect("the literal is not empty")
+        })
     }
 }
 
@@ -185,11 +190,12 @@ impl Service {
     ///
     /// This is the public client ID registered with MongoDB's identity
     /// provider specifically for the Atlas CLI. It is not a secret.
-    pub fn cli_client_id(&self) -> &'static str {
-        match self {
+    pub fn cli_client_id(&self) -> ClientId {
+        let client_id = match self {
             Service::Cloud => "0oabtxactgS3gHIR0297",
             Service::CloudGov => "0oabtyfelbTBdoucy297",
-        }
+        };
+        ClientId::new(client_id).expect("the literal is not empty")
     }
 
     /// The Authorization Server that issues `user_account` tokens for this
@@ -211,10 +217,7 @@ pub enum OutputFormat {
 }
 
 /// Load the config from the default file and environment variables for a given profile
-/// If no profile name is provided, the default profile is loaded
-pub fn load_config(
-    profile_name: Option<&ProfileName>,
-) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
+pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     // Get the default path to the config file
     let config_file_path = crate::path::config_file()?;
 
@@ -229,11 +232,9 @@ pub fn load_config(
 pub fn load_config_from_file(
     config_file_path: impl AsRef<Path>,
     load_environment_variables: bool,
-    profile_name: Option<&ProfileName>,
+    profile_name: &ProfileName,
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let config_file = ConfigFile::read(config_file_path.as_ref())?;
-    let default_profile = ProfileName::default();
-    let profile_name = profile_name.unwrap_or(&default_profile);
 
     // Build the config using the same logic as the current CLI implementation
     //
@@ -270,19 +271,39 @@ mod tests {
 
     use super::*;
 
+    const FROM_FILE: &str = "689eeba6559f4608e426b000";
+    const FROM_ENV: &str = "689eebca5ebb720663a2d123";
+
+    fn config(toml: &str) -> Result<AtlasCLIConfig, toml::de::Error> {
+        toml::from_str(toml)
+    }
+
+    #[rstest]
+    #[case("org_id = ''")]
+    #[case("project_id = ''")]
+    #[case("client_id = ''")]
+    #[case("auth_client_id = ''")]
+    fn a_cleared_property_is_absent(#[case] toml: &str) {
+        assert_eq!(config(toml).unwrap(), AtlasCLIConfig::default());
+    }
+
+    #[rstest]
+    #[case("org_id = 'org'")]
+    #[case("project_id = '689eebca5ebb720663a2d12'")]
+    fn rejects_an_id_that_is_not_24_hexadecimal_digits(#[case] toml: &str) {
+        assert!(config(toml).is_err());
+    }
+
     #[test]
     fn empty_environment_variable_does_not_override_the_config() {
         let variables = HashMap::from([
             ("MONGODB_ATLAS_ORG_ID".to_string(), String::new()),
             ("MONGODB_ATLAS_SERVICE".to_string(), String::new()),
-            (
-                "MONGODB_ATLAS_PROJECT_ID".to_string(),
-                "from-env".to_string(),
-            ),
+            ("MONGODB_ATLAS_PROJECT_ID".to_string(), FROM_ENV.to_string()),
         ]);
 
         let config: AtlasCLIConfig = Config::builder()
-            .set_default("org_id", "from-file")
+            .set_default("org_id", FROM_FILE)
             .unwrap()
             .add_source(environment("MONGODB_ATLAS").source(Some(variables)))
             .build()
@@ -290,9 +311,9 @@ mod tests {
             .try_deserialize()
             .unwrap();
 
-        assert_eq!(config.org_id.as_deref(), Some("from-file"));
+        assert_eq!(config.org_id, Some(FROM_FILE.parse().unwrap()));
         assert_eq!(config.service, None);
-        assert_eq!(config.project_id.as_deref(), Some("from-env"));
+        assert_eq!(config.project_id, Some(FROM_ENV.parse().unwrap()));
     }
 
     #[rstest]
@@ -329,12 +350,12 @@ mod tests {
         #[case] expected: &str,
     ) {
         let config = AtlasCLIConfig {
-            client_id: client_id.map(String::from),
+            client_id: client_id.map(|id| id.parse().unwrap()),
             service,
             ..Default::default()
         };
 
-        assert_eq!(config.cli_client_id(), expected);
+        assert_eq!(config.cli_client_id().as_str(), expected);
     }
 
     #[test]
@@ -380,14 +401,14 @@ mod tests {
     fn auth_code_client_id_prefers_the_configured_client_id() {
         let default = AtlasCLIConfig::default();
         let configured = AtlasCLIConfig {
-            auth_client_id: Some("custom-client".into()),
+            auth_client_id: Some("custom-client".parse().unwrap()),
             ..Default::default()
         };
 
         assert_eq!(
-            default.auth_code_client_id(),
+            default.auth_code_client_id().as_str(),
             "https://mongodb.com/products/tools/atlas-cli"
         );
-        assert_eq!(configured.auth_code_client_id(), "custom-client");
+        assert_eq!(configured.auth_code_client_id().as_str(), "custom-client");
     }
 }

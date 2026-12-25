@@ -6,12 +6,12 @@ mod __generated {
     #[allow(dead_code)]
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct DeleteGroupClusterRequest {}
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
     pub struct DeleteGroupClusterOperationUrlParams {
-        pub group_id: String,
-        pub cluster_name: String,
+        pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
+        pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
@@ -27,10 +27,8 @@ mod __generated {
         fn url(&self) -> String {
             format!(
                 "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
-                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
-                .group_id), cluster_name =
-                ::mongodb_atlas_cli::atlas::__private::path_segment(& self.url_parameters
-                .cluster_name)
+                self.url_parameters.group_id, cluster_name = self.url_parameters
+                .cluster_name
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {

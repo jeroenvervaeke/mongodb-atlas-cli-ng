@@ -17,9 +17,14 @@ use std::process::Output;
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 
+use crate::secrets::SecretStoreError;
 #[cfg(target_os = "macos")]
 use crate::secrets::keyring::{KeychainService, KeyringBackend};
-use crate::secrets::{SecretStoreError, encoding::EncodedSecret};
+
+mod encoding;
+use encoding::decode_password;
+#[cfg(target_os = "macos")]
+use encoding::encode_password;
 
 #[cfg(target_os = "macos")]
 const SECURITY_BIN: &str = "/usr/bin/security";
@@ -43,7 +48,7 @@ impl KeyringBackend for SecurityCli {
         &self,
         service: &KeychainService,
         account: &str,
-    ) -> Result<Option<EncodedSecret>, SecretStoreError> {
+    ) -> Result<Option<String>, SecretStoreError> {
         let output = Command::new(SECURITY_BIN)
             .args([
                 "find-generic-password",
@@ -61,10 +66,10 @@ impl KeyringBackend for SecurityCli {
         &self,
         service: &KeychainService,
         account: &str,
-        value: &EncodedSecret,
+        value: &str,
     ) -> Result<(), SecretStoreError> {
         // Interactive mode keeps the secret out of argv (and thus out of `ps`).
-        let command = build_add_command(service.as_str(), account, value.as_str())?;
+        let command = build_add_command(service.as_str(), account, &encode_password(value))?;
         let mut child = Command::new(SECURITY_BIN)
             .arg("-i")
             .stdin(Stdio::piped())
@@ -108,7 +113,8 @@ impl KeyringBackend for SecurityCli {
     }
 }
 
-fn parse_find_output(output: &Output) -> Result<Option<EncodedSecret>, SecretStoreError> {
+/// The decoded value of the item `security find-generic-password` printed.
+fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError> {
     if is_not_found(output) {
         return Ok(None);
     }
@@ -122,7 +128,7 @@ fn parse_find_output(output: &Output) -> Result<Option<EncodedSecret>, SecretSto
             reason: format!("secret is not valid UTF-8: {e}"),
         }
     })?;
-    Ok(Some(EncodedSecret(value.trim().to_string())))
+    Ok(Some(decode_password(value.trim().to_string())?))
 }
 
 fn build_add_command(
@@ -220,12 +226,15 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_find_output_returns_trimmed_password() {
+    fn test_parse_find_output_returns_the_decoded_password() {
         let parsed = parse_find_output(&output(0, "go-keyring-base64:YWJj\n", "")).unwrap();
-        assert_eq!(
-            parsed,
-            Some(EncodedSecret("go-keyring-base64:YWJj".to_string()))
-        );
+        assert_eq!(parsed, Some("abc".to_string()));
+    }
+
+    #[test]
+    fn test_parse_find_output_rejects_a_password_that_cannot_be_decoded() {
+        let err = parse_find_output(&output(0, "go-keyring-base64:!!!\n", "")).unwrap_err();
+        assert!(matches!(err, SecretStoreError::Serialization { .. }));
     }
 
     #[test]
@@ -248,7 +257,7 @@ mod tests {
     fn test_parse_find_output_returns_empty_string_when_stdout_is_blank() {
         // Downstream an empty value is no secret; this pins the contract it relies on.
         let parsed = parse_find_output(&output(0, "\n", "")).unwrap();
-        assert_eq!(parsed, Some(EncodedSecret(String::new())));
+        assert_eq!(parsed, Some(String::new()));
     }
 
     #[test]
@@ -341,20 +350,26 @@ mod tests {
             ProfileName::new(format!("test-security-cli-{}", std::process::id())).unwrap();
         let service = KeychainService::for_profile(&profile);
         let account = "smoke";
-        let abc = EncodedSecret("go-keyring-base64:YWJj".to_string());
-        let xyz = EncodedSecret("go-keyring-base64:eHl6".to_string());
+        let abc = "abc";
+        let xyz = "xyz";
 
         let backend = SecurityCli;
 
         assert_eq!(backend.get(&service, account).unwrap(), None);
         assert!(backend.is_available(&service, account));
 
-        backend.set(&service, account, &abc).unwrap();
-        assert_eq!(backend.get(&service, account).unwrap(), Some(abc));
+        backend.set(&service, account, abc).unwrap();
+        assert_eq!(
+            backend.get(&service, account).unwrap(),
+            Some(abc.to_string())
+        );
 
         // `-U` must update in place rather than fail on the existing item.
-        backend.set(&service, account, &xyz).unwrap();
-        assert_eq!(backend.get(&service, account).unwrap(), Some(xyz));
+        backend.set(&service, account, xyz).unwrap();
+        assert_eq!(
+            backend.get(&service, account).unwrap(),
+            Some(xyz.to_string())
+        );
 
         backend.delete(&service, account).unwrap();
         assert_eq!(backend.get(&service, account).unwrap(), None);

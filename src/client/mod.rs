@@ -46,6 +46,8 @@ mod cached_token;
 mod digest;
 pub mod error;
 pub mod oauth;
+#[cfg(test)]
+mod test_support;
 
 pub use auth::{Authentication, AuthenticationLayer, TokenPersistence};
 pub use auth_server::DiscoveryError;

@@ -4,9 +4,10 @@ use std::{
     fs,
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-use toml::Table;
+use toml::{Table, Value};
 use tracing::warn;
 
 #[derive(thiserror::Error, Debug)]
@@ -37,22 +38,50 @@ pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
         .map_err(|e| ReadTomlFileError::Parse(path.to_path_buf(), e))
 }
 
+/// Why [`update`] failed. `E` is the error of the change itself.
+#[derive(thiserror::Error, Debug)]
+pub(crate) enum UpdateTomlFileError<E> {
+    #[error("failed to lock {0}: {1}")]
+    Lock(PathBuf, io::Error),
+    #[error(transparent)]
+    Read(#[from] ReadTomlFileError),
+    #[error(transparent)]
+    Change(E),
+    #[error(transparent)]
+    Write(#[from] WriteTomlFileError),
+}
+
+/// Reads the file, lets `change` decide on its new content and writes that,
+/// as one step: no other `update` of the same file runs in between, in this
+/// process or another one.
+///
+/// `change` gets `None` when the file does not exist, and returns `None` to
+/// leave the file as it is.
+pub(crate) fn update<E>(
+    path: &Path,
+    change: impl FnOnce(Option<Table>) -> Result<Option<Table>, E>,
+) -> Result<(), UpdateTomlFileError<E>> {
+    let path = resolve(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))?;
+    let _lock = lock::exclusive(&path).map_err(|e| UpdateTomlFileError::Lock(path.clone(), e))?;
+
+    let current = read(&path)?;
+    if let Some(changed) = change(current).map_err(UpdateTomlFileError::Change)? {
+        write(&path, &changed)?;
+    }
+    Ok(())
+}
+
 /// Replaces the file in one step: a crash or a full disk halfway leaves the
 /// old content, never a truncated file.
 ///
 /// Comments and formatting of the old file are lost.
 pub(crate) fn write(path: &Path, table: &Table) -> Result<(), WriteTomlFileError> {
+    let write_error = |e| WriteTomlFileError::Write(path.to_path_buf(), e);
     let content =
         toml::to_string(table).map_err(|e| WriteTomlFileError::Serialize(path.to_path_buf(), e))?;
-    let temp_path = temp_path(path);
+    let target = resolve(path).map_err(write_error)?;
 
-    let written =
-        write_temp_file(&temp_path, path, &content).and_then(|()| fs::rename(&temp_path, path));
-
-    written.map_err(|e| {
-        remove_temp_file(&temp_path);
-        WriteTomlFileError::Write(path.to_path_buf(), e)
-    })
+    replace(&temp_path(&target), &target, &content).map_err(write_error)
 }
 
 /// Sets `key` to `value`, or removes it when there is no value.
@@ -67,10 +96,39 @@ pub(crate) fn set_or_remove(table: &mut Table, key: &str, value: Option<String>)
     }
 }
 
+/// The table under `key`, created when it is missing. `None` when `key` holds
+/// something else.
+pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Table> {
+    root.entry(key)
+        .or_insert_with(|| Value::Table(Table::new()))
+        .as_table_mut()
+}
+
+/// The file `path` stands for: the target when it is a symlink, so a write
+/// replaces that file and not the link.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(target) => Ok(target),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes `content` to `temp_path` and moves that over `target`.
+fn replace(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
+    write_temp_file(temp_path, target, content)
+        .and_then(|()| fs::rename(temp_path, target))
+        .inspect_err(|_| remove_temp_file(temp_path))
+}
+
+/// Counts the writes of this process, so two of them never share a temp file.
+static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
+
 /// Next to the target, so the rename stays on one file system.
-fn temp_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(format!(".{}.tmp", writer_id()));
+fn temp_path(target: &Path) -> PathBuf {
+    let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
+    let mut name = target.as_os_str().to_os_string();
+    name.push(format!(".{}.{write}.tmp", writer_id()));
     PathBuf::from(name)
 }
 
@@ -140,8 +198,54 @@ mod permissions {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(target_os = "wasi"))]
+mod lock {
+    use std::{
+        ffi::OsString,
+        fs::{File, OpenOptions},
+        io,
+        path::{Path, PathBuf},
+    };
+
+    /// An exclusive lock, held until this is dropped.
+    pub(super) struct Guard {
+        _file: File,
+    }
+
+    /// The lock is on a file of its own next to `path`, because `path` itself
+    /// is replaced by every write.
+    pub(super) fn exclusive(path: &Path) -> io::Result<Guard> {
+        let mut name = OsString::from(path.as_os_str());
+        name.push(".lock");
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(PathBuf::from(name))?;
+        file.lock()?;
+        Ok(Guard { _file: file })
+    }
+}
+
+#[cfg(target_os = "wasi")]
+mod lock {
+    use std::{io, path::Path};
+
+    /// Guards nothing: WASI has no file locks.
+    pub(super) struct Guard;
+
+    /// An update is not guarded against another component that updates the
+    /// same file.
+    pub(super) fn exclusive(_path: &Path) -> io::Result<Guard> {
+        Ok(Guard)
+    }
+}
+
+// `tempfile` does not build for WASI.
+#[cfg(all(test, not(target_os = "wasi")))]
 mod tests {
+    use std::convert::Infallible;
+
     use tempfile::TempDir;
 
     use super::*;
@@ -159,7 +263,20 @@ mod tests {
         write(&path, &written).unwrap();
 
         assert_eq!(read(&path).unwrap(), Some(written));
-        assert!(!temp_path(&path).exists());
+    }
+
+    #[test]
+    fn a_write_leaves_only_the_file_behind() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+
+        write(&path, &table("version = 3")).unwrap();
+
+        let files: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, ["config.toml"]);
     }
 
     #[test]
@@ -184,12 +301,107 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(&path, "version = 3\n").unwrap();
         // The temp file cannot be created where a directory is in the way.
-        fs::create_dir(temp_path(&path)).unwrap();
+        let temp_path = dir.path().join("in-the-way");
+        fs::create_dir(&temp_path).unwrap();
 
-        let result = write(&path, &table("version = 4"));
+        let result = replace(&temp_path, &path, "version = 4\n");
 
-        assert!(matches!(result, Err(WriteTomlFileError::Write(..))));
+        assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
+    }
+
+    #[test]
+    fn two_writes_do_not_share_a_temp_file() {
+        let path = Path::new("config.toml");
+
+        assert_ne!(temp_path(path), temp_path(path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_symlink_replaces_its_target() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("real.toml");
+        let link = dir.path().join("config.toml");
+        fs::write(&target, "version = 3\n").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        write(&link, &table("version = 4")).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "version = 4\n");
+    }
+
+    #[test]
+    fn update_writes_what_the_change_returns() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "version = 3\n").unwrap();
+
+        update(&path, |current| {
+            let mut config = current.unwrap();
+            config.insert("org_id".to_string(), "a".into());
+            Ok::<_, Infallible>(Some(config))
+        })
+        .unwrap();
+
+        assert_eq!(
+            read(&path).unwrap(),
+            Some(table("version = 3\norg_id = 'a'"))
+        );
+    }
+
+    #[test]
+    fn update_gives_the_change_none_for_a_missing_file() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut seen = None;
+
+        update(&path, |current| {
+            seen = Some(current);
+            Ok::<_, Infallible>(None)
+        })
+        .unwrap();
+
+        assert_eq!(seen, Some(None));
+    }
+
+    #[test]
+    fn update_leaves_the_file_alone_when_the_change_returns_none() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "# a comment\nversion = 3\n").unwrap();
+
+        update(&path, |_| Ok::<_, Infallible>(None)).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# a comment\nversion = 3\n"
+        );
+    }
+
+    #[test]
+    fn update_leaves_the_file_alone_when_the_change_fails() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "version = 3\n").unwrap();
+
+        let result = update(&path, |_| Err("no"));
+
+        assert!(matches!(result, Err(UpdateTomlFileError::Change("no"))));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
+    }
+
+    #[rstest::rstest]
+    #[case::missing("", Some(""))]
+    #[case::a_table("[default]\norg_id = 'a'", Some("org_id = 'a'"))]
+    #[case::not_a_table("default = 'cloud'", None)]
+    fn table_mut_is_the_table_under_the_key(#[case] root: &str, #[case] expected: Option<&str>) {
+        let mut root = table(root);
+
+        let found = table_mut(&mut root, "default").cloned();
+
+        assert_eq!(found, expected.map(table));
     }
 
     #[cfg(unix)]

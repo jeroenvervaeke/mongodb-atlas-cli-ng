@@ -8,11 +8,10 @@ use http::header::AUTHORIZATION;
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body::Body;
 use tokio::sync::Mutex;
-use tower::Service;
+use tower::{Service, ServiceExt};
 use tracing::{debug, info};
 
 use super::bearer_state::BearerState;
-use super::service::send;
 use crate::client::error::AuthError;
 use crate::client::oauth::{self, OAuthError};
 use crate::secrets::AccessToken;
@@ -65,7 +64,7 @@ where
     bearer.set_sensitive(true);
     req.headers_mut().insert(AUTHORIZATION, bearer);
 
-    send(inner, req).await
+    inner.oneshot(req).await.map_err(AuthError::Inner)
 }
 
 /// An access token to send, from the cache or else from the token endpoint.
@@ -115,22 +114,23 @@ mod tests {
     use http::Method;
     use rstest::rstest;
 
-    use super::super::test_support::{
-        API_URL, MockHttpService, TOKEN_ENDPOINT, authorization, call_api, ok_response, response,
-        stored_tokens, token_endpoint, token_endpoint_response, unauthorized_response,
-    };
     use super::super::{AuthenticationLayer, TokenPersistence};
     use super::*;
+    use crate::client::test_support::{
+        API_URL, MockHttpService, TOKEN_ENDPOINT, authorization, call_api, ok_response, response,
+        store_expecting_tokens, stored_tokens, token_endpoint, token_endpoint_response,
+        unauthorized_response,
+    };
     use crate::secrets::{
         CachedAccessToken, MockSecretStore, ProfileName, Secret, SecretStoreError, ServiceAccount,
-        UnixTimestamp, UserAccount,
+        UnixTimestamp,
     };
 
     fn legacy_layer(secret_store: MockSecretStore) -> AuthenticationLayer {
         AuthenticationLayer::user_account_legacy(
             stored_tokens(),
             token_endpoint(),
-            "test-client-id".to_string(),
+            "test-client-id".parse().unwrap(),
             Box::new(secret_store),
             ProfileName::default(),
         )
@@ -242,19 +242,7 @@ mod tests {
         #[case] issued_refresh_token: Option<&str>,
         #[case] persisted_refresh_token: &'static str,
     ) {
-        let mut store = MockSecretStore::new();
-        store
-            .expect_set()
-            .withf(move |profile, secret| {
-                profile == "default"
-                    && *secret
-                        == Secret::UserAccount(UserAccount::new(
-                            "new-access-token".parse().unwrap(),
-                            persisted_refresh_token.parse().unwrap(),
-                        ))
-            })
-            .times(1)
-            .returning(|_, _| Ok(()));
+        let store = store_expecting_tokens("new-access-token", persisted_refresh_token);
         let layer = legacy_layer(store);
         let mock_svc = MockHttpService::new(vec![
             unauthorized_response(),

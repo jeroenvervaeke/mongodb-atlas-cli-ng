@@ -146,15 +146,17 @@ fn error_status_with_an_atlas_body_is_an_atlas_error() {
     assert_eq!(error.to_string(), "[X] d");
 }
 
-#[test]
-fn error_status_with_another_body_is_an_unexpected_status() {
-    let error = status_error(StatusCode::BAD_GATEWAY, b"oops");
+#[rstest::rstest]
+#[case::text("oops")]
+#[case::json_of_a_proxy(r#"{"message":"upstream unavailable"}"#)]
+fn error_status_with_another_body_is_an_unexpected_status(#[case] proxy_body: &str) {
+    let error = status_error(StatusCode::BAD_GATEWAY, proxy_body.as_bytes());
 
     let OperationError::UnexpectedStatus { status, body } = error else {
         panic!("expected an unexpected status, got {error:?}");
     };
     assert_eq!(status, StatusCode::BAD_GATEWAY);
-    assert_eq!(body, "oops");
+    assert_eq!(body, proxy_body);
 }
 
 /// Answers every request with a fixed result and records what it was sent.
@@ -193,7 +195,7 @@ impl Service<Request<Full<Bytes>>> for StubService {
 }
 
 async fn execute(stub: &StubService) -> Result<String, OperationError> {
-    OperationLayer::new(AtlasCLIConfig::default())
+    OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
         .layer(stub.clone())
         .oneshot(TestOperation::json())
         .await
@@ -210,7 +212,7 @@ async fn success_is_the_parsed_response_of_one_request() {
     assert_eq!(requests.len(), 1);
     assert_eq!(
         requests[0].uri(),
-        "https://cloud.mongodb.com/api/atlas/v2/groups/g1?pretty=true"
+        "https://example.com/api/atlas/v2/groups/g1?pretty=true"
     );
 }
 

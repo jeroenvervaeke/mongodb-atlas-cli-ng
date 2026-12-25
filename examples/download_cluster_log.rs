@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 
-use mongodb_atlas_cli::atlas::{client::AtlasClient, operation};
+use mongodb_atlas_cli::atlas::{PathParameter, client::AtlasClient, operation};
 
 // https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-downloadgroupclusterlog
 #[derive(Debug)]
@@ -36,21 +36,8 @@ struct DownloadGroupClusterLogRequest {}
 enum LogName {
     Mongodb,
     Mongos,
-    #[value(name = "mongodb-audit-log")]
     MongodbAuditLog,
-    #[value(name = "mongos-audit-log")]
     MongosAuditLog,
-}
-
-impl std::fmt::Display for LogName {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            LogName::Mongodb => write!(f, "mongodb"),
-            LogName::Mongos => write!(f, "mongos"),
-            LogName::MongodbAuditLog => write!(f, "mongodb-audit-log"),
-            LogName::MongosAuditLog => write!(f, "mongos-audit-log"),
-        }
-    }
 }
 
 #[derive(Parser, Debug)]
@@ -58,11 +45,11 @@ impl std::fmt::Display for LogName {
 struct Args {
     /// Atlas project (group) ID. Defaults to the project_id in the active profile.
     #[arg(long)]
-    group_id: Option<String>,
+    group_id: Option<PathParameter>,
 
     /// Hostname of the cluster node whose logs to download.
     #[arg(long)]
-    host_name: String,
+    host_name: PathParameter,
 
     /// Which log file to download.
     #[arg(long, value_enum, default_value = "mongodb")]
@@ -79,24 +66,36 @@ async fn main() -> Result<()> {
 
     let client = AtlasClient::from_defaults().context("failed to create Atlas client")?;
 
-    let group_id = args
-        .group_id
-        .or_else(|| client.config().project_id.clone())
-        .context("no group_id: pass --group-id or set project_id in the active profile")?;
+    let group_id = match args.group_id {
+        Some(group_id) => group_id,
+        None => {
+            let project_id =
+                client.config().project_id.as_ref().context(
+                    "no group_id: pass --group-id or set project_id in the active profile",
+                )?;
+            PathParameter::new(project_id.to_string())?
+        }
+    };
+    // The names clap accepts on the command line are the names of the API.
+    let log_name = args
+        .log_name
+        .to_possible_value()
+        .context("every log name is a possible value")?;
+    let log_name = log_name.get_name();
 
     let op = DownloadGroupClusterLogOperation::builder()
         .url_parameters(
             DownloadGroupClusterLogOperationUrlParams::builder()
                 .group_id(group_id)
                 .host_name(args.host_name.clone())
-                .log_name(args.log_name.to_string())
+                .log_name(PathParameter::new(log_name)?)
                 .build(),
         )
         .build();
 
     println!(
-        "Downloading {} logs for host {} …",
-        args.log_name, args.host_name
+        "Downloading {log_name} logs for host {} …",
+        args.host_name.as_str()
     );
 
     let bytes = client.execute(op).await.context("request failed")?;

@@ -1,10 +1,9 @@
-//! Renders `GeneratedCode` and the original struct into a `TokenStream`.
+//! Renders the parsed input and the original struct into a `TokenStream`.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, ToTokens};
 
-use crate::model::{GeneratedCode, UrlParams};
-use crate::parse::{Date, Response, VersionKind};
+use crate::parse::{Date, ParsedInput, Response, UrlParams, VersionKind};
 
 /// The crates the generated code uses, re-exported by the main crate so a user
 /// of the macro does not have to depend on them.
@@ -68,7 +67,7 @@ fn typed_builder_attrs() -> TokenStream {
 
 /// Emit the operation struct, forwarding the derive attributes from the original struct.
 /// `TypedBuilder` is always added so callers get a builder for free.
-fn emit_operation_struct(code: &GeneratedCode, derive_attrs: TokenStream) -> TokenStream {
+fn emit_operation_struct(code: &ParsedInput, derive_attrs: TokenStream) -> TokenStream {
     let name = &code.operation_name;
     let builder_attrs = typed_builder_attrs();
     let url_parameters = code.url_params.as_ref().map(|url_params| {
@@ -98,25 +97,24 @@ fn emit_url_params_struct(url_params: &UrlParams) -> TokenStream {
     let names = &url_params.names;
     let builder_attrs = typed_builder_attrs();
     quote! {
-        #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         #builder_attrs
         pub struct #name {
-            #(pub #names: String),*
+            #(pub #names: ::mongodb_atlas_cli::atlas::PathParameter),*
         }
     }
 }
 
-/// The body of `url()`: the template with every parameter encoded as one path
-/// segment, followed by the pagination query.
-fn emit_url_body(code: &GeneratedCode) -> TokenStream {
-    let private = private();
+/// The body of `url()`: the template with its parameters, which display
+/// themselves as one encoded path segment, followed by the pagination query.
+fn emit_url_body(code: &ParsedInput) -> TokenStream {
     let template = &code.url_template;
     let url = match &code.url_params {
         None => quote! { #template.to_string() },
         Some(UrlParams { names, .. }) => quote! {
             format!(
                 #template,
-                #(#names = #private::path_segment(&self.url_parameters.#names)),*
+                #(#names = self.url_parameters.#names),*
             )
         },
     };
@@ -182,7 +180,7 @@ fn emit_parse_response_fn(response: &Response) -> TokenStream {
 }
 
 /// `request_body()` is only overridden when the annotated struct is the body.
-fn emit_request_body_fn(code: &GeneratedCode) -> TokenStream {
+fn emit_request_body_fn(code: &ParsedInput) -> TokenStream {
     if code.body.is_none() {
         return quote! {};
     }
@@ -199,7 +197,7 @@ fn emit_request_body_fn(code: &GeneratedCode) -> TokenStream {
     }
 }
 
-fn emit_operation_impl(code: &GeneratedCode) -> TokenStream {
+fn emit_operation_impl(code: &ParsedInput) -> TokenStream {
     let private = private();
     let struct_name = &code.operation_name;
     let method = format_ident!("{}", code.method.as_str());
@@ -236,7 +234,7 @@ fn emit_operation_impl(code: &GeneratedCode) -> TokenStream {
 }
 
 /// The original struct without the attributes the macro consumed.
-fn emit_original_struct(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
+fn emit_original_struct(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
     let mut item = original.clone();
     item.attrs = strip_consumed_attrs(&original.attrs);
 
@@ -263,7 +261,7 @@ fn emit_original_struct(code: &GeneratedCode, original: &syn::ItemStruct) -> Tok
 /// Produce the full token stream: the original struct (without the consumed
 /// `#[operation]`, `#[url]` and `#[response]` attributes), the url params
 /// struct (if any), the operation struct and its `Operation` impl.
-pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
+pub fn render(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
     let original_struct = emit_original_struct(code, original);
     let url_params_struct = code.url_params.as_ref().map(emit_url_params_struct);
     let operation_struct = emit_operation_struct(code, extract_derive_attrs(&original.attrs));
@@ -292,7 +290,7 @@ mod tests {
     /// Expand `#[operation(<attr>)]` on `item` and format the generated code.
     fn expand(attr: &str, item: &str) -> String {
         let (parsed, item) = parse_source(attr, item).expect("the input is valid");
-        let tokens = render(&parsed.into(), &item);
+        let tokens = render(&parsed, &item);
         // Wrap in a mod so we have a single parseable item (File expects top-level items).
         let wrapped = quote! {
             mod __generated {

@@ -17,9 +17,6 @@ pub enum AtlasClientError {
     #[error("failed to locate config file: {0}")]
     ConfigFilePath(#[from] crate::path::GetCLICfgFilePathError),
 
-    #[error("failed to open secret store: {0}")]
-    SecretStore(#[from] secrets::SecretStoreError),
-
     #[error("failed to create auth layer: {0}")]
     Auth(#[from] crate::client::FromConfigError),
 }
@@ -62,7 +59,7 @@ impl AtlasClient {
 
     /// Build using a named profile — config and secret store loaded from default paths.
     pub fn with_profile(profile: &ProfileName) -> Result<Self, AtlasClientError> {
-        let config = config::load_config(Some(profile))?;
+        let config = config::load_config(profile)?;
         Self::new(
             config,
             profile,
@@ -82,7 +79,7 @@ impl AtlasClient {
         O: Operation + Send + 'static,
     {
         let svc = ServiceBuilder::new()
-            .layer(OperationLayer::new(self.config.clone()))
+            .layer(OperationLayer::new(self.config.base_url()))
             .layer(SetRequestHeaderLayer::overriding(
                 USER_AGENT,
                 HeaderValue::from_static(concat!(

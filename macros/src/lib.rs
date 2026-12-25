@@ -1,7 +1,6 @@
 //! Procedural macros for `mongodb-atlas-cli`: `#[operation]` attribute to generate
 //! `Operation` trait implementations from declarative request structs.
 
-mod model;
 mod parse;
 mod render;
 
@@ -16,7 +15,9 @@ use syn::parse_macro_input;
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 /// - `#[response(empty)]` — no response body (e.g. a `204 No Content`); response type is `()`
 ///
-/// Every `{param}` value is percent-encoded as one path segment.
+/// Every `{param}` is a field of type `PathParameter` in the generated
+/// `...OperationUrlParams` struct: it is never empty, and it is percent-encoded
+/// as one path segment.
 ///
 /// The derives of the request struct are forwarded to the generated
 /// operation struct, but only when they are placed below `#[operation]`: an
@@ -35,7 +36,7 @@ use syn::parse_macro_input;
 pub fn operation(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::ItemStruct);
     match parse::parse(attr.into(), &item) {
-        Ok(parsed) => render::render(&parsed.into(), &item).into(),
+        Ok(parsed) => render::render(&parsed, &item).into(),
         Err(e) => e.into_compile_error().into(),
     }
 }

@@ -1,14 +1,17 @@
+use std::num::NonZeroU32;
+
 use serde::Deserialize;
 
 /// Query parameters for Atlas paginated list endpoints.
 ///
 /// Maps to the server-side `pageNum`, `itemsPerPage`, and `includeCount`
 /// query parameters. All fields are optional — omitted fields use the
-/// server defaults (pageNum=1, itemsPerPage=100, includeCount=true).
+/// server defaults (pageNum=1, itemsPerPage=100, includeCount=true). Pages
+/// are counted from 1, and a page holds at least one item.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PaginationRequest {
-    pub page_num: Option<u32>,
-    pub items_per_page: Option<u32>,
+    pub page_num: Option<NonZeroU32>,
+    pub items_per_page: Option<NonZeroU32>,
     pub include_count: Option<bool>,
 }
 
@@ -102,8 +105,8 @@ mod tests {
         include_count: Option<bool>,
     ) -> PaginationRequest {
         PaginationRequest {
-            page_num,
-            items_per_page,
+            page_num: page_num.map(|n| NonZeroU32::new(n).unwrap()),
+            items_per_page: items_per_page.map(|n| NonZeroU32::new(n).unwrap()),
             include_count,
         }
     }

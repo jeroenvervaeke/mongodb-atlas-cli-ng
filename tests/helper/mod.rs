@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use mongodb_atlas_cli::secrets::ProfileName;
 use tempfile::NamedTempFile;
 
 pub fn fixture_path(name: &str) -> PathBuf {
@@ -21,4 +22,8 @@ pub fn copy_of_fixture(name: &str) -> NamedTempFile {
     let content =
         std::fs::read_to_string(fixture_path(name)).expect("should be able to read fixture");
     file_with(&content)
+}
+
+pub fn profile_name(name: &str) -> ProfileName {
+    name.parse().expect("a valid profile name")
 }

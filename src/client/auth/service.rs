@@ -3,15 +3,28 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::{Request, Response};
 use http_body::Body;
-use tower::{Service, ServiceExt};
+use tokio::sync::Mutex;
+use tower::Service;
 
-use super::{Auth, bearer, digest};
+use super::bearer_state::BearerState;
+use super::{bearer, digest};
 use crate::client::error::AuthError;
+use crate::secrets::ApiKeys;
+
+/// How requests are authenticated. Shared by every service of a layer.
+#[derive(Clone)]
+pub(super) enum Auth {
+    /// One of the OAuth2 auth types, with its token cache.
+    Bearer(Arc<Mutex<BearerState>>),
+    /// API keys. Nothing is cached: every request answers its own challenge.
+    Digest(Arc<ApiKeys>),
+}
 
 /// Tower [`Service`] that adds authentication headers to HTTP requests.
 ///
@@ -67,24 +80,4 @@ where
             }
         })
     }
-}
-
-/// Sends one request through `inner`.
-///
-/// A flow sends several requests through the same service, and Tower wants
-/// a service to be ready before every call.
-pub(super) async fn send<S, ReqBody, ResBody>(
-    inner: &mut S,
-    req: Request<ReqBody>,
-) -> Result<Response<ResBody>, AuthError<S::Error>>
-where
-    S: Service<Request<ReqBody>, Response = Response<ResBody>>,
-{
-    inner
-        .ready()
-        .await
-        .map_err(AuthError::Inner)?
-        .call(req)
-        .await
-        .map_err(AuthError::Inner)
 }

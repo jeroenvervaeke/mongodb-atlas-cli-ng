@@ -1,5 +1,7 @@
-//! Parses `#[operation]`, `#[url]`, and `#[response]` attributes from a struct into an IR.
+//! Parses `#[operation]`, `#[url]`, and `#[response]` attributes from a struct
+//! into what the macro generates code from.
 
+use quote::format_ident;
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -7,14 +9,25 @@ use syn::{Attribute, Ident, ItemStruct, LitStr, Token, Type};
 
 const INVALID_VERSION: &str = "version must be YYYY-MM-DD, YYYY-MM-DD.upcoming or preview";
 
-/// Intermediate representation after parsing the struct and its attributes.
+/// The generated struct that holds the URL parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlParams {
+    pub struct_name: Ident,
+    pub names: Vec<Ident>,
+}
+
+/// An annotated struct and its attributes, parsed.
 #[derive(Debug, Clone)]
 pub struct ParsedInput {
-    pub struct_name: Ident,
+    /// The name of the generated operation struct.
+    pub operation_name: Ident,
+    /// `None` when the URL template has no parameters.
+    pub url_params: Option<UrlParams>,
+    /// The annotated struct, when it is sent as the request body.
+    pub body: Option<Ident>,
     pub method: Method,
     pub version: VersionKind,
     pub url_template: LitStr,
-    pub url_param_names: Vec<Ident>,
     pub response: Response,
 }
 
@@ -55,7 +68,7 @@ impl Method {
     }
 
     /// Whether the annotated struct is sent as the request body.
-    pub fn has_body(self) -> bool {
+    fn has_body(self) -> bool {
         match self {
             Method::Get | Method::Delete => false,
             Method::Post | Method::Put | Method::Patch => true,
@@ -129,6 +142,9 @@ fn parse_digits(part: &str, len: usize) -> Option<u32> {
 fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
     let error = |message: String| syn::Error::new(template.span(), message);
     let value = template.value();
+    if !value.starts_with('/') {
+        return Err(error("url must start with `/`".to_string()));
+    }
     let mut names: Vec<Ident> = Vec::new();
     let mut rest = value.as_str();
     while let Some((before, after)) = rest.split_once('{') {
@@ -138,9 +154,16 @@ fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
         let (name, after) = after
             .split_once('}')
             .ok_or_else(|| error("unclosed `{` in url template".to_string()))?;
-        let ident = syn::parse_str::<Ident>(name)
-            .map_err(|_| error(format!("`{{{name}}}` is not a valid url parameter name")))?;
-        let ident = Ident::new(&ident.to_string(), template.span());
+        // `format!` reads the template too: only a name that it takes as it
+        // is written may pass, so no raw identifier and no whitespace.
+        let is_name = !name.starts_with("r#")
+            && syn::parse_str::<Ident>(name).is_ok_and(|ident| ident == name);
+        if !is_name {
+            return Err(error(format!(
+                "`{{{name}}}` is not a valid url parameter name"
+            )));
+        }
+        let ident = Ident::new(name, template.span());
         if !names.contains(&ident) {
             names.push(ident);
         }
@@ -223,9 +246,11 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
     let mut response = None;
     for attr in &item.attrs {
         if attr.path().is_ident("url") {
-            url_template = Some(attr.parse_args::<LitStr>()?);
+            let duplicate = url_template.replace(attr.parse_args::<LitStr>()?);
+            reject_duplicate(duplicate.is_some(), attr, "duplicate #[url] attribute")?;
         } else if attr.path().is_ident("response") {
-            response = Some(parse_response_attr(attr)?);
+            let duplicate = response.replace(parse_response_attr(attr)?);
+            reject_duplicate(duplicate.is_some(), attr, "duplicate #[response] attribute")?;
         }
     }
 
@@ -235,14 +260,31 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
         response.ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[response(...)]"))?;
     let url_param_names = parse_url_param_names(&url_template)?;
 
+    let struct_name = item.ident.to_string();
+    // Base name for generated types: strip "Request" suffix if present.
+    let base = struct_name.strip_suffix("Request").unwrap_or(&struct_name);
+    let url_params = (!url_param_names.is_empty()).then(|| UrlParams {
+        struct_name: format_ident!("{base}OperationUrlParams"),
+        names: url_param_names,
+    });
+
     Ok(ParsedInput {
-        struct_name: item.ident.clone(),
+        operation_name: format_ident!("{base}Operation"),
+        url_params,
+        body: method.has_body().then(|| item.ident.clone()),
         method,
         version,
         url_template,
-        url_param_names,
         response,
     })
+}
+
+/// A second attribute would silently replace the first.
+fn reject_duplicate(is_duplicate: bool, attr: &Attribute, message: &str) -> syn::Result<()> {
+    if is_duplicate {
+        return Err(syn::Error::new_spanned(attr, message));
+    }
+    Ok(())
 }
 
 /// Parses `#[operation(<attr>)]` on the struct in `item`, as the macro does.
@@ -267,11 +309,51 @@ mod tests {
 
     fn url_param_names(template: &str) -> Vec<String> {
         let item = format!(r#"#[url("{template}")] #[response(T)] struct R {{}}"#);
-        parsed(r#"method = GET, version = "preview""#, &item)
-            .url_param_names
+        parsed(VALID_ATTR, &item)
+            .url_params
+            .map(|url_params| url_params.names)
+            .unwrap_or_default()
             .iter()
             .map(Ident::to_string)
             .collect()
+    }
+
+    fn with_method(method: &str, item: &str) -> ParsedInput {
+        let attr = format!(r#"method = {method}, version = "2024-08-05""#);
+        parsed(&attr, item)
+    }
+
+    #[rstest]
+    #[case::strips_request_suffix("ListGroupClusterRequest", "ListGroupClusterOperation")]
+    #[case::keeps_other_names("ListClusters", "ListClustersOperation")]
+    fn names_the_operation_after_the_struct(#[case] struct_name: &str, #[case] expected: &str) {
+        let item = format!(r#"#[url("/api/clusters")] #[response(T)] struct {struct_name} {{}}"#);
+        assert_eq!(parsed(VALID_ATTR, &item).operation_name, expected);
+    }
+
+    #[test]
+    fn url_params_struct_is_named_after_the_struct() {
+        let code = parsed(
+            VALID_ATTR,
+            r#"#[url("/groups/{group_id}")] #[response(T)] struct ListRequest {}"#,
+        );
+        let url_params = code.url_params.expect("the template has parameters");
+        assert_eq!(url_params.struct_name, "ListOperationUrlParams");
+    }
+
+    #[test]
+    fn no_url_params_struct_when_template_has_no_placeholders() {
+        assert_eq!(parsed(VALID_ATTR, ITEM).url_params, None);
+    }
+
+    #[rstest]
+    #[case::get("GET", false)]
+    #[case::delete("DELETE", false)]
+    #[case::post("POST", true)]
+    #[case::put("PUT", true)]
+    #[case::patch("PATCH", true)]
+    fn only_writing_methods_send_the_struct_as_body(#[case] method: &str, #[case] has_body: bool) {
+        assert_eq!(with_method(method, ITEM).body.is_some(), has_body);
     }
 
     #[rstest]
@@ -362,6 +444,41 @@ mod tests {
         VALID_ATTR,
         r#"#[url("/x/group_id}")] #[response(T)] struct R {}"#,
         UNMATCHED_CLOSE
+    )]
+    #[case::url_close_before_open(
+        VALID_ATTR,
+        r#"#[url("/x}/{id}")] #[response(T)] struct R {}"#,
+        UNMATCHED_CLOSE
+    )]
+    #[case::url_raw_param(
+        VALID_ATTR,
+        r#"#[url("/x/{r#type}")] #[response(T)] struct R {}"#,
+        "`{r#type}` is not a valid url parameter name"
+    )]
+    #[case::url_param_with_spaces(
+        VALID_ATTR,
+        r#"#[url("/x/{ group_id }")] #[response(T)] struct R {}"#,
+        "`{ group_id }` is not a valid url parameter name"
+    )]
+    #[case::url_without_leading_slash(
+        VALID_ATTR,
+        r#"#[url("api/x")] #[response(T)] struct R {}"#,
+        "url must start with `/`"
+    )]
+    #[case::url_twice(
+        VALID_ATTR,
+        r#"#[url("/x")] #[url("/y")] #[response(T)] struct R {}"#,
+        "duplicate #[url] attribute"
+    )]
+    #[case::response_twice(
+        VALID_ATTR,
+        r#"#[url("/x")] #[response(T)] #[response(U)] struct R {}"#,
+        "duplicate #[response] attribute"
+    )]
+    #[case::response_three_arguments(
+        VALID_ATTR,
+        r#"#[url("/x")] #[response(paginated, T, U)] struct R {}"#,
+        INVALID_RESPONSE
     )]
     #[case::response_without_args(
         VALID_ATTR,

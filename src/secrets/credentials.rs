@@ -107,7 +107,8 @@ credential!(public
     /// The public half of an API key pair: the digest username.
     PublicApiKey);
 credential!(public
-    /// The OAuth2 client id of a service account.
+    /// An OAuth2 client id: of a service account, or of the Atlas CLI itself
+    /// for a user account login.
     ClientId);
 
 #[cfg(test)]

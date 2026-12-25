@@ -5,6 +5,7 @@
 //! pool) and does not go through the authentication layer itself.
 
 use std::fmt;
+use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -12,12 +13,11 @@ use http::header::{AUTHORIZATION, CONTENT_TYPE, InvalidHeaderValue};
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use tower::{Service, ServiceExt};
 use tracing::{debug, warn};
 use url::Url;
 
-use super::error::AuthError;
 use crate::secrets::{AccessToken, RefreshToken};
 
 /// The response of an OAuth2 token endpoint.
@@ -38,17 +38,21 @@ pub struct OAuthTokenResponse {
     /// server rotates refresh tokens.
     pub refresh_token: Option<RefreshToken>,
 
-    /// The lifetime of the access token in seconds.
-    /// If `None`, the token has no known expiry.
-    pub expires_in: Option<u64>,
+    /// The lifetime of the access token. The token endpoint gives it in
+    /// seconds. If `None`, the token has no known expiry.
+    #[serde(default, deserialize_with = "seconds")]
+    pub expires_in: Option<Duration>,
+}
+
+fn seconds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration>, D::Error> {
+    Ok(Option::<u64>::deserialize(deserializer)?.map(Duration::from_secs))
 }
 
 impl OAuthTokenResponse {
     /// When the access token of a response received at `now` expires.
     /// `None` if the response has no usable `expires_in`.
     pub fn expiry(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let seconds = i64::try_from(self.expires_in?).ok()?;
-        now.checked_add_signed(TimeDelta::try_seconds(seconds)?)
+        now.checked_add_signed(TimeDelta::from_std(self.expires_in?).ok()?)
     }
 }
 
@@ -88,11 +92,21 @@ pub(crate) struct TokenRequest {
     pub(crate) authorization: Option<HeaderValue>,
 }
 
+/// Why [`acquire_token`] failed. `E` is the error of the inner service.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum AcquireTokenError<E> {
+    /// The token request did not get an answer.
+    #[error("inner service error: {0}")]
+    Inner(E),
+    #[error(transparent)]
+    OAuth(#[from] OAuthError),
+}
+
 /// Sends `request` through `inner` and parses the answer.
 pub(crate) async fn acquire_token<S, ReqBody, ResBody>(
     inner: &mut S,
     request: TokenRequest,
-) -> Result<OAuthTokenResponse, AuthError<S::Error>>
+) -> Result<OAuthTokenResponse, AcquireTokenError<S::Error>>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes>,
@@ -111,12 +125,9 @@ where
         .map_err(OAuthError::InvalidRequest)?;
 
     let response = inner
-        .ready()
+        .oneshot(http_request)
         .await
-        .map_err(AuthError::Inner)?
-        .call(http_request)
-        .await
-        .map_err(AuthError::Inner)?;
+        .map_err(AcquireTokenError::Inner)?;
 
     let status = response.status();
     debug!(status = %status, "token endpoint responded");
@@ -149,9 +160,78 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::convert::Infallible;
+
+    use http::{Method, StatusCode};
+    use http_body_util::Full;
     use rstest::rstest;
 
     use super::*;
+    use crate::client::test_support::{MockHttpService, TOKEN_ENDPOINT, response, token_endpoint};
+
+    async fn acquire_with(
+        request: TokenRequest,
+        answer: Response<Full<Bytes>>,
+    ) -> (
+        Result<OAuthTokenResponse, AcquireTokenError<Infallible>>,
+        MockHttpService,
+    ) {
+        let mut service = MockHttpService::new(vec![answer]);
+        let result = acquire_token(&mut service, request).await;
+        (result, service)
+    }
+
+    fn client_credentials_request() -> TokenRequest {
+        TokenRequest {
+            endpoint: token_endpoint(),
+            form: "grant_type=client_credentials".to_string(),
+            authorization: Some(HeaderValue::from_static("Basic x")),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_token_request_is_a_form_post_with_the_authorization_header() {
+        let answer = response(StatusCode::OK, r#"{"access_token":"a"}"#);
+
+        let (result, service) = acquire_with(client_credentials_request(), answer).await;
+
+        assert_eq!(result.unwrap().access_token.expose(), "a");
+        let requests = service.take_captured_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, Method::POST);
+        assert_eq!(requests[0].uri, TOKEN_ENDPOINT);
+        assert_eq!(
+            requests[0].headers[CONTENT_TYPE],
+            "application/x-www-form-urlencoded"
+        );
+        assert_eq!(requests[0].headers[AUTHORIZATION], "Basic x");
+        assert_eq!(requests[0].body, "grant_type=client_credentials");
+    }
+
+    #[tokio::test]
+    async fn a_success_that_is_not_a_token_response_is_an_invalid_response() {
+        let answer = response(StatusCode::OK, "not json");
+
+        let (result, _) = acquire_with(client_credentials_request(), answer).await;
+
+        assert!(matches!(
+            result,
+            Err(AcquireTokenError::OAuth(OAuthError::InvalidResponse(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_error_status_is_a_token_endpoint_error_with_its_body() {
+        let answer = response(StatusCode::BAD_REQUEST, "invalid_grant");
+
+        let (result, _) = acquire_with(client_credentials_request(), answer).await;
+
+        assert!(matches!(
+            result,
+            Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError { status: 400, body }))
+                if body == "invalid_grant"
+        ));
+    }
 
     fn parse(json: &str) -> Result<OAuthTokenResponse, serde_json::Error> {
         serde_json::from_str(json)
@@ -167,11 +247,11 @@ mod tests {
         };
 
         assert_eq!(
-            response(Some(3600)).expiry(now),
+            response(Some(Duration::from_secs(3600))).expiry(now),
             Some("2026-11-18T11:00:00Z".parse().unwrap())
         );
         assert_eq!(response(None).expiry(now), None);
-        assert_eq!(response(Some(u64::MAX)).expiry(now), None);
+        assert_eq!(response(Some(Duration::MAX)).expiry(now), None);
     }
 
     #[test]
@@ -188,7 +268,7 @@ mod tests {
                 .map(|token| token.expose().to_string()),
             Some("my-refresh".to_string())
         );
-        assert_eq!(response.expires_in, Some(3600));
+        assert_eq!(response.expires_in, Some(Duration::from_secs(3600)));
     }
 
     #[test]
