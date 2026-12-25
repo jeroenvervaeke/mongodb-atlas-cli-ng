@@ -41,7 +41,7 @@ mongodb-atlas-cli-macros = { path = "macros", version = "0.4.0", optional = true
 base64 = "0.23.1"
 bytes = "1.11.1"
 config = "0.15.23"
-digest_auth = "0.3"
+digest_auth = "0.4"
 hex = "0.4.3"
 http = "1.4.1"
 http-body = "1.0.1"
@@ -61,8 +61,8 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "clo
 # and the environment says where the config directory is (see src/path/wasi.rs).
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 dirs = "7.0.0"
-hyper-rustls = { version = "0.27", features = ["ring", "http1", "http2", "webpki-roots"] }
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
+hyper-rustls = { version = "0.27", features = ["aws-lc-rs", "http1", "http2", "webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "http2", "client-proxy", "tokio"] }
 tower-http = { version = "0.7.1", features = ["full"] }
 

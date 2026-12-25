@@ -42,13 +42,6 @@ async fn main() {
         )
         .init();
 
-    // Install the ring crypto provider for rustls. Both ring and aws-lc-rs
-    // may be compiled in (via transitive dependencies), so an explicit
-    // choice is required.
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect("failed to install ring crypto provider");
-
     let profile = "default";
     println!("Using profile: {profile}");
 
@@ -87,10 +80,11 @@ async fn main() {
 
     // Step 3: Build the Tower service stack with an HTTPS-capable client.
     //
-    // hyper-rustls provides TLS support using rustls (pure Rust, no OpenSSL).
+    // hyper-rustls provides TLS support using rustls with the aws-lc-rs crypto provider (no OpenSSL).
     // Bundled webpki roots provide Mozilla's trusted certificate authorities.
     let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_webpki_roots()
+        .with_provider_and_webpki_roots(rustls::crypto::aws_lc_rs::default_provider())
+        .expect("aws-lc-rs supports the default TLS versions")
         .https_or_http()
         .enable_http1()
         .build();
