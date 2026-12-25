@@ -184,7 +184,7 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
         let profile = ProfileName::new(PROFILE_WITHOUT_TOKEN).unwrap();
         let stored = get_secret_store()
             .unwrap()
-            .get(&profile, AuthType::ServiceAccount)
+            .get(&profile, AuthType::ServiceAccount.into())
             .unwrap();
         match stored {
             Some(Secret::ServiceAccount(account)) => {

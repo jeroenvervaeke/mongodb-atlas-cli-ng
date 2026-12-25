@@ -135,8 +135,6 @@ pub(crate) enum SecretKey {
 impl SecretKey {
     // ponytail: hand-maintained list; `as_str` is the exhaustive match that
     // fails to compile when a variant is added, add it here too.
-    // Not on WASI: only the keyring uses it, to delete a secret entry by entry.
-    #[cfg(not(target_os = "wasi"))]
     pub(crate) const ALL: [SecretKey; 8] = [
         SecretKey::AccessToken,
         SecretKey::RefreshToken,
