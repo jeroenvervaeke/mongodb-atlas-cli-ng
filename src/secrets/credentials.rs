@@ -50,7 +50,7 @@ macro_rules! credential {
 
         impl Eq for $name {}
 
-        credential!(@from_str $name);
+        credential!(@from_str $name, EmptyCredential);
     };
     (public $(#[$doc:meta])* $name:ident) => {
         $(#[$doc])*
@@ -73,11 +73,11 @@ macro_rules! credential {
             }
         }
 
-        credential!(@from_str $name);
+        credential!(@from_str $name, EmptyCredential);
     };
-    (@from_str $name:ident) => {
+    (@from_str $name:ident, $error:ty) => {
         impl FromStr for $name {
-            type Err = EmptyCredential;
+            type Err = $error;
 
             fn from_str(value: &str) -> Result<Self, Self::Err> {
                 Self::new(value)
@@ -162,19 +162,7 @@ impl PartialEq for AccessToken {
 
 impl Eq for AccessToken {}
 
-impl FromStr for AccessToken {
-    type Err = InvalidAccessToken;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::new(value)
-    }
-}
-
-impl<'de> Deserialize<'de> for AccessToken {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(String::deserialize(deserializer)?).map_err(de::Error::custom)
-    }
-}
+credential!(@from_str AccessToken, InvalidAccessToken);
 
 #[cfg(test)]
 mod tests {

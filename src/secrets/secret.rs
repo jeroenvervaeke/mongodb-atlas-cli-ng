@@ -5,6 +5,7 @@ use super::{
     SecretStoreError, UnixTimestamp,
 };
 
+/// The credentials of one profile, as a secret store keeps them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Secret {
     ApiKeys(ApiKeys),
@@ -98,7 +99,7 @@ impl From<UserAccount> for Secret {
     }
 }
 
-/// How a secret is split over [`SecretKey`]s. Every store reads and writes
+/// How a secret is split over `SecretKey`s. Every store reads and writes
 /// secrets through `entries` and `from_entries`, so they all agree on it.
 impl Secret {
     pub fn kind(&self) -> SecretKind {

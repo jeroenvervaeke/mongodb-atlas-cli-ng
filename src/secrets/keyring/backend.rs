@@ -46,7 +46,7 @@ impl From<SecretKey> for KeychainAccount {
     }
 }
 
-/// The keyring a [`KeyringSecretStore`] keeps its values in: one value per
+/// The keyring a [`KeyringSecretStore`](super::KeyringSecretStore) keeps its values in: one value per
 /// service and account. Any encoding the keyring needs is its own business.
 #[cfg_attr(test, mockall::automock)]
 pub trait KeyringBackend: Send + Sync {

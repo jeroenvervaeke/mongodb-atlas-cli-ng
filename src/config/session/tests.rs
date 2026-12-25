@@ -163,3 +163,18 @@ fn saving_without_a_config_file_fails_and_creates_none() {
     ));
     assert!(!path.exists());
 }
+
+#[test]
+fn saving_to_a_config_file_that_is_not_toml_fails_and_leaves_the_file_as_it_is() {
+    let original = "version = ";
+    let config_file = file_with(original);
+
+    let result = ConfigFileSessionStore::new(config_file.path(), profile_name("default"))
+        .save(&UserAccountSession::default());
+
+    assert!(matches!(
+        result,
+        Err(SaveUserAccountSessionError::InvalidFormat { .. })
+    ));
+    assert_eq!(original, content(&config_file));
+}

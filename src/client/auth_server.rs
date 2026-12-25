@@ -6,7 +6,7 @@ use std::fmt;
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
 use http::{
-    HeaderMap, Request, Response,
+    HeaderMap, Request, Response, StatusCode,
     header::{ACCEPT, CACHE_CONTROL, EXPIRES},
 };
 use http_body::Body;
@@ -40,7 +40,7 @@ pub enum DiscoveryError {
 
     /// The discovery endpoint answered with an error status.
     #[error("authorization server discovery endpoint returned HTTP {0}")]
-    Status(u16),
+    Status(StatusCode),
 
     /// The discovery document is not valid metadata.
     #[error("authorization server discovery response is invalid: {0}")]
@@ -48,7 +48,11 @@ pub enum DiscoveryError {
 
     /// The discovery document is about another Authorization Server.
     #[error("authorization server discovery issuer {actual} does not match issuer {expected}")]
-    IssuerMismatch { expected: String, actual: String },
+    // Boxed: two parsed URLs would make every error of the middleware large.
+    IssuerMismatch {
+        expected: Box<HttpsUrl>,
+        actual: Box<HttpsUrl>,
+    },
 }
 
 /// Why [`discover`] failed. `E` is the error of the inner service.
@@ -85,7 +89,7 @@ where
     let response = inner.oneshot(request).await.map_err(DiscoverError::Inner)?;
 
     if !response.status().is_success() {
-        return Err(DiscoveryError::Status(response.status().as_u16()).into());
+        return Err(DiscoveryError::Status(response.status()).into());
     }
 
     let (parts, body) = response.into_parts();
@@ -99,8 +103,8 @@ where
         serde_json::from_slice(&body).map_err(DiscoveryError::InvalidMetadata)?;
     if metadata.issuer != *issuer {
         return Err(DiscoveryError::IssuerMismatch {
-            expected: issuer.to_string(),
-            actual: metadata.issuer.into(),
+            expected: Box::new(issuer.clone()),
+            actual: Box::new(metadata.issuer),
         }
         .into());
     }
@@ -164,13 +168,12 @@ fn cache_expiry(headers: &HeaderMap, now: DateTime<Utc>) -> DateTime<Utc> {
 
 #[cfg(test)]
 mod tests {
-    use http::{HeaderValue, StatusCode};
+    use http::HeaderValue;
     use rstest::rstest;
 
     use super::*;
-    use crate::client::test_support::{
-        MockHttpService, TransportError, metadata_document, response,
-    };
+    use crate::client::test_support::metadata_document;
+    use crate::test_http::{MockHttpService, TransportError, broken_body_service, response};
 
     const ISSUER: &str = "https://authorize.mongodb.com";
 
@@ -242,6 +245,7 @@ mod tests {
         "2026-11-18T10:01:00Z"
     )]
     #[case::no_store(&[(CACHE_CONTROL, "max-age=3600, no-store")], "2026-11-18T10:00:00Z")]
+    #[case::no_cache(&[(CACHE_CONTROL, "no-cache, max-age=3600")], "2026-11-18T10:00:00Z")]
     #[case::unreadable_max_age(
         &[(CACHE_CONTROL, "max-age=soon"), EXPIRES_AT_NOON],
         "2026-11-18T12:00:00Z"
@@ -297,7 +301,24 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(DiscoverError::Discovery(DiscoveryError::Status(404)))
+            Err(DiscoverError::Discovery(DiscoveryError::Status(
+                StatusCode::NOT_FOUND
+            )))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_discovery_response_that_cannot_be_read_is_a_read_error() {
+        let result = discover(
+            &mut broken_body_service(),
+            &HttpsUrl::new(ISSUER).unwrap(),
+            now(),
+        )
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(DiscoverError::Discovery(DiscoveryError::ReadResponse(_)))
         ));
     }
 

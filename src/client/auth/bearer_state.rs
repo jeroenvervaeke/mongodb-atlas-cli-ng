@@ -3,16 +3,13 @@
 
 use std::fmt;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
-use http::{HeaderValue, Request, Response};
+use http::{Request, Response};
 use http_body::Body;
 use tower::Service;
 use tracing::info;
 use url::Url;
-use url::form_urlencoded::{self, Serializer};
 
 use crate::client::auth_server::{self, DiscoverError};
 use crate::client::cached_token::CachedToken;
@@ -25,6 +22,9 @@ use crate::secrets::{
     AccessToken, ClientId, ClientSecret, ProfileName, RefreshToken, SecretStore, SecretStoreError,
     ServiceAccount, UserAccount,
 };
+
+/// The scope the device flow asks for when it refreshes a token.
+const DEVICE_FLOW_SCOPE: &str = "openid profile offline_access";
 
 /// Where a service account keeps the token it acquired, so the next process
 /// can use it instead of asking for a new one.
@@ -115,14 +115,6 @@ impl UserTokens {
             UserAccount::new(access_token.clone(), self.refresh_token.clone()).into(),
         )
     }
-
-    fn refresh_form(&self) -> Serializer<'static, String> {
-        let mut form = Serializer::new(String::new());
-        form.append_pair("grant_type", "refresh_token")
-            .append_pair("refresh_token", self.refresh_token.expose())
-            .append_pair("client_id", self.client_id.as_str());
-        form
-    }
 }
 
 impl BearerState {
@@ -186,33 +178,21 @@ impl BearerState {
 
     /// The request that asks `endpoint` for a new token.
     pub(super) fn token_request(&self, endpoint: Url) -> TokenRequest {
-        let (form, authorization) = match &self.kind {
-            BearerKind::UserAccount { tokens, .. } => (tokens.refresh_form().finish(), None),
-            BearerKind::UserAccountLegacy { tokens, .. } => (
-                tokens
-                    .refresh_form()
-                    .append_pair("scope", "openid profile offline_access")
-                    .finish(),
-                None,
+        match &self.kind {
+            BearerKind::UserAccount { tokens, .. } => {
+                TokenRequest::refresh(endpoint, &tokens.refresh_token, &tokens.client_id, None)
+            }
+            BearerKind::UserAccountLegacy { tokens, .. } => TokenRequest::refresh(
+                endpoint,
+                &tokens.refresh_token,
+                &tokens.client_id,
+                Some(DEVICE_FLOW_SCOPE),
             ),
-            // The Atlas token endpoint wants the client credentials in a
-            // Basic header, not in the form.
             BearerKind::ServiceAccount {
                 client_id,
                 client_secret,
                 ..
-            } => (
-                Serializer::new(String::new())
-                    .append_pair("grant_type", "client_credentials")
-                    .finish(),
-                Some(basic_authorization(client_id, client_secret)),
-            ),
-        };
-
-        TokenRequest {
-            endpoint,
-            form,
-            authorization,
+            } => TokenRequest::client_credentials(endpoint, client_id, client_secret),
         }
     }
 
@@ -278,22 +258,6 @@ impl BearerState {
         }
         Ok(())
     }
-}
-
-/// The client credentials as RFC 6749 §2.3.1 wants them in a Basic header:
-/// each form-urlencoded first, so a `:` in the id cannot shift the split.
-/// The Go Atlas CLI (`x/oauth2`) does the same.
-fn basic_authorization(client_id: &ClientId, client_secret: &ClientSecret) -> HeaderValue {
-    let encode = |part: &str| form_urlencoded::byte_serialize(part.as_bytes()).collect::<String>();
-    let credentials = STANDARD.encode(format!(
-        "{}:{}",
-        encode(client_id.as_str()),
-        encode(client_secret.expose())
-    ));
-    let mut header = HeaderValue::from_str(&format!("Basic {credentials}"))
-        .expect("base64 only has characters that are valid in a header");
-    header.set_sensitive(true);
-    header
 }
 
 #[cfg(test)]

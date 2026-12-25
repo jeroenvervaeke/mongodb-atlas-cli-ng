@@ -15,6 +15,18 @@ use syn::parse_macro_input;
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 /// - `#[response(empty)]` — no response body (e.g. a `204 No Content`); response type is `()`
 ///
+/// The arguments of the attribute itself:
+/// - `method` — `GET`, `POST`, `PUT`, `PATCH` or `DELETE`
+/// - `version` — `"YYYY-MM-DD"`, `"YYYY-MM-DD.upcoming"` or `"preview"`
+///
+/// For `struct FooRequest` it generates `FooOperation` (a `Request` suffix
+/// is dropped), which implements `Operation` and is built with
+/// `FooOperation::builder()`. It has these fields, each only when it applies:
+/// - `url_parameters: FooOperationUrlParams` — when the URL has a `{param}`
+/// - `pagination: PaginationRequest` — for `#[response(paginated, Type)]`;
+///   the builder defaults it
+/// - `body: FooRequest` — for `POST`, `PUT` and `PATCH`
+///
 /// Every `{param}` is a field of type `PathParameter` in the generated
 /// `...OperationUrlParams` struct: it is never empty, and it is percent-encoded
 /// as one path segment.
@@ -25,7 +37,8 @@ use syn::parse_macro_input;
 ///
 /// The derives of the request struct are forwarded to the generated
 /// operation struct, but only when they are placed below `#[operation]`: an
-/// attribute macro does not see the attributes above it.
+/// attribute macro does not see the attributes above it. Without any, the
+/// operation struct derives `Debug`.
 ///
 /// Example:
 ///

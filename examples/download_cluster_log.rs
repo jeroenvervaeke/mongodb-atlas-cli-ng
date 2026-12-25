@@ -9,7 +9,7 @@
 //! # Usage
 //!
 //! ```sh
-//! cargo run --example download_cluster_log -- \
+//! cargo run --features derive --example download_cluster_log -- \
 //!   --host-name <HOST> \
 //!   --log-name mongodb \
 //!   --output cluster.log.gz

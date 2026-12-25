@@ -178,6 +178,22 @@ mod tests {
         ));
     }
 
+    /// A stale copy in the fallback would come back after a delete of the
+    /// primary, so it may not be left behind silently.
+    #[test]
+    fn a_failing_fallback_write_is_an_error() {
+        let mut fallback = store_with(Ok(Some(secret("old"))));
+        fallback
+            .expect_set()
+            .times(1)
+            .returning(|_, _| Err(unavailable()));
+        let mut store = FallbackSecretStore::new(expect_set(MockSecretStore::new()), fallback);
+
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
+    }
+
     #[test]
     fn deletes_from_both_stores() {
         let mut primary = MockSecretStore::new();

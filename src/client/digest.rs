@@ -90,8 +90,7 @@ pub(crate) fn extract_digest_challenge<B>(
             continue;
         };
         let parameters = str::from_utf8(parameters).map_err(DigestError::InvalidChallengeText)?;
-        // digest_auth only knows the scheme as it is spelled here.
-        return digest_auth::parse(&format!("Digest {parameters}"))
+        return digest_auth::parse(parameters)
             .map(Some)
             .map_err(|e| DigestError::InvalidChallenge(e.into()));
     }

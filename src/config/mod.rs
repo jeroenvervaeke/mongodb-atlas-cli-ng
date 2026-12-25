@@ -16,12 +16,14 @@ pub mod auth_server;
 mod file;
 mod id;
 mod migrate;
+mod output;
 mod property;
 pub mod session;
 mod version;
 
 pub use file::{ProfileNotATable, ReadConfigFileError};
 pub use id::{InvalidId, OrgId, ProjectId};
+pub use output::{InvalidOutputFormat, OutputFormat};
 pub use version::InvalidConfigVersion;
 
 use property::absent_if_empty;
@@ -55,6 +57,7 @@ pub enum LoadCLIConfigError {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct AtlasCLIConfig {
     /// The image to use for local deployments
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub local_deployment_image: Option<String>,
     /// The path to the mongosh binary
     #[serde(default, deserialize_with = "absent_if_empty")]
@@ -75,6 +78,7 @@ pub struct AtlasCLIConfig {
     /// The service to use
     pub service: Option<Service>,
     /// The output format to use
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub output: Option<OutputFormat>,
 
     /// Custom base URL for the Atlas API
@@ -83,16 +87,19 @@ pub struct AtlasCLIConfig {
     /// requests and for the token endpoints of `user_account_legacy` and
     /// `service_account`. `user_account` tokens come from the Authorization
     /// Server (see `auth_server_url`). Used for dev/staging environments.
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub ops_manager_url: Option<BaseUrl>,
 
-    /// OAuth2 client ID override. Dev/staging environments use a different
-    /// client ID than production. When set, this takes priority over the
+    /// OAuth2 client ID override for `user_account_legacy` logins (the device
+    /// flow). Dev/staging environments use a different client ID than
+    /// production. When set, this takes priority over the
     /// hardcoded per-service defaults.
     #[serde(default, deserialize_with = "absent_if_empty")]
     pub client_id: Option<ClientId>,
 
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub auth_server_url: Option<HttpsUrl>,
 
     /// OAuth2 client ID override for `user_account` logins. Set through
@@ -127,6 +134,8 @@ impl From<AuthType> for SecretKind {
     }
 }
 
+/// The Atlas environment a profile talks to: commercial Atlas or Atlas for
+/// Government.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Service {
@@ -216,13 +225,6 @@ impl Service {
         };
         HttpsUrl::new(issuer).expect("the literal is an absolute https URL")
     }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum OutputFormat {
-    Json,
-    Plaintext,
 }
 
 /// Load the config from the default file and environment variables for a given profile
@@ -316,8 +318,22 @@ mod tests {
     #[case("client_id = ''")]
     #[case("auth_client_id = ''")]
     #[case("mongosh_path = ''")]
+    #[case("local_deployment_image = ''")]
+    #[case("ops_manager_url = ''")]
+    #[case("auth_server_url = ''")]
+    #[case("output = ''")]
     fn a_cleared_property_is_absent(#[case] toml: &str) {
         assert_eq!(config(toml).unwrap(), AtlasCLIConfig::default());
+    }
+
+    #[test]
+    fn a_templated_output_is_read_from_its_prefix() {
+        let config = config("output = 'json-path=$.name'").unwrap();
+
+        assert_eq!(
+            config.output,
+            Some(OutputFormat::JsonPath("$.name".to_string()))
+        );
     }
 
     #[rstest]

@@ -54,9 +54,8 @@ mod tests {
     use super::super::AuthenticationLayer;
     use super::*;
     use crate::client::digest::DigestError;
-    use crate::client::test_support::{
-        MockHttpService, authorization, call_api, call_url, ok_response, unauthorized_response,
-    };
+    use crate::client::test_support::{authorization, call_api, call_url};
+    use crate::test_http::{MockHttpService, ok_response, unauthorized_response};
 
     fn api_keys_layer() -> AuthenticationLayer {
         AuthenticationLayer::api_keys(ApiKeys::new(

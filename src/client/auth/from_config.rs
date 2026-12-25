@@ -12,7 +12,7 @@ const USER_ACCOUNT_LEGACY_TOKEN_PATH: &str = "/api/private/unauth/account/device
 const SERVICE_ACCOUNT_TOKEN_PATH: &str = "/api/oauth/token";
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`]
-/// from an [`AtlasCLIConfig`](crate::config::AtlasCLIConfig).
+/// from an [`AtlasCLIConfig`].
 ///
 /// These are *setup-time* errors (not per-request errors like [`AuthError`](crate::client::AuthError)).
 /// They indicate that the config or secret store doesn't contain enough
@@ -170,13 +170,16 @@ mod tests {
 
     use super::*;
     use crate::client::test_support::{
-        API_URL, CapturedRequest, MockHttpService, authorization, call_api, fresh_metadata, issuer,
-        response, stored_tokens, unauthorized_response,
+        API_URL, authorization, call_api, fresh_metadata, issuer, stored_tokens,
+        token_endpoint_response,
     };
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::HttpsUrl;
     use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, ServiceAccount};
+    use crate::test_http::{
+        CapturedRequest, MockHttpService, ok_response, response, unauthorized_response,
+    };
 
     fn config_with(auth_type: AuthType) -> AtlasCLIConfig {
         AtlasCLIConfig {
@@ -220,8 +223,8 @@ mod tests {
         ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap()).into()
     }
 
-    /// The requests a layer built by `from_config` makes when every API
-    /// request is answered with a 401 and everything else with a 404.
+    /// The requests a layer built by `from_config` makes when its first
+    /// request is answered with a 401 and its second with a 404.
     async fn requests(config: &AtlasCLIConfig, secret: Secret) -> Vec<CapturedRequest> {
         let layer = from_config(config, Some(secret)).unwrap();
         let mock_svc = MockHttpService::new(vec![
@@ -231,6 +234,37 @@ mod tests {
         // Only the requests are of interest, not the outcome.
         let _outcome = call_api(&layer, &mock_svc).await;
         mock_svc.take_captured_requests()
+    }
+
+    #[tokio::test]
+    async fn an_acquired_service_account_token_is_persisted_for_the_profile() {
+        let mut store = MockSecretStore::new();
+        store
+            .expect_get()
+            .returning(|_, _| Ok(Some(service_account())));
+        store
+            .expect_set()
+            .withf(|profile, secret| {
+                profile == "other"
+                    && matches!(secret, Secret::ServiceAccount(account) if account.cached_token.is_some())
+            })
+            .times(1)
+            .returning(|_, _| Ok(()));
+        let layer = AuthenticationLayer::from_config(
+            &config_with(AuthType::ServiceAccount),
+            &"other".parse().unwrap(),
+            Box::new(store),
+            Box::new(MockUserAccountSessionStore::new()),
+        )
+        .unwrap();
+        let mock_svc = MockHttpService::new(vec![
+            token_endpoint_response("token", None, Some(3600)),
+            ok_response(),
+        ]);
+
+        let status = call_api(&layer, &mock_svc).await.unwrap();
+
+        assert_eq!(status, http::StatusCode::OK);
     }
 
     /// The session of a login whose access token expired an hour ago.

@@ -64,10 +64,10 @@ chrono = { version = "0.4.45", default-features = false, features = ["std", "clo
 # and the environment says where the config directory is (see src/path/wasi.rs).
 [target.'cfg(not(target_os = "wasi"))'.dependencies]
 dirs = "7.0.0"
-hyper-rustls = { version = "0.27", features = ["aws-lc-rs", "http1", "http2", "webpki-roots"] }
+hyper-rustls = { version = "0.27", features = ["aws-lc-rs", "http1", "webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
-hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "http2", "client-proxy", "tokio"] }
-tower-http = { version = "0.7.1", features = ["full"] }
+hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "tokio"] }
+tower-http = { version = "0.7.1", features = ["decompression-full", "set-header", "timeout"] }
 # The timeout of the native HTTP client (see src/transport/native.rs).
 tower = { version = "0.5.3", features = ["timeout"] }
 

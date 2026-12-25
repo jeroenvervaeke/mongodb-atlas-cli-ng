@@ -7,18 +7,21 @@
 use std::fmt;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
-use http::{HeaderValue, Request, Response};
+use http::{HeaderValue, Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::BodyExt;
 use serde::{Deserialize, Deserializer};
 use tower::{Service, ServiceExt};
 use tracing::{debug, warn};
 use url::Url;
+use url::form_urlencoded::{self, Serializer};
 
-use crate::secrets::{AccessToken, RefreshToken};
+use crate::secrets::{AccessToken, ClientId, ClientSecret, RefreshToken};
 
 /// The response of an OAuth2 token endpoint.
 ///
@@ -75,7 +78,7 @@ pub enum OAuthError {
     /// The token endpoint refused the request, for example because the
     /// refresh token is no longer valid.
     #[error("token endpoint returned an error (HTTP {status}): {body}")]
-    TokenEndpointError { status: u16, body: String },
+    TokenEndpointError { status: StatusCode, body: String },
 }
 
 /// A request for a token. No `Debug`: the form and the header hold
@@ -86,6 +89,62 @@ pub(crate) struct TokenRequest {
     pub(crate) form: String,
     /// The `Authorization` header, for a grant that authenticates the client.
     pub(crate) authorization: Option<HeaderValue>,
+}
+
+impl TokenRequest {
+    /// The `refresh_token` grant of a public client.
+    pub(crate) fn refresh(
+        endpoint: Url,
+        refresh_token: &RefreshToken,
+        client_id: &ClientId,
+        scope: Option<&str>,
+    ) -> Self {
+        let mut form = Serializer::new(String::new());
+        form.append_pair("grant_type", "refresh_token")
+            .append_pair("refresh_token", refresh_token.expose())
+            .append_pair("client_id", client_id.as_str());
+        if let Some(scope) = scope {
+            form.append_pair("scope", scope);
+        }
+
+        Self {
+            endpoint,
+            form: form.finish(),
+            authorization: None,
+        }
+    }
+
+    /// The `client_credentials` grant. The Atlas token endpoint wants the
+    /// client credentials in a Basic header, not in the form.
+    pub(crate) fn client_credentials(
+        endpoint: Url,
+        client_id: &ClientId,
+        client_secret: &ClientSecret,
+    ) -> Self {
+        Self {
+            endpoint,
+            form: Serializer::new(String::new())
+                .append_pair("grant_type", "client_credentials")
+                .finish(),
+            authorization: Some(basic_authorization(client_id, client_secret)),
+        }
+    }
+}
+
+/// The client credentials as RFC 6749 §2.3.1 wants them in a Basic header:
+/// each form-urlencoded first, so a `:` in the id cannot shift the split.
+/// The Go Atlas CLI (`x/oauth2`) does the same.
+fn basic_authorization(client_id: &ClientId, client_secret: &ClientSecret) -> HeaderValue {
+    let encode = |part: &str| form_urlencoded::byte_serialize(part.as_bytes()).collect::<String>();
+    let credentials = STANDARD.encode(format!(
+        "{}:{}",
+        encode(client_id.as_str()),
+        encode(client_secret.expose())
+    ));
+    let mut header = HeaderValue::from_str(&format!("Basic {credentials}"))
+        .expect("base64 only has characters that are valid in a header");
+    header.set_sensitive(true);
+    header
 }
 
 /// Why [`acquire_token`] failed. `E` is the error of the inner service.
@@ -137,11 +196,7 @@ where
     if !status.is_success() {
         let body = String::from_utf8_lossy(&body).to_string();
         warn!(status = status.as_u16(), body = %body, "token endpoint returned error");
-        return Err(OAuthError::TokenEndpointError {
-            status: status.as_u16(),
-            body,
-        }
-        .into());
+        return Err(OAuthError::TokenEndpointError { status, body }.into());
     }
 
     let token_response: OAuthTokenResponse =
@@ -157,14 +212,13 @@ where
 #[cfg(test)]
 mod tests {
 
-    use http::{Method, StatusCode};
+    use http::Method;
     use http_body_util::Full;
     use rstest::rstest;
 
     use super::*;
-    use crate::client::test_support::{
-        MockHttpService, TOKEN_ENDPOINT, TransportError, response, token_endpoint,
-    };
+    use crate::client::test_support::{TOKEN_ENDPOINT, token_endpoint};
+    use crate::test_http::{MockHttpService, TransportError, broken_body_service, response};
 
     async fn acquire_with(
         request: TokenRequest,
@@ -218,6 +272,16 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_token_response_that_cannot_be_read_is_a_read_error() {
+        let result = acquire_token(&mut broken_body_service(), client_credentials_request()).await;
+
+        assert!(matches!(
+            result,
+            Err(AcquireTokenError::OAuth(OAuthError::ReadResponse(_)))
+        ));
+    }
+
+    #[tokio::test]
     async fn an_error_status_is_a_token_endpoint_error_with_its_body() {
         let answer = response(StatusCode::BAD_REQUEST, "invalid_grant");
 
@@ -225,7 +289,7 @@ mod tests {
 
         assert!(matches!(
             result,
-            Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError { status: 400, body }))
+            Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError { status: StatusCode::BAD_REQUEST, body }))
                 if body == "invalid_grant"
         ));
     }

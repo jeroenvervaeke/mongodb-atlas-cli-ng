@@ -6,12 +6,12 @@ use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::{BodyExt, Full};
-use tower::{Layer, Service};
+use tower::{BoxError, Layer, Service};
 
 use super::Operation;
 use crate::base_url::BaseUrl;
 
-pub use super::error::{AtlasApiError, OperationError};
+use super::error::{AtlasApiError, OperationError};
 
 /// Tower [`Layer`] that converts [`Operation`] implementors into HTTP requests,
 /// sends them through the inner service, and deserializes the response body
@@ -56,10 +56,10 @@ impl<S, O, ResBody> Service<O> for OperationService<S>
 where
     O: Operation + Send + 'static,
     S: Service<Request<Full<Bytes>>, Response = Response<ResBody>> + Clone + Send + 'static,
-    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    S::Error: Into<BoxError>,
     S::Future: Send,
     ResBody: Body + Send + 'static,
-    ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    ResBody::Error: Into<BoxError>,
     ResBody::Data: Send,
 {
     type Response = O::Response;

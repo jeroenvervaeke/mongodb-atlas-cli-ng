@@ -1,10 +1,15 @@
-use http::{HeaderValue, header::USER_AGENT};
-use tower::{ServiceBuilder, ServiceExt};
+use std::fmt;
+
+use bytes::Bytes;
+use http::{HeaderValue, Request, Response, header::USER_AGENT};
+use http_body::Body;
+use http_body_util::Full;
+use tower::{BoxError, Service, ServiceBuilder, ServiceExt};
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
-use super::Operation;
-use super::layer::{OperationError, OperationLayer};
-use crate::client::AuthenticationLayer;
+use super::layer::OperationLayer;
+use super::{Operation, OperationError};
+use crate::client::{AuthError, AuthenticationLayer};
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, ProfileName, SecretStore};
 use crate::transport::{HttpClient, http_client};
@@ -26,20 +31,24 @@ pub enum AtlasClientError {
 /// Wraps the Tower middleware stack (HTTPS, auth, decompression, operation layer)
 /// so callers can pass an [`Operation`] and get back the typed response directly.
 ///
-/// On a native target the requests need a tokio runtime with the I/O and
-/// time drivers (`enable_all`).
+/// `S` is the service that sends the HTTP requests. The default one needs,
+/// on a native target, a tokio runtime with the I/O and time drivers
+/// (`enable_all`).
 ///
 /// # Construction
 ///
-/// Three constructors are available, from most to least configurable:
+/// From most to least configurable:
 ///
-/// - [`AtlasClient::new`] — full control: caller provides config, profile, secret store and
+/// - [`AtlasClient::with_service`] — the caller also provides the service
+///   that sends the requests, for example one with its own retries or TLS
+///   setup, or an in-memory one in a test.
+/// - [`AtlasClient::new`] — caller provides config, profile, secret store and
 ///   session store.
 /// - [`AtlasClient::with_profile`] — provide a profile name; config and secrets auto-loaded.
 /// - [`AtlasClient::from_defaults`] — everything auto-detected using the default profile.
-pub struct AtlasClient {
+pub struct AtlasClient<S = HttpClient> {
     config: AtlasCLIConfig,
-    http_client: HttpClient,
+    http_client: S,
     auth_layer: AuthenticationLayer,
 }
 
@@ -54,11 +63,7 @@ impl AtlasClient {
     ) -> Result<Self, AtlasClientError> {
         let auth_layer =
             AuthenticationLayer::from_config(&config, profile, secret_store, session_store)?;
-        Ok(Self {
-            config,
-            http_client: http_client(),
-            auth_layer,
-        })
+        Ok(Self::with_service(config, auth_layer, http_client()))
     }
 
     /// Build using a named profile — config and secret store loaded from default paths.
@@ -76,11 +81,34 @@ impl AtlasClient {
     pub fn from_defaults() -> Result<Self, AtlasClientError> {
         Self::with_profile(&ProfileName::default())
     }
+}
+
+impl<S> AtlasClient<S> {
+    /// Build on top of `service`, which sends every HTTP request: the API
+    /// requests and the token requests of `auth_layer`.
+    pub fn with_service(
+        config: AtlasCLIConfig,
+        auth_layer: AuthenticationLayer,
+        service: S,
+    ) -> Self {
+        Self {
+            config,
+            http_client: service,
+            auth_layer,
+        }
+    }
 
     /// Execute an [`Operation`] and return its response.
-    pub async fn execute<O>(&self, op: O) -> Result<O::Response, OperationError>
+    pub async fn execute<O, ResBody>(&self, op: O) -> Result<O::Response, OperationError>
     where
         O: Operation + Send + 'static,
+        S: Service<Request<Full<Bytes>>, Response = Response<ResBody>> + Clone + Send + 'static,
+        S::Future: Send,
+        S::Error: Send,
+        AuthError<S::Error>: Into<BoxError>,
+        ResBody: Body + Send + 'static,
+        ResBody::Data: Send,
+        ResBody::Error: Into<BoxError> + Send + fmt::Debug,
     {
         let svc = ServiceBuilder::new()
             .layer(OperationLayer::new(self.config.base_url()))
@@ -101,5 +129,60 @@ impl AtlasClient {
     /// Returns the underlying config.
     pub fn config(&self) -> &AtlasCLIConfig {
         &self.config
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http::StatusCode;
+
+    use super::*;
+    use crate::atlas::Version;
+    use crate::secrets::ApiKeys;
+    use crate::test_http::{MockHttpService, response};
+
+    struct GetText;
+
+    impl Operation for GetText {
+        type Response = String;
+
+        fn method(&self) -> http::Method {
+            http::Method::GET
+        }
+
+        fn url(&self) -> String {
+            "/api/atlas/v2/text".to_string()
+        }
+
+        fn version(&self) -> Version {
+            Version::Preview
+        }
+
+        fn parse_response(bytes: Bytes) -> Result<String, OperationError> {
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_operation_is_executed_through_the_given_service() {
+        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        // API keys send the request once without credentials: no challenge
+        // comes back, so that answer is the response.
+        let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
+        let client = AtlasClient::with_service(
+            AtlasCLIConfig::default(),
+            AuthenticationLayer::api_keys(keys),
+            server.clone(),
+        );
+
+        let text = client.execute(GetText).await.unwrap();
+
+        assert_eq!(text, "hello");
+        let requests = server.take_captured_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            requests[0].uri,
+            "https://cloud.mongodb.com/api/atlas/v2/text"
+        );
     }
 }

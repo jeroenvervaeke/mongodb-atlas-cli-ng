@@ -29,6 +29,8 @@ Add the following to your `Cargo.toml`:
 mongodb-atlas-cli = "0.4.0"
 ```
 
+The `#[operation]` macro needs the `derive` feature: `mongodb-atlas-cli = { version = "0.4.0", features = ["derive"] }`.
+
 ### Examples
 
 Check out the [`examples/`](examples/) directory for usage examples. You can run them with:
@@ -36,6 +38,8 @@ Check out the [`examples/`](examples/) directory for usage examples. You can run
 ```bash
 cargo run --example print_default_profile
 ```
+
+The examples that define operations need `--features derive`: `cargo run --features derive --example list_clusters`.
 
 ### WebAssembly (WASI 0.3)
 
@@ -72,7 +76,7 @@ cargo build
 ### Running tests
 
 ```bash
-cargo test
+cargo test --features derive
 ```
 
 The tests for `wasm32-wasip3` run in [Wasmtime](https://wasmtime.dev) 52.0.1, which has to be on the `PATH`:
@@ -87,6 +91,8 @@ cargo test --target wasm32-wasip3 --features wasi,derive --lib --test wasi
 ```bash
 cargo run --example print_default_profile
 ```
+
+The examples that define operations need `--features derive`: `cargo run --features derive --example list_clusters`.
 
 ## License
 

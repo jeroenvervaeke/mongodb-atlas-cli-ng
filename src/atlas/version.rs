@@ -5,7 +5,6 @@ use chrono::NaiveDate;
 const PREFIX: &str = "application/vnd.atlas.";
 const PREVIEW_SUFFIX: &str = "preview";
 const UPCOMING_SUFFIX: &str = ".upcoming";
-const DATE_FORMAT: &str = "%Y-%m-%d";
 
 /// A version of the Atlas Admin API, as sent in the `Accept` header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -68,7 +67,8 @@ impl Date {
 
 impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0.format(DATE_FORMAT))
+        // `Date::new` only lets the years in for which this is `YYYY-MM-DD`.
+        self.0.fmt(f)
     }
 }
 

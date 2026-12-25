@@ -4,18 +4,19 @@ use std::{fmt, str::FromStr};
 ///
 /// The derived keychain service name (`atlascli_<profile>`) is fed to
 /// `security -i` on macOS, which splits its input into commands on line
-/// breaks, so those are rejected here instead of deep inside a backend.
+/// breaks, so those are rejected here instead of deep inside a backend, and
+/// a NUL cannot be passed to a process or a keyring API.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProfileName(String);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid profile name {0:?}: must not be empty or contain line breaks")]
+#[error("invalid profile name {0:?}: must not be empty or contain line breaks or NUL characters")]
 pub struct InvalidProfileName(String);
 
 impl ProfileName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidProfileName> {
         let name = name.into();
-        if name.is_empty() || name.contains(['\n', '\r']) {
+        if name.is_empty() || name.contains(['\n', '\r', '\0']) {
             return Err(InvalidProfileName(name));
         }
         Ok(Self(name))
@@ -70,7 +71,8 @@ mod tests {
     #[case("")]
     #[case("a\nb")]
     #[case("a\rb")]
-    fn rejects_empty_and_line_breaks(#[case] name: &str) {
+    #[case("a\0b")]
+    fn rejects_empty_line_breaks_and_nul(#[case] name: &str) {
         assert_eq!(
             ProfileName::new(name),
             Err(InvalidProfileName(name.to_string()))

@@ -64,7 +64,7 @@ impl BaseUrl {
 
     /// The endpoint at `path` under this base URL, as a parsed URL. `path`
     /// starts with `/` and has no query or fragment.
-    pub fn endpoint(&self, path: &str) -> Url {
+    pub(crate) fn endpoint(&self, path: &str) -> Url {
         let mut endpoint = self.parsed.clone();
         let base_path = endpoint.path().trim_end_matches('/');
         endpoint.set_path(&format!("{base_path}{path}"));

@@ -9,7 +9,7 @@
 //! # Usage
 //!
 //! ```sh
-//! cargo run --example list_clusters
+//! cargo run --features derive --example list_clusters
 //! ```
 
 use anyhow::{Context, Result};

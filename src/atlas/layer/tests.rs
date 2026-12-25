@@ -4,7 +4,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::atlas::{ResponseType, Version};
-use crate::client::test_support::{MockHttpService, response};
+use crate::test_http::{MockHttpService, broken_body_service, response};
 
 struct TestOperation {
     response_type: ResponseType,
@@ -228,4 +228,18 @@ async fn error_of_the_inner_service_is_a_service_error() {
         panic!("expected a service error, got {error:?}");
     };
     assert_eq!(source.to_string(), "connection refused");
+}
+
+#[tokio::test]
+async fn a_body_that_cannot_be_read_is_a_body_error() {
+    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+        .layer(broken_body_service())
+        .oneshot(TestOperation::json())
+        .await
+        .unwrap_err();
+
+    let OperationError::Body(source) = error else {
+        panic!("expected a body error, got {error:?}");
+    };
+    assert_eq!(source.to_string(), "connection reset");
 }

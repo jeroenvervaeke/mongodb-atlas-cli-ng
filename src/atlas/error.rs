@@ -4,6 +4,7 @@ use std::fmt;
 
 use http::StatusCode;
 use serde::Deserialize;
+use tower::BoxError;
 
 use crate::base_url::InvalidPath;
 
@@ -31,6 +32,7 @@ impl fmt::Display for AtlasApiError {
     }
 }
 
+/// Why [`AtlasClient::execute`](super::client::AtlasClient::execute) failed.
 #[derive(thiserror::Error, Debug)]
 pub enum OperationError {
     #[error("atlas API error (HTTP {status}): {error}")]
@@ -43,10 +45,10 @@ pub enum OperationError {
     UnexpectedStatus { status: StatusCode, body: String },
 
     #[error("service error: {0}")]
-    Service(Box<dyn std::error::Error + Send + Sync>),
+    Service(BoxError),
 
     #[error("failed to collect response body: {0}")]
-    Body(Box<dyn std::error::Error + Send + Sync>),
+    Body(BoxError),
 
     #[error("response deserialization failed: {0}")]
     Deserialize(#[from] serde_json::Error),

@@ -11,5 +11,7 @@ pub mod secrets;
 // `tempfile` does not build for WASI.
 #[cfg(all(test, not(target_os = "wasi")))]
 mod test_files;
+#[cfg(test)]
+mod test_http;
 mod toml_file;
 mod transport;

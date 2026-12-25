@@ -120,7 +120,7 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
                 AUTH_SERVER_ISSUER,
                 session.auth_server_issuer.clone().map(String::from),
             );
-            set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata);
+            set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata.clone());
 
             Ok(Some(config))
         })?;

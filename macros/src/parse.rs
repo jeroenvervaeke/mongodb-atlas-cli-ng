@@ -432,6 +432,8 @@ mod tests {
     #[case::version_day(r#"method = GET, version = "2024-01-32""#, ITEM, INVALID_VERSION)]
     #[case::version_unpadded(r#"method = GET, version = "2024-1-5""#, ITEM, INVALID_VERSION)]
     #[case::version_case(r#"method = GET, version = "Preview""#, ITEM, INVALID_VERSION)]
+    #[case::version_extra_part(r#"method = GET, version = "2024-08-05-01""#, ITEM, INVALID_VERSION)]
+    #[case::version_signed(r#"method = GET, version = "+024-08-05""#, ITEM, INVALID_VERSION)]
     #[case::method_head(r#"method = HEAD, version = "preview""#, ITEM, INVALID_METHOD)]
     #[case::method_lowercase(r#"method = get, version = "preview""#, ITEM, INVALID_METHOD)]
     #[case::url_not_a_string(

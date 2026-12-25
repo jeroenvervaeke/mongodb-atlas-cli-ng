@@ -7,9 +7,9 @@ use super::*;
 use crate::client::auth_server::DiscoveryError;
 use crate::client::oauth::OAuthError;
 use crate::client::test_support::{
-    API_URL, ISSUER, MockHttpService, TOKEN_ENDPOINT, authorization, call_api, fresh_metadata,
-    issuer, metadata_document, ok_response, response, store_expecting_tokens, stored_tokens,
-    token_endpoint, token_endpoint_response, unauthorized_response,
+    API_URL, ISSUER, TOKEN_ENDPOINT, authorization, call_api, fresh_metadata, issuer,
+    metadata_document, store_expecting_tokens, stored_tokens, token_endpoint,
+    token_endpoint_response,
 };
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::session::MockUserAccountSessionStore;
@@ -18,6 +18,7 @@ use crate::secrets::{
     CachedAccessToken, MockSecretStore, ProfileName, Secret, SecretStoreError, ServiceAccount,
     UnixTimestamp,
 };
+use crate::test_http::{MockHttpService, ok_response, response, unauthorized_response};
 
 fn legacy_layer(secret_store: MockSecretStore) -> AuthenticationLayer {
     AuthenticationLayer::user_account_legacy(
@@ -211,7 +212,10 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
     assert!(
         matches!(
             error,
-            AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError { status: 400, .. })
+            AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError {
+                status: StatusCode::BAD_REQUEST,
+                ..
+            })
         ),
         "{error:?}"
     );
@@ -433,8 +437,26 @@ async fn a_failed_discovery_is_an_error_and_nothing_is_persisted() {
     assert!(
         matches!(
             error,
-            AuthError::AuthServerDiscovery(DiscoveryError::Status(404))
+            AuthError::AuthServerDiscovery(DiscoveryError::Status(StatusCode::NOT_FOUND))
         ),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_discovery_that_gets_no_answer_is_an_inner_error_and_nothing_is_persisted() {
+    // Neither store expects a call.
+    let layer = user_account_layer(
+        expired_session(None),
+        MockSecretStore::new(),
+        MockUserAccountSessionStore::new(),
+    );
+    let mock_svc = MockHttpService::with_results(vec![Err("connection reset")]);
+
+    let error = call_api(&layer, &mock_svc).await.unwrap_err();
+
+    assert!(
+        matches!(error, AuthError::Inner("connection reset")),
         "{error:?}"
     );
 }

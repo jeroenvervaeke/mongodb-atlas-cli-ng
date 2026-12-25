@@ -336,3 +336,41 @@ fn keeps_the_cached_token_of_a_service_account_in_step() {
         "{written}"
     );
 }
+
+#[test]
+fn set_keeps_the_other_properties_of_the_profile() {
+    let file =
+        file_with("[default]\norg_id = 'org'\npublic_api_key = 'old'\nprivate_api_key = 'old'\n");
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .set(&profile_name("default"), api_keys("new", "new"))
+        .unwrap();
+
+    let expected = toml::toml! {
+        [default]
+        org_id = "org"
+        public_api_key = "new"
+        private_api_key = "new"
+    };
+    assert_eq!(content(&file).parse::<Table>().unwrap(), expected);
+}
+
+#[test]
+fn rejects_a_config_file_that_is_not_toml() {
+    let original = "version = ";
+    let file = file_with(original);
+    let mut store = LegacySecretStore::new(file.path().to_path_buf());
+
+    let read = store.get(&profile_name("default"), SecretKind::ApiKeys);
+    let written = store.set(&profile_name("default"), fixture_api_keys());
+
+    assert!(matches!(
+        read,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+    assert!(matches!(
+        written,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+    assert_eq!(original, content(&file));
+}

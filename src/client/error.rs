@@ -31,7 +31,10 @@ use crate::secrets::SecretStoreError;
 ///     AuthError::Inner(e) => {
 ///         // Handle HTTP client errors (timeouts, connection refused, etc.)
 ///     }
-///     AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError { status: 400, .. }) => {
+///     AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError {
+///         status: StatusCode::BAD_REQUEST,
+///         ..
+///     }) => {
 ///         // The refresh token was rejected: log in again.
 ///     }
 ///     _ => { /* ... */ }

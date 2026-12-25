@@ -53,36 +53,39 @@ pub(crate) enum UpdateTomlFileError<E> {
 
 /// Reads the file, lets `change` decide on its new content and writes that,
 /// as one step: no other `update` of the same file runs in between, in this
-/// process or another one.
+/// process or another one. WASI is not guarded: it has no file locks.
 ///
 /// `change` gets `None` when the file does not exist, and returns `None` to
-/// leave the file as it is. A symlink is followed, so a write replaces the
-/// file it points at and not the link.
+/// leave the file as it is. It can run twice, see below. A symlink is
+/// followed, so a write replaces the file it points at and not the link.
 pub(crate) fn update<E>(
     path: &Path,
-    change: impl FnOnce(Option<Table>) -> Result<Option<Table>, E>,
+    mut change: impl FnMut(Option<Table>) -> Result<Option<Table>, E>,
 ) -> Result<(), UpdateTomlFileError<E>> {
     let path = resolve(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))?;
-    let lock = |path: &Path| {
-        lock::exclusive(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))
-    };
 
-    let Some(directory) = missing_directory(&path) else {
-        let _lock = lock(&path)?;
-        let current = read(&path)?;
-        if let Some(changed) = change(current).map_err(UpdateTomlFileError::Change)? {
-            write(&path, &changed)?;
+    if let Some(directory) = missing_directory(&path) {
+        // The lock file lives in the directory, so there is nothing to lock
+        // yet. This first run only tells whether the change writes: one that
+        // does not leaves no directory behind.
+        if change(None).map_err(UpdateTomlFileError::Change)?.is_none() {
+            return Ok(());
         }
-        return Ok(());
-    };
-
-    // The lock file lives in the directory, so there is nothing to lock yet,
-    // and no file to read. A change that writes nothing leaves no directory
-    // behind.
-    if let Some(changed) = change(None).map_err(UpdateTomlFileError::Change)? {
         fs::create_dir_all(directory).map_err(|e| WriteTomlFileError::Write(path.clone(), e))?;
-        let _lock = lock(&path)?;
-        write(&path, &changed)?;
+    }
+    update_locked(&path, change)
+}
+
+/// The update itself. The directory of `path` exists.
+fn update_locked<E>(
+    path: &Path,
+    mut change: impl FnMut(Option<Table>) -> Result<Option<Table>, E>,
+) -> Result<(), UpdateTomlFileError<E>> {
+    let _lock =
+        lock::exclusive(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))?;
+    let current = read(path)?;
+    if let Some(changed) = change(current).map_err(UpdateTomlFileError::Change)? {
+        write(path, &changed)?;
     }
     Ok(())
 }
@@ -129,8 +132,18 @@ pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Ta
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(target) => Ok(target),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(path.to_path_buf()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(dangling_target(path)),
         Err(e) => Err(e),
+    }
+}
+
+/// The target of a symlink to a file that does not exist yet, else `path`
+/// itself.
+fn dangling_target(path: &Path) -> PathBuf {
+    match (fs::read_link(path), path.parent()) {
+        (Ok(target), Some(directory)) => directory.join(target),
+        (Ok(target), None) => target,
+        (Err(_), _) => path.to_path_buf(),
     }
 }
 
@@ -352,6 +365,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "version = 4\n");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_dangling_symlink_creates_its_target() {
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("real.toml");
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+
+        update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4")))).unwrap();
+
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "version = 4\n");
+    }
+
     #[test]
     fn update_writes_what_the_change_returns() {
         let dir = TempDir::new().unwrap();
@@ -467,6 +494,31 @@ mod tests {
         });
 
         assert_eq!(read(&path).unwrap(), Some(table(&format!("n = {WRITERS}"))));
+    }
+
+    #[test]
+    fn concurrent_first_updates_in_a_missing_directory_do_not_lose_a_write() {
+        const WRITERS: usize = 8;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("atlascli").join("config.toml");
+        let start = std::sync::Barrier::new(WRITERS);
+
+        std::thread::scope(|scope| {
+            for writer in 0..WRITERS {
+                let (path, start) = (&path, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    update(path, |current| {
+                        let mut config = current.unwrap_or_default();
+                        config.insert(format!("writer{writer}"), true.into());
+                        Ok::<_, Infallible>(Some(config))
+                    })
+                    .unwrap();
+                });
+            }
+        });
+
+        assert_eq!(read(&path).unwrap().unwrap().len(), WRITERS);
     }
 
     #[rstest::rstest]

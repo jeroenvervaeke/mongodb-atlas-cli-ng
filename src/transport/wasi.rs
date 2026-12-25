@@ -31,15 +31,18 @@ const CONNECT_TIMEOUT: Duration = DIAL_TIMEOUT + TLS_HANDSHAKE_TIMEOUT;
 /// hanging the component forever.
 const RESPONSE_TIMEOUT: Duration = 300 * NANOSECONDS_PER_SECOND;
 
+/// The `wasi:http` client of the host. Public because it is the default
+/// service of `AtlasClient`; the module is private, so it cannot be named.
 #[derive(Clone)]
-pub(crate) struct HttpClient;
+pub struct HttpClient;
 
 pub(crate) fn http_client() -> HttpClient {
     HttpClient
 }
 
+/// Why a request could not be sent through `wasi:http`.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SendError {
+pub enum SendError {
     #[error("the host does not accept request timeouts: {0}")]
     Timeouts(#[from] RequestOptionsError),
 

@@ -22,8 +22,8 @@ pub struct InvalidHttpsUrl(String);
 impl HttpsUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidHttpsUrl> {
         let raw = url.into();
-        // `Url::parse` drops these, and the spelling that was passed in has
-        // to be the URL that was parsed.
+        // `Url::parse` drops or rewrites these, and the spelling that was
+        // passed in has to be the URL that was parsed.
         if raw.bytes().any(|b| b == b' ' || b.is_ascii_control()) {
             return Err(InvalidHttpsUrl(raw));
         }
