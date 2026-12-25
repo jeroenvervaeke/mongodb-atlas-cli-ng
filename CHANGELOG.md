@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2026-12-25
+
+### 🚀 Features
+
+- *(wasi)* Support wasm32-wasip3 behind a `wasi` feature ([#78](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/78))
+- *(config)* [**breaking**] Load config versions 1 and 2 ([#80](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/80))
+
+### ⚙️ Miscellaneous Tasks
+
+- Build and test wasm32-wasip3 ([#83](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/83))
+
 ## [0.4.0] - 2026-11-18
 
 ### 🚀 Features
