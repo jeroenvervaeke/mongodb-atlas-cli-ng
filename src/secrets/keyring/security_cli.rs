@@ -11,107 +11,24 @@
 //! profile (-34018 otherwise) and is invisible to the Go CLI. Tracked as
 //! future work in https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/issues/50.
 
-#[cfg(target_os = "macos")]
-use std::io::Write;
 use std::process::Output;
-#[cfg(target_os = "macos")]
-use std::process::{Command, Stdio};
 
 use crate::secrets::SecretStoreError;
-#[cfg(target_os = "macos")]
-use crate::secrets::keyring::{KeychainService, KeyringBackend};
+use crate::secrets::keyring::{KeychainAccount, KeychainService};
 
+// Only macOS runs `security`. What reads and builds its input and output is
+// plain text handling, compiled wherever its tests run.
+#[cfg(target_os = "macos")]
+mod backend;
 mod encoding;
+#[cfg(target_os = "macos")]
+pub use backend::SecurityCli;
 use encoding::decode_password;
-#[cfg(target_os = "macos")]
-use encoding::encode_password;
 
-#[cfg(target_os = "macos")]
-const SECURITY_BIN: &str = "/usr/bin/security";
 /// The exit code of `security` for errSecItemNotFound.
 const ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
 // Same per-command limit go-keyring enforces for `security -i`; keeps behaviour identical.
 const MAX_COMMAND_LEN: usize = 4096;
-
-/// The login keychain, through `/usr/bin/security`.
-#[cfg(target_os = "macos")]
-pub struct SecurityCli;
-
-#[cfg(target_os = "macos")]
-impl KeyringBackend for SecurityCli {
-    fn is_available(&self, service: &KeychainService, account: &str) -> bool {
-        // A missing item still proves `security` runs and can reach the keychain.
-        self.get(service, account).is_ok()
-    }
-
-    fn get(
-        &self,
-        service: &KeychainService,
-        account: &str,
-    ) -> Result<Option<String>, SecretStoreError> {
-        let output = Command::new(SECURITY_BIN)
-            .args([
-                "find-generic-password",
-                "-s",
-                service.as_str(),
-                "-wa",
-                account,
-            ])
-            .output()
-            .map_err(io_error)?;
-        parse_find_output(&output)
-    }
-
-    fn set(
-        &self,
-        service: &KeychainService,
-        account: &str,
-        value: &str,
-    ) -> Result<(), SecretStoreError> {
-        // Interactive mode keeps the secret out of argv (and thus out of `ps`).
-        let command = build_add_command(service.as_str(), account, &encode_password(value))?;
-        let mut child = Command::new(SECURITY_BIN)
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(io_error)?;
-        let Some(mut stdin) = child.stdin.take() else {
-            return Err(SecretStoreError::KeyStoreUnavailable {
-                reason: format!("{SECURITY_BIN} did not expose a stdin pipe"),
-            });
-        };
-        // Always reap the child, even when the write fails (EPIPE when `security`
-        // exits early): otherwise it lingers as a zombie and its stderr, which is
-        // the only explanation of what went wrong, is lost.
-        let write_result = stdin.write_all(command.as_bytes());
-        drop(stdin);
-        let output = child.wait_with_output().map_err(io_error)?;
-        if !output.status.success() {
-            return Err(unavailable(&output));
-        }
-        write_result.map_err(io_error)
-    }
-
-    fn delete(&self, service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
-        let output = Command::new(SECURITY_BIN)
-            .args([
-                "delete-generic-password",
-                "-s",
-                service.as_str(),
-                "-a",
-                account,
-            ])
-            .output()
-            .map_err(io_error)?;
-        if output.status.success() || is_not_found(&output) {
-            Ok(())
-        } else {
-            Err(unavailable(&output))
-        }
-    }
-}
 
 /// The decoded value of the item `security find-generic-password` printed.
 fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError> {
@@ -132,25 +49,23 @@ fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError
 }
 
 fn build_add_command(
-    service: &str,
-    account: &str,
+    service: &KeychainService,
+    account: KeychainAccount,
     value: &str,
 ) -> Result<String, SecretStoreError> {
     // `security -i` splits its input into commands on line breaks *before*
     // quote parsing, so single-quoting cannot neutralise an embedded newline:
     // it would terminate this command and run the remainder as a new one.
-    if [service, account, value]
-        .iter()
-        .any(|s| contains_line_break(s))
-    {
+    // The service and the account cannot hold one, by their types.
+    if value.contains(['\n', '\r']) {
         return Err(SecretStoreError::InvalidKeyStoreFormat {
-            reason: "service, account and secret must not contain line breaks".to_string(),
+            reason: "a secret must not contain line breaks".to_string(),
         });
     }
     let command = format!(
         "add-generic-password -U -s {} -a {} -w {}\n",
-        quote(service),
-        quote(account),
+        quote(service.as_str()),
+        quote(account.as_str()),
         quote(value)
     );
     if command.len() > MAX_COMMAND_LEN {
@@ -160,10 +75,6 @@ fn build_add_command(
         });
     }
     Ok(command)
-}
-
-fn contains_line_break(s: &str) -> bool {
-    s.contains(['\n', '\r'])
 }
 
 /// Quote a token for `security -i`; mirrors go-keyring's shellescape.Quote.
@@ -192,18 +103,21 @@ fn unavailable(output: &Output) -> SecretStoreError {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn io_error(e: std::io::Error) -> SecretStoreError {
-    SecretStoreError::KeyStoreUnavailable {
-        reason: format!("failed to run {SECURITY_BIN}: {e}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::process::ExitStatus;
 
     use super::*;
+    use crate::secrets::ProfileName;
+
+    fn service(profile: &str) -> KeychainService {
+        KeychainService::for_profile(&ProfileName::new(profile).unwrap())
+    }
+
+    /// The command that stores `value` in an item with short names.
+    fn add_command(value: &str) -> Result<String, SecretStoreError> {
+        build_add_command(&service("s"), KeychainAccount::for_test("a"), value)
+    }
 
     #[cfg(unix)]
     fn exit_status(code: i32) -> ExitStatus {
@@ -282,8 +196,12 @@ mod tests {
 
     #[test]
     fn test_build_add_command_leaves_safe_tokens_unquoted() {
-        let cmd = build_add_command("atlascli_default", "access_token", "go-keyring-base64:YWJj")
-            .unwrap();
+        let cmd = build_add_command(
+            &service("default"),
+            KeychainAccount::for_test("access_token"),
+            "go-keyring-base64:YWJj",
+        )
+        .unwrap();
         assert_eq!(
             cmd,
             "add-generic-password -U -s atlascli_default -a access_token -w go-keyring-base64:YWJj\n"
@@ -292,7 +210,12 @@ mod tests {
 
     #[test]
     fn test_build_add_command_quotes_unsafe_tokens() {
-        let cmd = build_add_command("atlascli_my profile", "it's", "a b").unwrap();
+        let cmd = build_add_command(
+            &service("my profile"),
+            KeychainAccount::for_test("it's"),
+            "a b",
+        )
+        .unwrap();
         assert_eq!(
             cmd,
             "add-generic-password -U -s 'atlascli_my profile' -a 'it'\"'\"'s' -w 'a b'\n"
@@ -302,99 +225,34 @@ mod tests {
     #[test]
     fn test_build_add_command_accepts_command_at_exact_limit() {
         let value = "x".repeat(padding_to_reach(MAX_COMMAND_LEN));
-        let cmd = build_add_command("s", "a", &value).unwrap();
+        let cmd = add_command(&value).unwrap();
         assert_eq!(cmd.len(), MAX_COMMAND_LEN);
     }
 
     #[test]
     fn test_build_add_command_rejects_command_one_byte_over_limit() {
         let value = "x".repeat(padding_to_reach(MAX_COMMAND_LEN) + 1);
-        let err = build_add_command("s", "a", &value).unwrap_err();
+        let err = add_command(&value).unwrap_err();
         assert!(matches!(
             err,
             SecretStoreError::SecretTooLarge { actual, max } if actual == MAX_COMMAND_LEN + 1 && max == MAX_COMMAND_LEN
         ));
     }
 
-    #[test]
-    fn test_build_add_command_rejects_newline_in_service() {
-        let err =
-            build_add_command("atlascli_a\ndelete-generic-password -s x", "a", "v").unwrap_err();
+    #[rstest::rstest]
+    #[case::line_feed("v\ndelete-generic-password -s x")]
+    #[case::carriage_return("v\r")]
+    fn test_build_add_command_rejects_a_line_break_in_the_value(#[case] value: &str) {
+        let err = add_command(value).unwrap_err();
         assert!(
             matches!(err, SecretStoreError::InvalidKeyStoreFormat { reason } if reason.contains("line breaks"))
         );
     }
 
-    #[test]
-    fn test_build_add_command_rejects_carriage_return_in_value() {
-        let err = build_add_command("s", "a", "v\r").unwrap_err();
-        assert!(matches!(
-            err,
-            SecretStoreError::InvalidKeyStoreFormat { .. }
-        ));
-    }
-
-    /// Number of `x` bytes that makes `build_add_command("s", "a", value)` exactly `target` long.
+    /// Number of `x` bytes that makes `add_command(value)` exactly `target` long.
     fn padding_to_reach(target: usize) -> usize {
-        let with_one_byte = build_add_command("s", "a", "x").unwrap().len();
+        let with_one_byte = add_command("x").unwrap().len();
         target - with_one_byte + 1
-    }
-
-    /// Runs against the real login keychain; pins the whole `security` interop
-    /// contract (find/add/update/delete, exit codes, not-found detection).
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn test_round_trip_against_real_keychain() {
-        use crate::secrets::ProfileName;
-        let profile =
-            ProfileName::new(format!("test-security-cli-{}", std::process::id())).unwrap();
-        let service = KeychainService::for_profile(&profile);
-        let account = "smoke";
-        let abc = "abc";
-        let xyz = "xyz";
-
-        let backend = SecurityCli;
-
-        assert_eq!(backend.get(&service, account).unwrap(), None);
-        assert!(backend.is_available(&service, account));
-
-        backend.set(&service, account, abc).unwrap();
-        assert_eq!(
-            backend.get(&service, account).unwrap(),
-            Some(abc.to_string())
-        );
-
-        // `-U` must update in place rather than fail on the existing item.
-        backend.set(&service, account, xyz).unwrap();
-        assert_eq!(
-            backend.get(&service, account).unwrap(),
-            Some(xyz.to_string())
-        );
-
-        backend.delete(&service, account).unwrap();
-        assert_eq!(backend.get(&service, account).unwrap(), None);
-        backend.delete(&service, account).unwrap();
-    }
-
-    /// `set` relies on `security -i` exiting non-zero when a command fails.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn test_interactive_mode_propagates_command_failure() {
-        let mut child = Command::new(SECURITY_BIN)
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin
-            .write_all(b"delete-generic-password -s atlascli_test-missing -a nope\n")
-            .unwrap();
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
-        assert!(!output.status.success());
-        assert!(is_not_found(&output));
     }
 
     #[test]
@@ -408,17 +266,14 @@ mod tests {
         assert_eq!(quote(safe), safe);
     }
 
-    #[test]
-    fn test_quote_wraps_unsafe_characters() {
-        for (input, expected) in [
-            ("my profile", "'my profile'"),
-            ("!lead", "'!lead'"),
-            ("trail!", "'trail!'"),
-            ("a\nb", "'a\nb'"),
-            ("é", "'é'"),
-        ] {
-            assert_eq!(quote(input), expected, "input: {input:?}");
-        }
+    #[rstest::rstest]
+    #[case("my profile", "'my profile'")]
+    #[case("!lead", "'!lead'")]
+    #[case("trail!", "'trail!'")]
+    #[case("a\nb", "'a\nb'")]
+    #[case("é", "'é'")]
+    fn test_quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
+        assert_eq!(quote(input), expected);
     }
 
     #[test]

@@ -1,5 +1,4 @@
 use std::fmt;
-use std::str::FromStr;
 
 use chrono::NaiveDate;
 
@@ -26,36 +25,6 @@ impl Version {
 
     pub fn upcoming(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
         Date::new(year, month, day).map(Self::Upcoming)
-    }
-}
-
-#[derive(thiserror::Error, Debug, PartialEq, Eq)]
-pub enum VersionError {
-    #[error("missing prefix")]
-    MissingPrefix,
-
-    #[error(transparent)]
-    InvalidDate(#[from] DateError),
-}
-
-impl FromStr for Version {
-    type Err = VersionError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        // What is left is YYYY-MM-DD, preview or YYYY-MM-DD.upcoming.
-        let value = value
-            .strip_prefix(PREFIX)
-            .ok_or(VersionError::MissingPrefix)?;
-
-        if value == PREVIEW_SUFFIX {
-            return Ok(Version::Preview);
-        }
-
-        if let Some(date) = value.strip_suffix(UPCOMING_SUFFIX) {
-            return Ok(Version::Upcoming(date.parse()?));
-        }
-
-        Ok(Version::Date(value.parse()?))
     }
 }
 
@@ -97,41 +66,6 @@ impl Date {
     }
 }
 
-#[derive(thiserror::Error, Debug, PartialEq, Eq)]
-pub enum DateError {
-    #[error("invalid date format, expected YYYY-MM-DD")]
-    InvalidDateFormat,
-}
-
-impl FromStr for Date {
-    type Err = DateError;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        // Split by hand: chrono also takes a sign, whitespace and a month or
-        // day of one digit.
-        let mut parts = value.split('-');
-        let (Some(year), Some(month), Some(day), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(DateError::InvalidDateFormat);
-        };
-
-        let year = digits(year, 4).and_then(|year| i32::try_from(year).ok());
-        match (year, digits(month, 2), digits(day, 2)) {
-            (Some(year), Some(month), Some(day)) => {
-                Self::new(year, month, day).map_err(|_| DateError::InvalidDateFormat)
-            }
-            _ => Err(DateError::InvalidDateFormat),
-        }
-    }
-}
-
-/// The number that `part` spells with exactly `len` ASCII digits.
-fn digits(part: &str, len: usize) -> Option<u32> {
-    let is_digits = part.len() == len && part.bytes().all(|byte| byte.is_ascii_digit());
-    is_digits.then(|| part.parse().ok()).flatten()
-}
-
 impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0.format(DATE_FORMAT))
@@ -157,30 +91,8 @@ mod tests {
         "application/vnd.atlas.9999-12-31.upcoming",
         Version::upcoming(9999, 12, 31).unwrap()
     )]
-    fn parses_and_displays_as_the_same_text(#[case] text: &str, #[case] version: Version) {
-        assert_eq!(text.parse::<Version>(), Ok(version));
+    fn displays_as_the_value_of_the_accept_header(#[case] text: &str, #[case] version: Version) {
         assert_eq!(version.to_string(), text);
-    }
-
-    #[rstest]
-    #[case("", VersionError::MissingPrefix)]
-    #[case("2024-01-15", VersionError::MissingPrefix)]
-    #[case("application/json", VersionError::MissingPrefix)]
-    #[case("application/vnd.atlas.", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.not-a-date", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024-01", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024-1-5", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.+2024-1-5", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024- 1- 5", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas. 2024-1-15", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas. 024-01-05", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024-13-45", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2023-02-29", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024-01-15-01", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas.2024-01-15.preview", DateError::InvalidDateFormat.into())]
-    #[case("application/vnd.atlas..upcoming", DateError::InvalidDateFormat.into())]
-    fn rejects(#[case] text: &str, #[case] expected: VersionError) {
-        assert_eq!(text.parse::<Version>(), Err(expected));
     }
 
     #[rstest]

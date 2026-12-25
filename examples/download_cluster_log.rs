@@ -40,6 +40,19 @@ enum LogName {
     MongosAuditLog,
 }
 
+impl LogName {
+    /// The name of the log in the URL of the API. Spelled out here: the API
+    /// decides it, not how clap names the variants on the command line.
+    fn api_name(&self) -> &'static str {
+        match self {
+            LogName::Mongodb => "mongodb",
+            LogName::Mongos => "mongos",
+            LogName::MongodbAuditLog => "mongodb-audit-log",
+            LogName::MongosAuditLog => "mongos-audit-log",
+        }
+    }
+}
+
 #[derive(Parser, Debug)]
 #[command(about = "Download a compressed log file from an Atlas cluster host")]
 struct Args {
@@ -76,12 +89,7 @@ async fn main() -> Result<()> {
             PathParameter::new(project_id.to_string())?
         }
     };
-    // The names clap accepts on the command line are the names of the API.
-    let log_name = args
-        .log_name
-        .to_possible_value()
-        .context("every log name is a possible value")?;
-    let log_name = log_name.get_name();
+    let log_name = args.log_name.api_name();
 
     let op = DownloadGroupClusterLogOperation::builder()
         .url_parameters(

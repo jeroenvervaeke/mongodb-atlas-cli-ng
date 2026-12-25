@@ -17,14 +17,14 @@ use keyring::Entry;
 
 use crate::secrets::{
     SecretStoreError,
-    keyring::{KeychainService, KeyringBackend},
+    keyring::{KeychainAccount, KeychainService, KeyringBackend},
 };
 
 /// The keyring of the OS, through the `keyring` crate.
 pub struct KeyringCrate;
 
 impl KeyringBackend for KeyringCrate {
-    fn is_available(&self, service: &KeychainService, account: &str) -> bool {
+    fn is_available(&self, service: &KeychainService, account: KeychainAccount) -> bool {
         let Ok(entry) = entry(service, account) else {
             return false;
         };
@@ -34,7 +34,7 @@ impl KeyringBackend for KeyringCrate {
     fn get(
         &self,
         service: &KeychainService,
-        account: &str,
+        account: KeychainAccount,
     ) -> Result<Option<String>, SecretStoreError> {
         match entry(service, account)?.get_secret() {
             Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|e| {
@@ -50,7 +50,7 @@ impl KeyringBackend for KeyringCrate {
     fn set(
         &self,
         service: &KeychainService,
-        account: &str,
+        account: KeychainAccount,
         value: &str,
     ) -> Result<(), SecretStoreError> {
         entry(service, account)?
@@ -58,13 +58,17 @@ impl KeyringBackend for KeyringCrate {
             .map_err(backend_error)
     }
 
-    fn delete(&self, service: &KeychainService, account: &str) -> Result<(), SecretStoreError> {
+    fn delete(
+        &self,
+        service: &KeychainService,
+        account: KeychainAccount,
+    ) -> Result<(), SecretStoreError> {
         delete_entry(&entry(service, account)?)?;
         // Releases before the go-keyring naming fix stored Windows credentials under
         // keyring-rs's default `<account>.<service>` target. Drop those too so
         // `logout` doesn't leave live keys behind in Credential Manager.
         #[cfg(windows)]
-        delete_entry(&Entry::new(service.as_str(), account).map_err(invalid_entry)?)?;
+        delete_entry(&Entry::new(service.as_str(), account.as_str()).map_err(invalid_entry)?)?;
         Ok(())
     }
 }
@@ -76,8 +80,9 @@ fn delete_entry(entry: &Entry) -> Result<(), SecretStoreError> {
     }
 }
 
-fn entry(service: &KeychainService, account: &str) -> Result<Entry, SecretStoreError> {
+fn entry(service: &KeychainService, account: KeychainAccount) -> Result<Entry, SecretStoreError> {
     let service = service.as_str();
+    let account = account.as_str();
     // keyring-rs defaults to `<account>.<service>`; go-keyring uses `<service>:<account>`.
     #[cfg(windows)]
     let entry = Entry::new_with_target(&windows_target_name(service, account), service, account);

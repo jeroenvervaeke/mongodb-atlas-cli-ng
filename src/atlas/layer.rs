@@ -112,7 +112,7 @@ fn http_request<O: Operation>(
 
     let mut builder = Request::builder()
         .method(op.method())
-        .uri(base_url.join(&op.url()))
+        .uri(base_url.join(&op.url())?)
         .header(
             http::header::ACCEPT,
             format!("{version}+{}", op.response_type()),

@@ -5,6 +5,8 @@ use std::fmt;
 use http::StatusCode;
 use serde::Deserialize;
 
+use crate::base_url::InvalidPath;
+
 /// Error body returned by the Atlas Admin API on non-2xx responses.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,6 +53,9 @@ pub enum OperationError {
 
     #[error("request body serialization failed: {0}")]
     SerializeBody(serde_json::Error),
+
+    #[error("invalid URL of the operation: {0}")]
+    InvalidUrl(#[from] InvalidPath),
 
     #[error("failed to build HTTP request: {0}")]
     BuildRequest(http::Error),

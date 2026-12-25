@@ -31,8 +31,9 @@ pub enum ReadConfigFileError {
     #[error("Failed to read config file {0}: {1}")]
     ReadFile(PathBuf, std::io::Error),
 
+    /// The source is boxed: the TOML crate stays out of the public API.
     #[error("Failed to parse config file: {0}")]
-    InvalidToml(toml::de::Error),
+    InvalidToml(#[source] Box<dyn std::error::Error + Send + Sync>),
 
     #[error(transparent)]
     InvalidVersion(#[from] InvalidConfigVersion),
@@ -42,7 +43,7 @@ impl From<ReadTomlFileError> for ReadConfigFileError {
     fn from(error: ReadTomlFileError) -> Self {
         match error {
             ReadTomlFileError::Read(path, e) => ReadConfigFileError::ReadFile(path, e),
-            ReadTomlFileError::Parse(_, e) => ReadConfigFileError::InvalidToml(e),
+            ReadTomlFileError::Parse(_, e) => ReadConfigFileError::InvalidToml(e.into()),
         }
     }
 }
@@ -59,7 +60,7 @@ impl ConfigFile {
         Ok(Self::from_root(root)?)
     }
 
-    fn from_root(root: Table) -> Result<Self, InvalidConfigVersion> {
+    pub(super) fn from_root(root: Table) -> Result<Self, InvalidConfigVersion> {
         let version = ConfigVersion::from_property(root.get(VERSION))?;
         Ok(Self { version, root })
     }
@@ -198,6 +199,22 @@ mod tests {
             file.profile(&ProfileName::default()).unwrap_err(),
             ProfileNotATable("default".to_string())
         );
+    }
+
+    /// The Go Atlas CLI leaves an empty table where it moved a secret to the
+    /// keyring, and such a key can also be a property of the config.
+    #[test]
+    fn a_property_that_is_not_a_scalar_is_left_out() {
+        let file =
+            parse("[default]\norg_id = 'a'\ntags = ['x']\nsince = 2024-01-01\n[default.client_id]");
+
+        let properties = file
+            .profile(&ProfileName::default())
+            .unwrap()
+            .collect()
+            .unwrap();
+
+        assert_eq!(properties.keys().collect::<Vec<_>>(), ["org_id"]);
     }
 
     #[test]

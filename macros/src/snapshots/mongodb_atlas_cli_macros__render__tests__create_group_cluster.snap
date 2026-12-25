@@ -3,9 +3,9 @@ source: macros/src/render.rs
 expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
 ---
 mod __generated {
-    #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::serde::Serialize)]
     #[serde(crate = "::mongodb_atlas_cli::atlas::__private::serde")]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     struct CreateGroupClusterRequest {}
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]

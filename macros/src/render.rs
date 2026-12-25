@@ -11,18 +11,6 @@ fn private() -> TokenStream {
     quote! { ::mongodb_atlas_cli::atlas::__private }
 }
 
-fn strip_consumed_attrs(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
-    attrs
-        .iter()
-        .filter(|a| {
-            !(a.path().is_ident("operation")
-                || a.path().is_ident("url")
-                || a.path().is_ident("response"))
-        })
-        .cloned()
-        .collect()
-}
-
 /// A constant, so an impossible date such as February 30 fails to compile.
 fn version_to_tokens(v: &VersionKind) -> TokenStream {
     let private = private();
@@ -42,7 +30,8 @@ fn version_to_tokens(v: &VersionKind) -> TokenStream {
     }
 }
 
-/// Extract `#[derive(...)]` attributes from the original struct to forward onto generated types.
+/// Extract `#[derive(...)]` attributes from the original struct to forward onto the generated
+/// operation struct.
 /// Falls back to `#[derive(Debug)]` when the original has no derives.
 fn extract_derive_attrs(attrs: &[syn::Attribute]) -> TokenStream {
     let derives: Vec<_> = attrs
@@ -236,17 +225,23 @@ fn emit_operation_impl(code: &ParsedInput) -> TokenStream {
 /// The original struct without the attributes the macro consumed.
 fn emit_original_struct(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
     let mut item = original.clone();
-    item.attrs = strip_consumed_attrs(&original.attrs);
+    item.attrs.retain(|attr| {
+        !["operation", "url", "response"]
+            .iter()
+            .any(|consumed| attr.path().is_ident(consumed))
+    });
 
     if code.body.is_some() {
         // Body structs are serialized and sent as JSON; inject Serialize automatically
-        // so users don't have to add it manually.
+        // so users don't have to add it manually. The derive goes first: a
+        // `#[serde(...)]` of the user is only valid after it.
         let private = private();
-        item.attrs
-            .push(syn::parse_quote!(#[derive(#private::serde::Serialize)]));
-        item.attrs.push(
+        item.attrs.insert(
+            0,
             syn::parse_quote!(#[serde(crate = "::mongodb_atlas_cli::atlas::__private::serde")]),
         );
+        item.attrs
+            .insert(0, syn::parse_quote!(#[derive(#private::serde::Serialize)]));
     } else {
         // For GET/DELETE there is no body field referencing this struct, so inject
         // #[allow(dead_code)] into the generated output so the user can still

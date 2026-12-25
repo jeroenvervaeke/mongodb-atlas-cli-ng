@@ -47,11 +47,11 @@ mod digest;
 pub mod error;
 pub mod oauth;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
-pub use auth::{Authentication, AuthenticationLayer, TokenPersistence};
+pub use auth::{Authentication, AuthenticationLayer, FromConfigError, TokenPersistence};
 pub use auth_server::DiscoveryError;
 pub use cached_token::CachedToken;
 pub use digest::DigestError;
-pub use error::{AuthError, FromConfigError};
+pub use error::AuthError;
 pub use oauth::{OAuthError, OAuthTokenResponse};

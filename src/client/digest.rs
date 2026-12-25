@@ -200,6 +200,23 @@ mod tests {
         assert!(matches!(result, Err(DigestError::InvalidChallenge(_))));
     }
 
+    /// A header value may hold bytes that are not UTF-8.
+    #[test]
+    fn a_digest_challenge_that_is_not_text_is_an_error() {
+        let response = Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .header(
+                WWW_AUTHENTICATE,
+                http::HeaderValue::from_bytes(b"Digest realm=\"\xff\"").unwrap(),
+            )
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+
+        let result = extract_digest_challenge(&response);
+
+        assert!(matches!(result, Err(DigestError::InvalidChallengeText(_))));
+    }
+
     #[test]
     fn the_authorization_header_answers_the_challenge_with_the_api_keys() {
         let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();

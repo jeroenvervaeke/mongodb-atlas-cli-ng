@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
-use http::header::{AUTHORIZATION, CONTENT_TYPE, InvalidHeaderValue};
+use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
@@ -76,10 +76,6 @@ pub enum OAuthError {
     /// refresh token is no longer valid.
     #[error("token endpoint returned an error (HTTP {status}): {body}")]
     TokenEndpointError { status: u16, body: String },
-
-    /// The access token cannot be sent in an `Authorization` header.
-    #[error("access token contains characters that are invalid in a header: {0}")]
-    InvalidAccessToken(#[source] InvalidHeaderValue),
 }
 
 /// A request for a token. No `Debug`: the form and the header hold
@@ -160,20 +156,21 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::convert::Infallible;
 
     use http::{Method, StatusCode};
     use http_body_util::Full;
     use rstest::rstest;
 
     use super::*;
-    use crate::client::test_support::{MockHttpService, TOKEN_ENDPOINT, response, token_endpoint};
+    use crate::client::test_support::{
+        MockHttpService, TOKEN_ENDPOINT, TransportError, response, token_endpoint,
+    };
 
     async fn acquire_with(
         request: TokenRequest,
         answer: Response<Full<Bytes>>,
     ) -> (
-        Result<OAuthTokenResponse, AcquireTokenError<Infallible>>,
+        Result<OAuthTokenResponse, AcquireTokenError<TransportError>>,
         MockHttpService,
     ) {
         let mut service = MockHttpService::new(vec![answer]);

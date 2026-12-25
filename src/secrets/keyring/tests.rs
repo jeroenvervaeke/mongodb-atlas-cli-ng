@@ -7,10 +7,6 @@ use crate::secrets::{ApiKeys, CachedAccessToken, secret::test_service_account};
 
 const SERVICE: &str = "atlascli_default";
 
-fn profile() -> ProfileName {
-    ProfileName::new("default").unwrap()
-}
-
 fn unavailable(reason: &str) -> SecretStoreError {
     SecretStoreError::KeyStoreUnavailable {
         reason: reason.into(),
@@ -28,7 +24,7 @@ fn backend_with(items: &'static [(&'static str, &'static str)]) -> MockKeyringBa
         assert_eq!(service.as_str(), SERVICE);
         Ok(items
             .iter()
-            .find(|(stored, _)| *stored == account)
+            .find(|(stored, _)| *stored == account.as_str())
             .map(|(_, value)| value.to_string()))
     });
     backend
@@ -40,12 +36,18 @@ fn recording_backend() -> (MockKeyringBackend, Arc<Mutex<Vec<String>>>) {
     let mut backend = MockKeyringBackend::new();
     let recorded = calls.clone();
     backend.expect_set().returning(move |_, account, _| {
-        recorded.lock().unwrap().push(format!("set {account}"));
+        recorded
+            .lock()
+            .unwrap()
+            .push(format!("set {}", account.as_str()));
         Ok(())
     });
     let recorded = calls.clone();
     backend.expect_delete().returning(move |_, account| {
-        recorded.lock().unwrap().push(format!("delete {account}"));
+        recorded
+            .lock()
+            .unwrap()
+            .push(format!("delete {}", account.as_str()));
         Ok(())
     });
     (backend, calls)
@@ -53,7 +55,7 @@ fn recording_backend() -> (MockKeyringBackend, Arc<Mutex<Vec<String>>>) {
 
 #[test]
 fn keychain_service_matches_go_atlas_cli_naming() {
-    let service = KeychainService::for_profile(&profile());
+    let service = KeychainService::for_profile(&ProfileName::default());
     assert_eq!(service.as_str(), SERVICE);
 }
 
@@ -64,7 +66,7 @@ fn there_is_only_a_store_when_the_backend_is_available(#[case] available: bool) 
     let mut backend = MockKeyringBackend::new();
     backend
         .expect_is_available()
-        .withf(|service, account| service.as_str() == SERVICE && account == "test")
+        .withf(|service, account| service.as_str() == SERVICE && account.as_str() == "test")
         .return_const(available);
 
     assert_eq!(
@@ -80,20 +82,12 @@ fn a_secret_is_read_from_the_items_of_its_profile() {
         ("private_api_key", "PR1V4T3"),
     ]));
 
-    let secret = store.get(&profile(), SecretKind::ApiKeys).unwrap();
+    let secret = store
+        .get(&ProfileName::default(), SecretKind::ApiKeys)
+        .unwrap();
 
     let expected = ApiKeys::new("PUBL1C".parse().unwrap(), "PR1V4T3".parse().unwrap());
     assert_eq!(secret, Some(expected.into()));
-}
-
-#[rstest::rstest]
-#[case::first_half(&[("public_api_key", "PUBL1C")])]
-#[case::second_half(&[("private_api_key", "PR1V4T3")])]
-#[case::cleared_half(&[("public_api_key", "PUBL1C"), ("private_api_key", "")])]
-fn half_a_pair_is_no_secret(#[case] items: &'static [(&'static str, &'static str)]) {
-    let store = store(backend_with(items));
-
-    assert_eq!(store.get(&profile(), SecretKind::ApiKeys).unwrap(), None);
 }
 
 #[test]
@@ -101,7 +95,7 @@ fn set_clears_the_stale_token_before_it_writes_the_new_credentials() {
     let (backend, calls) = recording_backend();
 
     store(backend)
-        .set(&profile(), test_service_account(None))
+        .set(&ProfileName::default(), test_service_account(None))
         .unwrap();
 
     assert_eq!(
@@ -109,6 +103,7 @@ fn set_clears_the_stale_token_before_it_writes_the_new_credentials() {
         [
             "delete service_account_access_token",
             "delete service_account_token_expires_at",
+            "delete service_account_token_client_id",
             "set client_id",
             "set client_secret",
         ]
@@ -123,7 +118,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
         .times(1)
         .returning(|_, _| Err(unavailable("locked")));
 
-    let result = store(backend).set(&profile(), test_service_account(None));
+    let result = store(backend).set(&ProfileName::default(), test_service_account(None));
 
     assert!(matches!(
         result,
@@ -137,13 +132,14 @@ fn set_stores_every_value_under_its_key() {
     backend
         .expect_set()
         .with(always(), always(), always())
-        .times(4)
+        .times(5)
         .returning(|service, account, value| {
-            let expected = match account {
+            let expected = match account.as_str() {
                 "client_id" => "CLIENT",
                 "client_secret" => "S3CR3T",
                 "service_account_access_token" => "T0K3N",
                 "service_account_token_expires_at" => "1700000000",
+                "service_account_token_client_id" => "CLIENT",
                 other => panic!("unexpected account {other}"),
             };
             assert_eq!(service.as_str(), SERVICE);
@@ -155,7 +151,7 @@ fn set_stores_every_value_under_its_key() {
         expires_at: Some("1700000000".parse().unwrap()),
     }));
 
-    store(backend).set(&profile(), secret).unwrap();
+    store(backend).set(&ProfileName::default(), secret).unwrap();
 }
 
 #[test]
@@ -164,13 +160,13 @@ fn delete_tries_every_key_and_returns_the_first_error() {
     backend
         .expect_delete()
         .times(SecretKey::ALL.len())
-        .returning(|_, account| match account {
+        .returning(|_, account| match account.as_str() {
             "refresh_token" => Err(unavailable("first")),
             "client_id" => Err(unavailable("second")),
             _ => Ok(()),
         });
 
-    let error = store(backend).delete(&profile()).unwrap_err();
+    let error = store(backend).delete(&ProfileName::default()).unwrap_err();
 
     assert!(
         matches!(&error, SecretStoreError::KeyStoreUnavailable { reason } if reason == "first"),

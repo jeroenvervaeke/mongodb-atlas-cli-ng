@@ -6,6 +6,7 @@
 
 use std::{fmt, str::FromStr};
 
+use http::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Deserializer, de};
 
@@ -92,9 +93,6 @@ macro_rules! credential {
 }
 
 credential!(secret
-    /// An OAuth2 access token, sent as a Bearer token.
-    AccessToken);
-credential!(secret
     /// An OAuth2 refresh token of a user account login.
     RefreshToken);
 credential!(secret
@@ -111,6 +109,73 @@ credential!(public
     /// for a user account login.
     ClientId);
 
+/// An OAuth2 access token, sent as a Bearer token.
+///
+/// It is not empty and fits in an `Authorization` header, so a token that
+/// could never be sent is refused where it is read: from the secret store or
+/// from the token endpoint.
+#[derive(Debug, Clone)]
+pub struct AccessToken {
+    token: SecretString,
+    /// `Bearer <token>`, marked sensitive so that it stays out of logs.
+    bearer: HeaderValue,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum InvalidAccessToken {
+    #[error(transparent)]
+    Empty(#[from] EmptyCredential),
+
+    #[error("AccessToken must only contain characters that are valid in a header")]
+    NotAHeaderValue,
+}
+
+impl AccessToken {
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidAccessToken> {
+        let value = non_empty(value.into(), "AccessToken")?;
+        let mut bearer = HeaderValue::from_str(&format!("Bearer {value}"))
+            .map_err(|_| InvalidAccessToken::NotAHeaderValue)?;
+        bearer.set_sensitive(true);
+
+        Ok(Self {
+            token: value.into(),
+            bearer,
+        })
+    }
+
+    /// The value itself. Only for sending or storing it, never for logging.
+    pub fn expose(&self) -> &str {
+        self.token.expose_secret()
+    }
+
+    /// The value of the `Authorization` header that sends this token.
+    pub fn bearer(&self) -> &HeaderValue {
+        &self.bearer
+    }
+}
+
+impl PartialEq for AccessToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.expose() == other.expose()
+    }
+}
+
+impl Eq for AccessToken {}
+
+impl FromStr for AccessToken {
+    type Err = InvalidAccessToken;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::new(value)
+    }
+}
+
+impl<'de> Deserialize<'de> for AccessToken {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(deserializer)?).map_err(de::Error::custom)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -120,16 +185,20 @@ mod tests {
     /// `Ok` with the value read back, or the error message.
     type Parsed = Result<String, String>;
 
-    fn parsed<T: FromStr<Err = EmptyCredential>>(value: &str, expose: fn(&T) -> &str) -> Parsed {
+    fn parsed<T>(value: &str, expose: fn(&T) -> &str) -> Parsed
+    where
+        T: FromStr,
+        T::Err: fmt::Display,
+    {
         value
             .parse::<T>()
             .map(|parsed| expose(&parsed).to_string())
             .map_err(|e| e.to_string())
     }
 
-    fn parse_all(value: &str) -> [Parsed; 6] {
+    /// Every credential whose only rule is that it is not empty.
+    fn parse_all(value: &str) -> [Parsed; 5] {
         [
-            parsed(value, AccessToken::expose),
             parsed(value, RefreshToken::expose),
             parsed(value, PrivateApiKey::expose),
             parsed(value, ClientSecret::expose),
@@ -151,7 +220,6 @@ mod tests {
     #[test]
     fn every_credential_rejects_an_empty_value() {
         let names = [
-            "AccessToken",
             "RefreshToken",
             "PrivateApiKey",
             "ClientSecret",
@@ -161,6 +229,42 @@ mod tests {
         for (parsed, name) in parse_all("").into_iter().zip(names) {
             assert_eq!(parsed, Err(format!("{name} must not be empty")));
         }
+    }
+
+    #[rstest]
+    #[case("T0K3N")]
+    #[case("eyJhbGciOi.J9-_~+/=")]
+    #[case("with space")]
+    fn an_access_token_accepts_what_fits_in_a_header(#[case] value: &str) {
+        let token = AccessToken::new(value).unwrap();
+
+        assert_eq!(token.expose(), value);
+        assert_eq!(
+            token.bearer().as_bytes(),
+            format!("Bearer {value}").as_bytes()
+        );
+    }
+
+    #[rstest]
+    #[case("", "AccessToken must not be empty")]
+    #[case(
+        "token\n",
+        "AccessToken must only contain characters that are valid in a header"
+    )]
+    #[case(
+        "tokén",
+        "AccessToken must only contain characters that are valid in a header"
+    )]
+    fn an_access_token_rejects_what_cannot_be_sent(#[case] value: &str, #[case] expected: &str) {
+        assert_eq!(
+            parsed(value, AccessToken::expose),
+            Err(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn the_bearer_header_of_an_access_token_is_sensitive() {
+        assert!(AccessToken::new("T0K3N").unwrap().bearer().is_sensitive());
     }
 
     #[test]

@@ -219,11 +219,15 @@ fn parse_operation_args(attr: proc_macro2::TokenStream) -> syn::Result<(Method, 
     let mut version = None;
     let parser = syn::meta::parser(|meta| {
         if meta.path.is_ident("method") {
-            method = Some(Method::parse(&meta.value()?.parse()?)?);
-            Ok(())
+            match method.replace(Method::parse(&meta.value()?.parse()?)?) {
+                Some(_) => Err(meta.error("duplicate method")),
+                None => Ok(()),
+            }
         } else if meta.path.is_ident("version") {
-            version = Some(parse_version(&meta.value()?.parse()?)?);
-            Ok(())
+            match version.replace(parse_version(&meta.value()?.parse()?)?) {
+                Some(_) => Err(meta.error("duplicate version")),
+                None => Ok(()),
+            }
         } else {
             Err(meta.error("unknown operation attribute"))
         }
@@ -412,6 +416,16 @@ mod tests {
     #[case::version_not_a_string("method = GET, version = 1", ITEM, "expected string literal")]
     #[case::missing_method(r#"version = "preview""#, ITEM, "missing method = ... in #[operation]")]
     #[case::missing_version("method = GET", ITEM, "missing version = \"...\" in #[operation]")]
+    #[case::method_twice(
+        r#"method = GET, method = DELETE, version = "preview""#,
+        ITEM,
+        "duplicate method"
+    )]
+    #[case::version_twice(
+        r#"method = GET, version = "2024-08-05", version = "preview""#,
+        ITEM,
+        "duplicate version"
+    )]
     #[case::version_short(r#"method = GET, version = "2024-8""#, ITEM, INVALID_VERSION)]
     #[case::version_text(r#"method = GET, version = "nonsense""#, ITEM, INVALID_VERSION)]
     #[case::version_month(r#"method = GET, version = "2024-13-01""#, ITEM, INVALID_VERSION)]

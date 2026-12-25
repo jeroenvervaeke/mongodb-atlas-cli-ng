@@ -1,12 +1,10 @@
-use std::future::{Ready, ready};
-use std::sync::{Arc, Mutex};
-
 use http::Method;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use tower::ServiceExt;
 
 use super::*;
 use crate::atlas::{ResponseType, Version};
+use crate::client::test_support::{MockHttpService, response};
 
 struct TestOperation {
     response_type: ResponseType,
@@ -101,6 +99,36 @@ fn request_has_a_content_type_only_with_a_body(
 }
 
 #[test]
+fn request_fails_when_the_path_of_the_operation_has_no_leading_slash() {
+    struct WithoutSlash;
+
+    impl Operation for WithoutSlash {
+        type Response = ();
+
+        fn method(&self) -> Method {
+            Method::GET
+        }
+
+        fn url(&self) -> String {
+            ".evil.example/x".to_string()
+        }
+
+        fn version(&self) -> Version {
+            Version::Preview
+        }
+
+        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+
+    let base_url = BaseUrl::new("https://example.com").unwrap();
+    let error = http_request(&base_url, &WithoutSlash).unwrap_err();
+
+    assert!(matches!(error, OperationError::InvalidUrl(_)));
+}
+
+#[test]
 fn request_fails_when_the_body_cannot_be_serialized() {
     struct Unserializable;
 
@@ -159,77 +187,42 @@ fn error_status_with_another_body_is_an_unexpected_status(#[case] proxy_body: &s
     assert_eq!(body, proxy_body);
 }
 
-/// Answers every request with a fixed result and records what it was sent.
-#[derive(Clone)]
-struct StubService {
-    result: Result<(StatusCode, &'static str), &'static str>,
-    requests: Arc<Mutex<Vec<Request<Full<Bytes>>>>>,
-}
-
-impl StubService {
-    fn new(result: Result<(StatusCode, &'static str), &'static str>) -> Self {
-        Self {
-            result,
-            requests: Arc::default(),
-        }
-    }
-}
-
-impl Service<Request<Full<Bytes>>> for StubService {
-    type Response = Response<Full<Bytes>>;
-    type Error = &'static str;
-    type Future = Ready<Result<Self::Response, Self::Error>>;
-
-    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn call(&mut self, request: Request<Full<Bytes>>) -> Self::Future {
-        self.requests.lock().unwrap().push(request);
-        ready(self.result.map(|(status, body)| {
-            let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
-            *response.status_mut() = status;
-            response
-        }))
-    }
-}
-
-async fn execute(stub: &StubService) -> Result<String, OperationError> {
+async fn execute(server: &MockHttpService) -> Result<String, OperationError> {
     OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
-        .layer(stub.clone())
+        .layer(server.clone())
         .oneshot(TestOperation::json())
         .await
 }
 
 #[tokio::test]
 async fn success_is_the_parsed_response_of_one_request() {
-    let stub = StubService::new(Ok((StatusCode::OK, "hello")));
+    let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
 
-    let response = execute(&stub).await.unwrap();
+    let parsed = execute(&server).await.unwrap();
 
-    assert_eq!(response, "hello");
-    let requests = stub.requests.lock().unwrap();
+    assert_eq!(parsed, "hello");
+    let requests = server.take_captured_requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(
-        requests[0].uri(),
+        requests[0].uri,
         "https://example.com/api/atlas/v2/groups/g1?pretty=true"
     );
 }
 
 #[tokio::test]
 async fn error_status_is_not_parsed_as_a_response() {
-    let stub = StubService::new(Ok((StatusCode::BAD_GATEWAY, "oops")));
+    let server = MockHttpService::new(vec![response(StatusCode::BAD_GATEWAY, "oops")]);
 
-    let error = execute(&stub).await.unwrap_err();
+    let error = execute(&server).await.unwrap_err();
 
     assert!(matches!(error, OperationError::UnexpectedStatus { .. }));
 }
 
 #[tokio::test]
 async fn error_of_the_inner_service_is_a_service_error() {
-    let stub = StubService::new(Err("connection refused"));
+    let server = MockHttpService::with_results(vec![Err("connection refused")]);
 
-    let error = execute(&stub).await.unwrap_err();
+    let error = execute(&server).await.unwrap_err();
 
     let OperationError::Service(source) = error else {
         panic!("expected a service error, got {error:?}");

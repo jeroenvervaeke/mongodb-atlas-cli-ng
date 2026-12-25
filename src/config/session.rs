@@ -3,13 +3,13 @@
 //! The Go Atlas CLI keeps it in the profile of the config file, also when
 //! the tokens themselves live in the keyring.
 
-use std::{fmt, path::PathBuf, str::FromStr};
+use std::path::PathBuf;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Deserializer, de};
-use tracing::warn;
+use serde::Deserialize;
 
 use super::auth_server::CachedAuthServerMetadata;
+use super::property::{absent_if_empty, absent_if_unreadable};
 use crate::{
     https_url::HttpsUrl,
     path::{GetCLICfgFilePathError, config_file},
@@ -146,38 +146,6 @@ impl From<UpdateTomlFileError<SaveUserAccountSessionError>> for SaveUserAccountS
             }
         }
     }
-}
-
-/// The Go Atlas CLI clears a property by writing an empty string.
-fn non_empty_string<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
-}
-
-pub(super) fn absent_if_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: FromStr,
-    T::Err: fmt::Display,
-{
-    non_empty_string(deserializer)?
-        .map(|value| value.parse().map_err(de::Error::custom))
-        .transpose()
-}
-
-fn absent_if_unreadable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: FromStr,
-    T::Err: fmt::Display,
-{
-    Ok(non_empty_string(deserializer)?.and_then(|value| {
-        value
-            .parse()
-            .inspect_err(|e| warn!(error = %e, "ignoring unreadable profile property"))
-            .ok()
-    }))
 }
 
 // `tempfile` does not build for WASI.

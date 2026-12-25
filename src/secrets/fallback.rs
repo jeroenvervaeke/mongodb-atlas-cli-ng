@@ -60,10 +60,6 @@ mod tests {
     use super::*;
     use crate::secrets::{ApiKeys, MockSecretStore};
 
-    fn profile() -> ProfileName {
-        ProfileName::new("default").unwrap()
-    }
-
     fn secret(public_api_key: &str) -> Secret {
         ApiKeys::new(public_api_key.parse().unwrap(), "private".parse().unwrap()).into()
     }
@@ -102,7 +98,8 @@ mod tests {
         primary: MockSecretStore,
         fallback: MockSecretStore,
     ) -> Result<Option<Secret>, SecretStoreError> {
-        FallbackSecretStore::new(primary, fallback).get(&profile(), SecretKind::ApiKeys)
+        FallbackSecretStore::new(primary, fallback)
+            .get(&ProfileName::default(), SecretKind::ApiKeys)
     }
 
     #[test]
@@ -144,7 +141,7 @@ mod tests {
         let mut store =
             FallbackSecretStore::new(expect_set(MockSecretStore::new()), store_with(Ok(None)));
 
-        store.set(&profile(), secret("new")).unwrap();
+        store.set(&ProfileName::default(), secret("new")).unwrap();
     }
 
     #[test]
@@ -154,7 +151,7 @@ mod tests {
             expect_set(store_with(Ok(Some(secret("old"))))),
         );
 
-        store.set(&profile(), secret("new")).unwrap();
+        store.set(&ProfileName::default(), secret("new")).unwrap();
     }
 
     #[test]
@@ -162,7 +159,9 @@ mod tests {
         let mut store =
             FallbackSecretStore::new(MockSecretStore::new(), store_with(Err(unavailable())));
 
-        assert!(is_unavailable(store.set(&profile(), secret("new"))));
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
     }
 
     #[test]
@@ -174,7 +173,9 @@ mod tests {
             .returning(|_, _| Err(unavailable()));
         let mut store = FallbackSecretStore::new(primary, store_with(Ok(Some(secret("old")))));
 
-        assert!(is_unavailable(store.set(&profile(), secret("new"))));
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
     }
 
     #[test]
@@ -185,7 +186,7 @@ mod tests {
         fallback.expect_delete().times(1).returning(|_| Ok(()));
         let mut store = FallbackSecretStore::new(primary, fallback);
 
-        store.delete(&profile()).unwrap();
+        store.delete(&ProfileName::default()).unwrap();
     }
 
     #[test]
@@ -197,6 +198,6 @@ mod tests {
             .returning(|_| Err(unavailable()));
         let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
 
-        assert!(is_unavailable(store.delete(&profile())));
+        assert!(is_unavailable(store.delete(&ProfileName::default())));
     }
 }

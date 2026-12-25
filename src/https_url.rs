@@ -16,12 +16,17 @@ pub struct HttpsUrl {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid URL {0:?}: must be an absolute https URL")]
+#[error("invalid URL {0:?}: must be an absolute https URL without spaces or control characters")]
 pub struct InvalidHttpsUrl(String);
 
 impl HttpsUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidHttpsUrl> {
         let raw = url.into();
+        // `Url::parse` drops these, and the spelling that was passed in has
+        // to be the URL that was parsed.
+        if raw.bytes().any(|b| b == b' ' || b.is_ascii_control()) {
+            return Err(InvalidHttpsUrl(raw));
+        }
         match Url::parse(&raw) {
             Ok(parsed) if parsed.scheme() == "https" && parsed.has_host() => {
                 Ok(Self { raw, parsed })
@@ -69,28 +74,28 @@ impl fmt::Display for HttpsUrl {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
-    #[test]
-    fn accepts_absolute_https_urls_and_keeps_their_spelling() {
-        for url in [
-            "https://authorize.mongodb.com",
-            "https://example.com/tenant/",
-        ] {
-            assert_eq!(HttpsUrl::new(url).unwrap().as_str(), url);
-        }
+    #[rstest]
+    #[case("https://authorize.mongodb.com")]
+    #[case("https://example.com/tenant/")]
+    fn accepts_absolute_https_urls_and_keeps_their_spelling(#[case] url: &str) {
+        assert_eq!(HttpsUrl::new(url).unwrap().as_str(), url);
     }
 
-    #[test]
-    fn rejects_everything_else() {
-        for url in [
-            "",
-            "authorize.mongodb.com",
-            "http://authorize.mongodb.com",
-            "https://",
-            "/relative",
-        ] {
-            assert!(HttpsUrl::new(url).is_err(), "{url}");
-        }
+    #[rstest]
+    #[case("")]
+    #[case("authorize.mongodb.com")]
+    #[case("http://authorize.mongodb.com")]
+    #[case("https://")]
+    #[case("/relative")]
+    #[case("https://authorize.mongodb.com\n")]
+    #[case(" https://authorize.mongodb.com")]
+    #[case("https://exa\tmple.com")]
+    #[case("https://example.com/a b")]
+    fn rejects_everything_else(#[case] url: &str) {
+        assert_eq!(HttpsUrl::new(url), Err(InvalidHttpsUrl(url.to_string())));
     }
 }

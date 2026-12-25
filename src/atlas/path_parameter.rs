@@ -6,8 +6,13 @@ use url::Url;
 /// The value of one `{parameter}` in the URL of an operation, like a group id
 /// or a cluster name.
 ///
-/// It is never empty: an empty parameter addresses another endpoint, for
-/// example the collection instead of one item.
+/// It always addresses the endpoint it is filled in for:
+///
+/// - It is never empty: an empty parameter addresses another endpoint, for
+///   example the collection instead of one item.
+/// - It is never `.` or `..`: those mean "this directory" and "the parent",
+///   also when they are percent-encoded.
+/// - It has no tab or line break: a URL drops those, which changes the value.
 ///
 /// It displays as a single percent-encoded path segment, so a `/`, `?`, `#`
 /// or `%` in the value cannot address another endpoint or add query
@@ -17,14 +22,28 @@ use url::Url;
 pub struct PathParameter(String);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("a URL path parameter must not be empty")]
-pub struct EmptyPathParameter;
+pub enum InvalidPathParameter {
+    #[error("a URL path parameter must not be empty")]
+    Empty,
+
+    #[error("a URL path parameter must not be `.` or `..`")]
+    DotSegment,
+
+    #[error("a URL path parameter must not contain a tab or a line break")]
+    TabOrLineBreak,
+}
 
 impl PathParameter {
-    pub fn new(value: impl Into<String>) -> Result<Self, EmptyPathParameter> {
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidPathParameter> {
         let value = value.into();
         if value.is_empty() {
-            return Err(EmptyPathParameter);
+            return Err(InvalidPathParameter::Empty);
+        }
+        if matches!(value.as_str(), "." | "..") {
+            return Err(InvalidPathParameter::DotSegment);
+        }
+        if value.contains(['\t', '\n', '\r']) {
+            return Err(InvalidPathParameter::TabOrLineBreak);
         }
 
         Ok(Self(value))
@@ -37,7 +56,7 @@ impl PathParameter {
 }
 
 impl FromStr for PathParameter {
-    type Err = EmptyPathParameter;
+    type Err = InvalidPathParameter;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::new(value)
@@ -45,7 +64,7 @@ impl FromStr for PathParameter {
 }
 
 impl TryFrom<String> for PathParameter {
-    type Error = EmptyPathParameter;
+    type Error = InvalidPathParameter;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         Self::new(value)
@@ -54,12 +73,6 @@ impl TryFrom<String> for PathParameter {
 
 impl fmt::Display for PathParameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // A segment of only dots means "this directory" or "the parent", and
-        // `Url` drops it. Encoded dots stay a plain segment.
-        if matches!(self.as_str(), "." | "..") {
-            return f.write_str(&self.0.replace('.', "%2E"));
-        }
-
         let mut url = Url::parse("https://localhost").map_err(|_| fmt::Error)?;
         url.path_segments_mut()
             .map_err(|()| fmt::Error)?
@@ -83,8 +96,7 @@ mod tests {
     #[case("a%2Fb", "a%252Fb")]
     #[case("a b", "a%20b")]
     #[case("é", "%C3%A9")]
-    #[case("..", "%2E%2E")]
-    #[case(".", "%2E")]
+    #[case("...", "...")]
     fn displays_as_one_percent_encoded_path_segment(#[case] value: &str, #[case] expected: &str) {
         let parameter = PathParameter::new(value).unwrap();
 
@@ -96,15 +108,27 @@ mod tests {
         assert_eq!(PathParameter::new("a/b").unwrap().as_str(), "a/b");
     }
 
-    #[test]
-    fn rejects_an_empty_value() {
-        assert_eq!(PathParameter::new(""), Err(EmptyPathParameter));
+    #[rstest]
+    #[case("", InvalidPathParameter::Empty)]
+    #[case(".", InvalidPathParameter::DotSegment)]
+    #[case("..", InvalidPathParameter::DotSegment)]
+    #[case("\n", InvalidPathParameter::TabOrLineBreak)]
+    #[case(".\n", InvalidPathParameter::TabOrLineBreak)]
+    #[case("\t.\n.", InvalidPathParameter::TabOrLineBreak)]
+    #[case("prod\n", InvalidPathParameter::TabOrLineBreak)]
+    #[case("pr\tod", InvalidPathParameter::TabOrLineBreak)]
+    #[case("a\rb", InvalidPathParameter::TabOrLineBreak)]
+    fn rejects_a_value_that_would_address_another_endpoint(
+        #[case] value: &str,
+        #[case] expected: InvalidPathParameter,
+    ) {
+        assert_eq!(PathParameter::new(value), Err(expected));
     }
 
     #[rstest]
     #[case::from_str("".parse::<PathParameter>())]
     #[case::try_from(PathParameter::try_from(String::new()))]
-    fn every_way_in_goes_through_new(#[case] parsed: Result<PathParameter, EmptyPathParameter>) {
-        assert_eq!(parsed, Err(EmptyPathParameter));
+    fn every_way_in_goes_through_new(#[case] parsed: Result<PathParameter, InvalidPathParameter>) {
+        assert_eq!(parsed, Err(InvalidPathParameter::Empty));
     }
 }

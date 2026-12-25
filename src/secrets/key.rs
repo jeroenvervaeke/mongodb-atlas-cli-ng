@@ -33,15 +33,19 @@ secret_keys! {
     ClientSecret => "client_secret",
     ServiceAccountAccessToken => "service_account_access_token",
     ServiceAccountTokenExpiresAt => "service_account_token_expires_at",
+    // Not known to the Go Atlas CLI: it says which client the token above was
+    // issued to.
+    ServiceAccountTokenClientId => "service_account_token_client_id",
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The names are a contract with the Go Atlas CLI.
+    /// The names are a contract with the Go Atlas CLI and with what earlier
+    /// versions of this crate stored.
     #[test]
-    fn the_keys_have_the_names_the_go_atlas_cli_uses() {
+    fn the_keys_keep_their_stored_names() {
         let names: Vec<_> = SecretKey::ALL.iter().map(|key| key.as_str()).collect();
 
         assert_eq!(
@@ -55,6 +59,7 @@ mod tests {
                 "client_secret",
                 "service_account_access_token",
                 "service_account_token_expires_at",
+                "service_account_token_client_id",
             ]
         );
     }

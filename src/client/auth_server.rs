@@ -164,12 +164,13 @@ fn cache_expiry(headers: &HeaderMap, now: DateTime<Utc>) -> DateTime<Utc> {
 
 #[cfg(test)]
 mod tests {
-    use std::convert::Infallible;
-
     use http::{HeaderValue, StatusCode};
+    use rstest::rstest;
 
     use super::*;
-    use crate::client::test_support::{MockHttpService, metadata_document, response};
+    use crate::client::test_support::{
+        MockHttpService, TransportError, metadata_document, response,
+    };
 
     const ISSUER: &str = "https://authorize.mongodb.com";
 
@@ -183,7 +184,7 @@ mod tests {
         status: StatusCode,
         body: String,
     ) -> (
-        Result<CachedAuthServerMetadata, DiscoverError<Infallible>>,
+        Result<CachedAuthServerMetadata, DiscoverError<TransportError>>,
         http::Uri,
     ) {
         let mut answer = response(status, body);
@@ -205,59 +206,55 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn discovery_url_puts_the_well_known_path_before_the_issuer_path() {
-        for (issuer, expected) in [
-            (
-                ISSUER,
-                "https://authorize.mongodb.com/.well-known/oauth-authorization-server",
-            ),
-            (
-                "https://authorize.mongodb.com/",
-                "https://authorize.mongodb.com/.well-known/oauth-authorization-server",
-            ),
-            (
-                "https://example.com/tenant/a?x=1#y",
-                "https://example.com/.well-known/oauth-authorization-server/tenant/a",
-            ),
-            (
-                "https://example.com/tenant/",
-                "https://example.com/.well-known/oauth-authorization-server/tenant",
-            ),
-        ] {
-            let url = discovery_url(&HttpsUrl::new(issuer).unwrap());
-            assert_eq!(url.as_str(), expected);
-        }
+    #[rstest]
+    #[case(
+        ISSUER,
+        "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
+    )]
+    #[case(
+        "https://authorize.mongodb.com/",
+        "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
+    )]
+    #[case(
+        "https://example.com/tenant/a?x=1#y",
+        "https://example.com/.well-known/oauth-authorization-server/tenant/a"
+    )]
+    #[case(
+        "https://example.com/tenant/",
+        "https://example.com/.well-known/oauth-authorization-server/tenant"
+    )]
+    fn discovery_url_puts_the_well_known_path_before_the_issuer_path(
+        #[case] issuer: &str,
+        #[case] expected: &str,
+    ) {
+        let url = discovery_url(&HttpsUrl::new(issuer).unwrap());
+
+        assert_eq!(url.as_str(), expected);
     }
 
-    #[test]
-    fn cache_expiry_follows_the_cache_headers() {
-        let now: DateTime<Utc> = "2026-11-18T10:00:00Z".parse().unwrap();
-        let expires = (EXPIRES, "Wed, 18 Nov 2026 12:00:00 GMT");
+    const EXPIRES_AT_NOON: (http::HeaderName, &str) = (EXPIRES, "Wed, 18 Nov 2026 12:00:00 GMT");
 
-        for (headers, expected) in [
-            (headers(&[]), "2026-11-25T10:00:00Z"),
-            (
-                headers(&[(CACHE_CONTROL, "public, max-age=3600")]),
-                "2026-11-18T11:00:00Z",
-            ),
-            (
-                headers(&[(CACHE_CONTROL, "Max-Age=\"60\""), expires.clone()]),
-                "2026-11-18T10:01:00Z",
-            ),
-            (
-                headers(&[(CACHE_CONTROL, "max-age=3600, no-store")]),
-                "2026-11-18T10:00:00Z",
-            ),
-            (
-                headers(&[(CACHE_CONTROL, "max-age=soon"), expires.clone()]),
-                "2026-11-18T12:00:00Z",
-            ),
-            (headers(&[(EXPIRES, "tomorrow")]), "2026-11-25T10:00:00Z"),
-        ] {
-            let expected: DateTime<Utc> = expected.parse().unwrap();
-            assert_eq!(cache_expiry(&headers, now), expected, "{headers:?}");
-        }
+    #[rstest]
+    #[case::no_headers(&[], "2026-11-25T10:00:00Z")]
+    #[case::max_age(&[(CACHE_CONTROL, "public, max-age=3600")], "2026-11-18T11:00:00Z")]
+    #[case::max_age_wins_over_expires(
+        &[(CACHE_CONTROL, "Max-Age=\"60\""), EXPIRES_AT_NOON],
+        "2026-11-18T10:01:00Z"
+    )]
+    #[case::no_store(&[(CACHE_CONTROL, "max-age=3600, no-store")], "2026-11-18T10:00:00Z")]
+    #[case::unreadable_max_age(
+        &[(CACHE_CONTROL, "max-age=soon"), EXPIRES_AT_NOON],
+        "2026-11-18T12:00:00Z"
+    )]
+    #[case::unreadable_expires(&[(EXPIRES, "tomorrow")], "2026-11-25T10:00:00Z")]
+    fn cache_expiry_follows_the_cache_headers(
+        #[case] pairs: &[(http::HeaderName, &'static str)],
+        #[case] expected: &str,
+    ) {
+        let now: DateTime<Utc> = "2026-11-18T10:00:00Z".parse().unwrap();
+        let expected: DateTime<Utc> = expected.parse().unwrap();
+
+        assert_eq!(cache_expiry(&headers(pairs), now), expected);
     }
 
     #[tokio::test]

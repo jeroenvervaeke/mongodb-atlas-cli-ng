@@ -32,6 +32,16 @@ struct CreateClusterRequest {
     name: String,
 }
 
+// Atlas bodies are camelCase: the request keeps its own serde attributes.
+#[operation(method = PATCH, version = "2024-10-23")]
+#[derive(Debug)]
+#[serde(rename_all = "camelCase")]
+#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
+#[response(Cluster)]
+struct UpdateClusterRequest {
+    cluster_type: String,
+}
+
 #[derive(Debug)]
 #[operation(method = GET, version = "2025-01-01.upcoming")]
 #[url("/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz")]
@@ -141,6 +151,24 @@ fn request_body_is_the_request_struct_as_json() {
     assert_eq!(
         create_cluster("c0").request_body().unwrap(),
         Bytes::from_static(br#"{"name":"c0"}"#)
+    );
+}
+
+#[test]
+fn request_body_follows_the_serde_attributes_of_the_request() {
+    let update = UpdateClusterOperation {
+        url_parameters: UpdateClusterOperationUrlParams {
+            group_id: parameter("abc123"),
+            cluster_name: parameter("c0"),
+        },
+        body: UpdateClusterRequest {
+            cluster_type: "REPLICASET".to_string(),
+        },
+    };
+
+    assert_eq!(
+        update.request_body().unwrap(),
+        Bytes::from_static(br#"{"clusterType":"REPLICASET"}"#)
     );
 }
 

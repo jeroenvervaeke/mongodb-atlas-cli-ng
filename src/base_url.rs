@@ -24,6 +24,10 @@ pub struct BaseUrl {
 )]
 pub struct InvalidBaseUrl(String);
 
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("invalid path {0:?}: must start with `/`")]
+pub struct InvalidPath(String);
+
 impl BaseUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidBaseUrl> {
         let raw = url.into();
@@ -46,9 +50,16 @@ impl BaseUrl {
         self.parsed.as_str().trim_end_matches('/')
     }
 
-    /// The URL of `path` under this base URL. `path` starts with `/`.
-    pub fn join(&self, path: &str) -> String {
-        format!("{}{path}", self.as_str())
+    /// The URL of `path` under this base URL.
+    ///
+    /// `path` has to start with `/`: without it the path would continue the
+    /// host name, and the request would go to another server.
+    pub fn join(&self, path: &str) -> Result<String, InvalidPath> {
+        if !path.starts_with('/') {
+            return Err(InvalidPath(path.to_string()));
+        }
+
+        Ok(format!("{}{path}", self.as_str()))
     }
 
     /// The endpoint at `path` under this base URL, as a parsed URL. `path`
@@ -110,9 +121,20 @@ mod tests {
         let base_url = BaseUrl::new("https://example.com/opsmanager/").unwrap();
 
         assert_eq!(
-            base_url.join("/api/atlas/v2?pretty=true"),
-            "https://example.com/opsmanager/api/atlas/v2?pretty=true"
+            base_url.join("/api/atlas/v2?pretty=true").as_deref(),
+            Ok("https://example.com/opsmanager/api/atlas/v2?pretty=true")
         );
+    }
+
+    #[rstest]
+    #[case("api/x")]
+    #[case(".evil.example/x")]
+    #[case("@evil.example/x")]
+    #[case("")]
+    fn join_rejects_a_path_without_a_leading_slash(#[case] path: &str) {
+        let base_url = BaseUrl::new("https://example.com").unwrap();
+
+        assert_eq!(base_url.join(path), Err(InvalidPath(path.to_string())));
     }
 
     #[rstest]

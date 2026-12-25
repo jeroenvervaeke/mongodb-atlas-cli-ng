@@ -93,18 +93,17 @@ fn timeouts() -> Result<RequestOptions, RequestOptionsError> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn announce_body_length_sets_the_content_length() {
-        for (body, length) in [("{}", "2"), ("", "0")] {
-            let mut request = Request::new(Full::new(Bytes::from_static(body.as_bytes())));
+    #[rstest::rstest]
+    #[case("{}", "2")]
+    #[case("", "0")]
+    fn announce_body_length_sets_the_content_length(
+        #[case] body: &'static str,
+        #[case] length: &str,
+    ) {
+        let mut request = Request::new(Full::new(Bytes::from_static(body.as_bytes())));
 
-            announce_body_length(&mut request);
+        announce_body_length(&mut request);
 
-            assert_eq!(
-                request.headers().get(CONTENT_LENGTH).unwrap(),
-                length,
-                "body = {body:?}"
-            );
-        }
+        assert_eq!(request.headers().get(CONTENT_LENGTH).unwrap(), length);
     }
 }

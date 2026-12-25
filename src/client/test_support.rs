@@ -2,7 +2,6 @@
 //! server, and the requests and responses they use.
 
 use std::collections::VecDeque;
-use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -16,6 +15,7 @@ use url::Url;
 
 use crate::client::AuthenticationLayer;
 use crate::client::error::AuthError;
+use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::https_url::HttpsUrl;
 use crate::secrets::{MockSecretStore, Secret, UserAccount};
 
@@ -32,18 +32,30 @@ pub(crate) struct CapturedRequest {
     pub(crate) body: Bytes,
 }
 
-/// An inner service that answers with the given responses, in order, and
-/// records the requests it gets.
+/// What [`MockHttpService`] fails with when it plays a broken connection.
+pub(crate) type TransportError = &'static str;
+
+/// What the server answers to one request.
+type Answer = Result<Response<Full<Bytes>>, TransportError>;
+
+/// An inner service that gives the given answers, in order, and records the
+/// requests it gets.
 #[derive(Clone)]
 pub(crate) struct MockHttpService {
-    responses: Arc<Mutex<VecDeque<Response<Full<Bytes>>>>>,
+    answers: Arc<Mutex<VecDeque<Answer>>>,
     captured_requests: Arc<Mutex<Vec<CapturedRequest>>>,
 }
 
 impl MockHttpService {
+    /// A server that answers every request.
     pub(crate) fn new(responses: Vec<Response<Full<Bytes>>>) -> Self {
+        Self::with_results(responses.into_iter().map(Ok).collect())
+    }
+
+    /// A server whose connection breaks for every `Err`.
+    pub(crate) fn with_results(answers: Vec<Answer>) -> Self {
         MockHttpService {
-            responses: Arc::new(Mutex::new(VecDeque::from(responses))),
+            answers: Arc::new(Mutex::new(VecDeque::from(answers))),
             captured_requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -56,15 +68,15 @@ impl MockHttpService {
 
 impl Service<Request<Full<Bytes>>> for MockHttpService {
     type Response = Response<Full<Bytes>>;
-    type Error = Infallible;
-    type Future = Pin<Box<dyn Future<Output = Result<Response<Full<Bytes>>, Infallible>> + Send>>;
+    type Error = TransportError;
+    type Future = Pin<Box<dyn Future<Output = Answer> + Send>>;
 
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, req: Request<Full<Bytes>>) -> Self::Future {
-        let responses = self.responses.clone();
+        let answers = self.answers.clone();
         let captured_requests = self.captured_requests.clone();
 
         Box::pin(async move {
@@ -83,11 +95,11 @@ impl Service<Request<Full<Bytes>>> for MockHttpService {
             // A real server does not answer at once: let other tasks run.
             tokio::task::yield_now().await;
 
-            Ok(responses
+            answers
                 .lock()
                 .unwrap()
                 .pop_front()
-                .expect("MockHttpService: ran out of configured responses"))
+                .expect("MockHttpService: ran out of configured answers")
         })
     }
 }
@@ -148,6 +160,14 @@ pub(crate) fn metadata_document(issuer: &str) -> serde_json::Value {
     })
 }
 
+/// Metadata of the Authorization Server [`ISSUER`] that is not stale.
+pub(crate) fn fresh_metadata() -> CachedAuthServerMetadata {
+    CachedAuthServerMetadata {
+        metadata: serde_json::from_value(metadata_document(ISSUER)).unwrap(),
+        cache_expiry: chrono::Utc::now() + chrono::TimeDelta::days(1),
+    }
+}
+
 /// A secret store that expects one `set` with these tokens, for the default
 /// profile.
 pub(crate) fn store_expecting_tokens(
@@ -174,7 +194,7 @@ pub(crate) fn store_expecting_tokens(
 pub(crate) async fn call_api(
     layer: &AuthenticationLayer,
     mock_svc: &MockHttpService,
-) -> Result<StatusCode, AuthError<Infallible>> {
+) -> Result<StatusCode, AuthError<TransportError>> {
     call_url(layer, mock_svc, API_URL).await
 }
 
@@ -183,7 +203,7 @@ pub(crate) async fn call_url(
     layer: &AuthenticationLayer,
     mock_svc: &MockHttpService,
     url: &str,
-) -> Result<StatusCode, AuthError<Infallible>> {
+) -> Result<StatusCode, AuthError<TransportError>> {
     let request = Request::get(url).body(Full::new(Bytes::new())).unwrap();
     let response = layer.layer(mock_svc.clone()).oneshot(request).await?;
     Ok(response.status())

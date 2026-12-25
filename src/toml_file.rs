@@ -56,32 +56,53 @@ pub(crate) enum UpdateTomlFileError<E> {
 /// process or another one.
 ///
 /// `change` gets `None` when the file does not exist, and returns `None` to
-/// leave the file as it is.
+/// leave the file as it is. A symlink is followed, so a write replaces the
+/// file it points at and not the link.
 pub(crate) fn update<E>(
     path: &Path,
     change: impl FnOnce(Option<Table>) -> Result<Option<Table>, E>,
 ) -> Result<(), UpdateTomlFileError<E>> {
     let path = resolve(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))?;
-    let _lock = lock::exclusive(&path).map_err(|e| UpdateTomlFileError::Lock(path.clone(), e))?;
+    let lock = |path: &Path| {
+        lock::exclusive(path).map_err(|e| UpdateTomlFileError::Lock(path.to_path_buf(), e))
+    };
 
-    let current = read(&path)?;
-    if let Some(changed) = change(current).map_err(UpdateTomlFileError::Change)? {
+    let Some(directory) = missing_directory(&path) else {
+        let _lock = lock(&path)?;
+        let current = read(&path)?;
+        if let Some(changed) = change(current).map_err(UpdateTomlFileError::Change)? {
+            write(&path, &changed)?;
+        }
+        return Ok(());
+    };
+
+    // The lock file lives in the directory, so there is nothing to lock yet,
+    // and no file to read. A change that writes nothing leaves no directory
+    // behind.
+    if let Some(changed) = change(None).map_err(UpdateTomlFileError::Change)? {
+        fs::create_dir_all(directory).map_err(|e| WriteTomlFileError::Write(path.clone(), e))?;
+        let _lock = lock(&path)?;
         write(&path, &changed)?;
     }
     Ok(())
 }
 
-/// Replaces the file in one step: a crash or a full disk halfway leaves the
-/// old content, never a truncated file.
+/// The directory of `path`, when it does not exist.
+fn missing_directory(path: &Path) -> Option<&Path> {
+    path.parent()
+        .filter(|directory| !directory.as_os_str().is_empty() && !directory.exists())
+}
+
+/// Replaces the file `target` in one step: a crash or a full disk halfway
+/// leaves the old content, never a truncated file.
 ///
 /// Comments and formatting of the old file are lost.
-pub(crate) fn write(path: &Path, table: &Table) -> Result<(), WriteTomlFileError> {
-    let write_error = |e| WriteTomlFileError::Write(path.to_path_buf(), e);
-    let content =
-        toml::to_string(table).map_err(|e| WriteTomlFileError::Serialize(path.to_path_buf(), e))?;
-    let target = resolve(path).map_err(write_error)?;
+fn write(target: &Path, table: &Table) -> Result<(), WriteTomlFileError> {
+    let content = toml::to_string(table)
+        .map_err(|e| WriteTomlFileError::Serialize(target.to_path_buf(), e))?;
 
-    replace(&temp_path(&target), &target, &content).map_err(write_error)
+    replace(&temp_path(target), target, &content)
+        .map_err(|e| WriteTomlFileError::Write(target.to_path_buf(), e))
 }
 
 /// Sets `key` to `value`, or removes it when there is no value.
@@ -104,8 +125,7 @@ pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Ta
         .as_table_mut()
 }
 
-/// The file `path` stands for: the target when it is a symlink, so a write
-/// replaces that file and not the link.
+/// The file `path` stands for: the target when it is a symlink.
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(target) => Ok(target),
@@ -266,7 +286,7 @@ mod tests {
     }
 
     #[test]
-    fn a_write_leaves_only_the_file_behind() {
+    fn a_write_leaves_no_temp_file_behind() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("config.toml");
 
@@ -326,7 +346,7 @@ mod tests {
         fs::write(&target, "version = 3\n").unwrap();
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        write(&link, &table("version = 4")).unwrap();
+        update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4")))).unwrap();
 
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "version = 4\n");
@@ -390,6 +410,63 @@ mod tests {
 
         assert!(matches!(result, Err(UpdateTomlFileError::Change("no"))));
         assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
+    }
+
+    #[test]
+    fn an_update_that_writes_nothing_creates_nothing_in_a_missing_directory() {
+        let dir = TempDir::new().unwrap();
+        let directory = dir.path().join("atlascli");
+
+        update(&directory.join("config.toml"), |_| {
+            Ok::<_, Infallible>(None)
+        })
+        .unwrap();
+
+        assert!(!directory.exists());
+    }
+
+    #[test]
+    fn an_update_that_writes_creates_a_missing_directory() {
+        let dir = TempDir::new().unwrap();
+        let path = dir
+            .path()
+            .join("atlascli")
+            .join("nested")
+            .join("config.toml");
+
+        update(&path, |current| {
+            assert_eq!(current, None);
+            Ok::<_, Infallible>(Some(table("version = 3")))
+        })
+        .unwrap();
+
+        assert_eq!(read(&path).unwrap(), Some(table("version = 3")));
+    }
+
+    #[test]
+    fn concurrent_updates_do_not_lose_a_write() {
+        const WRITERS: i64 = 8;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "n = 0\n").unwrap();
+
+        std::thread::scope(|scope| {
+            for _ in 0..WRITERS {
+                scope.spawn(|| {
+                    update(&path, |current| {
+                        let mut config = current.unwrap();
+                        let n = config["n"].as_integer().unwrap();
+                        // Give the other writers time to read the old value.
+                        std::thread::yield_now();
+                        config.insert("n".to_string(), (n + 1).into());
+                        Ok::<_, Infallible>(Some(config))
+                    })
+                    .unwrap();
+                });
+            }
+        });
+
+        assert_eq!(read(&path).unwrap(), Some(table(&format!("n = {WRITERS}"))));
     }
 
     #[rstest::rstest]

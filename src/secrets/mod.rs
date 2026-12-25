@@ -4,6 +4,7 @@ use crate::{
 };
 
 mod credentials;
+mod error;
 pub mod fallback;
 mod key;
 #[cfg(not(target_os = "wasi"))]
@@ -15,14 +16,16 @@ mod store;
 mod unix_timestamp;
 
 pub use credentials::{
-    AccessToken, ClientId, ClientSecret, EmptyCredential, PrivateApiKey, PublicApiKey, RefreshToken,
+    AccessToken, ClientId, ClientSecret, EmptyCredential, InvalidAccessToken, PrivateApiKey,
+    PublicApiKey, RefreshToken,
 };
+pub use error::SecretStoreError;
 pub(crate) use key::SecretKey;
 pub use profile_name::{InvalidProfileName, ProfileName};
 pub use secret::{ApiKeys, CachedAccessToken, Secret, SecretKind, ServiceAccount, UserAccount};
 #[cfg(test)]
 pub use store::MockSecretStore;
-pub use store::{SecretStore, SecretStoreError};
+pub use store::SecretStore;
 pub use unix_timestamp::{InvalidUnixTimestamp, UnixTimestamp};
 
 /// The keyring of the OS when it is reachable, else the config file. WASI has

@@ -26,6 +26,9 @@ pub enum AtlasClientError {
 /// Wraps the Tower middleware stack (HTTPS, auth, decompression, operation layer)
 /// so callers can pass an [`Operation`] and get back the typed response directly.
 ///
+/// On a native target the requests need a tokio runtime with the I/O and
+/// time drivers (`enable_all`).
+///
 /// # Construction
 ///
 /// Three constructors are available, from most to least configurable:
@@ -41,7 +44,8 @@ pub struct AtlasClient {
 }
 
 impl AtlasClient {
-    /// Build from explicit parts — nothing loaded from disk.
+    /// Build from explicit parts: no default path is used. The credentials are
+    /// read from `secret_store` here.
     pub fn new(
         config: AtlasCLIConfig,
         profile: &ProfileName,

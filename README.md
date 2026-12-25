@@ -10,7 +10,7 @@
 
 ## Overview
 
-`mongodb-atlas-cli` is an alternative to the official [MongoDB Atlas CLI](https://www.mongodb.com/docs/atlas/cli/stable/) that provides both a command-line interface and a Rust library to interact with MongoDB Atlas.
+`mongodb-atlas-cli` is an alternative to the official [MongoDB Atlas CLI](https://www.mongodb.com/docs/atlas/cli/stable/) that aims to provide both a command-line interface and a Rust library to interact with MongoDB Atlas. For now it is a library: there is no command-line interface yet.
 
 ### Goals
 

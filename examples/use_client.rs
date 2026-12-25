@@ -94,12 +94,12 @@ async fn main() {
         .build();
     let http_client = Client::builder(TokioExecutor::new()).build(https_connector);
 
-    // Layers are applied bottom-to-top: the request flows through
+    // The request passes the layers in the order they are listed:
     // SetRequestHeader → AuthenticationLayer → DecompressionLayer → Client.
     let client = ServiceBuilder::new()
         .layer(SetRequestHeaderLayer::overriding(
             USER_AGENT,
-            HeaderValue::from_static("mongodb-atlas-cli-ng/0.0.1"),
+            HeaderValue::from_static(concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))),
         ))
         .layer(auth_layer)
         .layer(DecompressionLayer::new())
@@ -109,7 +109,10 @@ async fn main() {
     //
     // The URI is built from the config's base URL so that dev/staging
     // environments are supported automatically.
-    let uri = cfg.base_url().join("/api/atlas/v2/groups");
+    let uri = cfg
+        .base_url()
+        .join("/api/atlas/v2/groups")
+        .expect("the path starts with a slash");
     println!("\nRequesting: {uri}");
 
     let request = Request::builder()

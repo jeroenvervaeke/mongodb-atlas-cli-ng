@@ -68,21 +68,23 @@ hyper-rustls = { version = "0.27", features = ["aws-lc-rs", "http1", "http2", "w
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 hyper-util = { version = "0.1.20", features = ["client-legacy", "http1", "http2", "client-proxy", "tokio"] }
 tower-http = { version = "0.7.1", features = ["full"] }
+# The timeout of the native HTTP client (see src/transport/native.rs).
+tower = { version = "0.5.3", features = ["timeout"] }
 
 # No zstd on WASI: it is C code, which needs a WASI sysroot to compile.
 [target.'cfg(target_os = "wasi")'.dependencies]
 wasip3 = { version = "0.12.0", features = ["http-compat"], optional = true }
 tower-http = { version = "0.7.1", features = ["decompression-br", "decompression-deflate", "decompression-gzip", "set-header"] }
 
-# macOS drives /usr/bin/security directly (see src/secrets/keyring/security_cli.rs),
-# so the keyring crate is only needed on the other platforms. WASI has no keyring.
-# No `crypto-*` feature on purpose: secrets cross the (local, per-user) D-Bus
-# session bus in a plain session, exactly like go-keyring's `OpenSession("plain")`.
 # go-keyring hex-encodes some macOS keychain items (see
 # src/secrets/keyring/security_cli/encoding.rs).
 [target.'cfg(target_os = "macos")'.dependencies]
 hex = "0.4.3"
 
+# macOS drives /usr/bin/security directly (see src/secrets/keyring/security_cli.rs),
+# so the keyring crate is only needed on the other platforms. WASI has no keyring.
+# No `crypto-*` feature on purpose: secrets cross the (local, per-user) D-Bus
+# session bus in a plain session, exactly like go-keyring's `OpenSession("plain")`.
 [target.'cfg(not(any(target_os = "macos", target_os = "wasi")))'.dependencies]
 keyring = { version = "3.6.3", features = ["windows-native", "sync-secret-service"] }
 

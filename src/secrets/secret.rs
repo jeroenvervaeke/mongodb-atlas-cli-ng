@@ -136,6 +136,10 @@ impl Secret {
                             .and_then(|token| token.expires_at)
                             .map(|expires_at| expires_at.to_string()),
                     ),
+                    (
+                        SecretKey::ServiceAccountTokenClientId,
+                        token.map(|_| account.client_id.to_string()),
+                    ),
                 ]
             }
             Secret::UserAccount(account) => vec![
@@ -168,13 +172,7 @@ impl Secret {
                 let Some(client_secret) = stored(&mut get, SecretKey::ClientSecret)? else {
                     return Ok(None);
                 };
-                let cached_token = match stored(&mut get, SecretKey::ServiceAccountAccessToken)? {
-                    Some(token) => Some(CachedAccessToken {
-                        token,
-                        expires_at: stored(&mut get, SecretKey::ServiceAccountTokenExpiresAt)?,
-                    }),
-                    None => None,
-                };
+                let cached_token = cached_token_of(&client_id, &mut get)?;
                 Secret::ServiceAccount(ServiceAccount {
                     client_id,
                     client_secret,
@@ -193,6 +191,30 @@ impl Secret {
         };
         Ok(Some(secret))
     }
+}
+
+/// The stored access token of the service account `client_id`.
+///
+/// The token is stored next to the credentials, and something that does not
+/// know about it can replace those: the Go Atlas CLI, or an edit by hand. So
+/// a token only counts when it was stored for this client id. Without that
+/// check the requests would run as the previous service account.
+fn cached_token_of(
+    client_id: &ClientId,
+    get: &mut impl FnMut(SecretKey) -> Result<Option<String>, SecretStoreError>,
+) -> Result<Option<CachedAccessToken>, SecretStoreError> {
+    let issued_to: Option<ClientId> = stored(get, SecretKey::ServiceAccountTokenClientId)?;
+    if issued_to.as_ref() != Some(client_id) {
+        return Ok(None);
+    }
+    let Some(token) = stored(get, SecretKey::ServiceAccountAccessToken)? else {
+        return Ok(None);
+    };
+
+    Ok(Some(CachedAccessToken {
+        token,
+        expires_at: stored(get, SecretKey::ServiceAccountTokenExpiresAt)?,
+    }))
 }
 
 /// The value stored under `key`, parsed. An empty value is how the Go Atlas
@@ -311,6 +333,24 @@ mod tests {
     }
 
     #[rstest]
+    #[case::of_another_client(Some("OTHER"))]
+    #[case::of_an_unknown_client(None)]
+    fn a_token_that_was_not_stored_for_this_client_id_is_not_a_cached_token(
+        #[case] issued_to: Option<&str>,
+    ) {
+        let mut stored = vec![
+            ("client_id", "CLIENT"),
+            ("client_secret", "S3CR3T"),
+            ("service_account_access_token", "token-of-another-client"),
+        ];
+        stored.extend(issued_to.map(|client_id| ("service_account_token_client_id", client_id)));
+
+        let read = read(SecretKind::ServiceAccount, &stored);
+
+        assert_eq!(read.unwrap(), Some(test_service_account(None)));
+    }
+
+    #[rstest]
     #[case::not_a_number("soon")]
     #[case::out_of_range("18446744073709551615")]
     fn an_unreadable_expiry_is_invalid_data(#[case] expires_at: &str) {
@@ -319,6 +359,7 @@ mod tests {
             ("client_secret", "S3CR3T"),
             ("service_account_access_token", "T0K3N"),
             ("service_account_token_expires_at", expires_at),
+            ("service_account_token_client_id", "CLIENT"),
         ];
 
         let error = read(SecretKind::ServiceAccount, &stored).unwrap_err();
@@ -326,6 +367,20 @@ mod tests {
         assert!(
             matches!(&error, SecretStoreError::InvalidKeyStoreFormat { reason }
                 if reason.contains("service_account_token_expires_at")),
+            "{error}"
+        );
+    }
+
+    /// Such a token could never be sent, so it is not handed out.
+    #[test]
+    fn an_access_token_that_does_not_fit_in_a_header_is_invalid_data() {
+        let stored = [("access_token", "tok\u{e9}n"), ("refresh_token", "R3FR3SH")];
+
+        let error = read(SecretKind::UserAccount, &stored).unwrap_err();
+
+        assert!(
+            matches!(&error, SecretStoreError::InvalidKeyStoreFormat { reason }
+                if reason.contains("access_token")),
             "{error}"
         );
     }

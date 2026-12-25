@@ -43,4 +43,14 @@ mod tests {
 
         assert_eq!(Some(VERSION), Version::upcoming(2025, 1, 1).ok());
     }
+
+    /// This panic is what turns `version = "2023-02-30"` into a compile
+    /// error: the macro itself only checks the shape of the date.
+    #[rstest::rstest]
+    #[case(date_version)]
+    #[case(upcoming_version)]
+    #[should_panic(expected = "not a calendar date")]
+    fn a_date_that_does_not_exist_panics(#[case] version: fn(i32, u32, u32) -> Version) {
+        version(2023, 2, 30);
+    }
 }

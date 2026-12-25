@@ -6,16 +6,16 @@ use rstest::rstest;
 mod helper;
 use helper::{copy_of_fixture, file_with, fixture_path, profile_name};
 
+fn load(fixture: &str, profile: &ProfileName) -> config::AtlasCLIConfig {
+    config::load_config_from_file(fixture_path(fixture), false, profile)
+        .expect("should be able to load config file")
+}
+
 #[test]
 fn minimal_config() {
     let expected = config::AtlasCLIConfig::default();
 
-    let actual = config::load_config_from_file(
-        fixture_path("00-minimal.toml"),
-        false,
-        &ProfileName::default(),
-    )
-    .expect("should be able to load config file");
+    let actual = load("00-minimal.toml", &ProfileName::default());
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -27,18 +27,13 @@ fn global_properties_config() {
         local_deployment_image: Some(
             "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
         ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".to_string()),
+        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         ..Default::default()
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("01-global-properties.toml"),
-        false,
-        &ProfileName::default(),
-    )
-    .expect("should be able to load config file");
+    let actual = load("01-global-properties.toml", &ProfileName::default());
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -56,12 +51,7 @@ fn user_account_profile_config() {
         ..Default::default()
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("02-user-account.toml"),
-        false,
-        &profile_name("profile_1"),
-    )
-    .expect("should be able to load config file");
+    let actual = load("02-user-account.toml", &profile_name("profile_1"));
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -73,7 +63,7 @@ fn all_options_config_profile_with_user_account() {
         local_deployment_image: Some(
             "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
         ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".to_string()),
+        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         auth_type: Some(config::AuthType::UserAccount),
@@ -88,12 +78,10 @@ fn all_options_config_profile_with_user_account() {
         user_account_session: config::UserAccountSession::default(),
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("03-all-options.toml"),
-        false,
+    let actual = load(
+        "03-all-options.toml",
         &profile_name("profile_with_user_account"),
-    )
-    .expect("should be able to load config file");
+    );
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -108,24 +96,20 @@ fn user_account_session_is_read_from_the_profile() {
         auth_server_metadata: Some(metadata.parse().unwrap()),
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("05-all-credential-types.toml"),
-        false,
+    let actual = load(
+        "05-all-credential-types.toml",
         &profile_name("profile_with_user_account"),
-    )
-    .expect("should be able to load config file");
+    );
 
     assert_eq!(expected, actual.user_account_session);
 }
 
 #[test]
 fn all_options_config_profile_with_user_account_legacy() {
-    let actual = config::load_config_from_file(
-        fixture_path("03-all-options.toml"),
-        false,
+    let actual = load(
+        "03-all-options.toml",
         &profile_name("profile_with_user_account_legacy"),
-    )
-    .expect("should be able to load config file");
+    );
 
     assert_eq!(Some(config::AuthType::UserAccountLegacy), actual.auth_type);
 }
@@ -136,19 +120,17 @@ fn all_options_config_profile_with_api_keys() {
         local_deployment_image: Some(
             "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
         ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".to_string()),
+        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         auth_type: Some(config::AuthType::ApiKeys),
         ..Default::default()
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("03-all-options.toml"),
-        false,
+    let actual = load(
+        "03-all-options.toml",
         &profile_name("profile_with_api_keys"),
-    )
-    .expect("should be able to load config file");
+    );
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -160,7 +142,7 @@ fn all_options_config_profile_with_service_account() {
         local_deployment_image: Some(
             "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
         ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".to_string()),
+        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         auth_type: Some(config::AuthType::ServiceAccount),
@@ -169,12 +151,10 @@ fn all_options_config_profile_with_service_account() {
         ..Default::default()
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path("03-all-options.toml"),
-        false,
+    let actual = load(
+        "03-all-options.toml",
         &profile_name("profile_with_service_account"),
-    )
-    .expect("should be able to load config file");
+    );
 
     // Assert that the actual config is equal to the expected config
     assert_eq!(expected, actual);
@@ -189,9 +169,7 @@ fn older_versions_load_as_the_latest_auth_types(
     #[case] profile: &str,
     #[case] expected: Option<config::AuthType>,
 ) {
-    let actual =
-        config::load_config_from_file(fixture_path(fixture), false, &profile_name(profile))
-            .expect("should be able to load config file");
+    let actual = load(fixture, &profile_name(profile));
 
     assert_eq!(expected, actual.auth_type);
 }
@@ -218,12 +196,7 @@ fn an_older_version_loads_its_profile_and_global_properties(
         ..global_properties
     };
 
-    let actual = config::load_config_from_file(
-        fixture_path(fixture),
-        false,
-        &profile_name("profile_with_api_keys"),
-    )
-    .expect("should be able to load config file");
+    let actual = load(fixture, &profile_name("profile_with_api_keys"));
 
     assert_eq!(expected, actual);
 }
@@ -316,6 +289,20 @@ fn rejects_a_profile_that_is_not_a_table() {
         result,
         Err(config::LoadCLIConfigError::InvalidProfile(_))
     ));
+}
+
+/// The Go Atlas CLI leaves an empty table where a secret was.
+#[test]
+fn a_secret_the_go_cli_moved_to_the_keyring_is_not_a_config_value() {
+    let file = file_with(
+        "version = 3\n[default]\nauth_type = 'service_account'\n[default.client_id]\n[default.client_secret]\n",
+    );
+
+    let actual = config::load_config_from_file(file.path(), false, &ProfileName::default())
+        .expect("should be able to load config file");
+
+    assert_eq!(None, actual.client_id);
+    assert_eq!(Some(config::AuthType::ServiceAccount), actual.auth_type);
 }
 
 #[test]

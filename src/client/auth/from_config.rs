@@ -3,14 +3,41 @@
 use tracing::debug;
 
 use super::{AuthenticationLayer, TokenPersistence};
-use crate::client::error::FromConfigError;
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSessionStore};
-use crate::secrets::{ProfileName, Secret, SecretStore};
+use crate::secrets::{ProfileName, Secret, SecretStore, SecretStoreError};
 
 /// The device-flow endpoint that refreshes `UserAccountLegacy` tokens.
 const USER_ACCOUNT_LEGACY_TOKEN_PATH: &str = "/api/private/unauth/account/device/token";
 /// The endpoint that issues `ServiceAccount` tokens.
 const SERVICE_ACCOUNT_TOKEN_PATH: &str = "/api/oauth/token";
+
+/// Errors that can occur when constructing an [`AuthenticationLayer`]
+/// from an [`AtlasCLIConfig`](crate::config::AtlasCLIConfig).
+///
+/// These are *setup-time* errors (not per-request errors like [`AuthError`](crate::client::AuthError)).
+/// They indicate that the config or secret store doesn't contain enough
+/// information to construct the authentication layer.
+#[derive(Debug, thiserror::Error)]
+pub enum FromConfigError {
+    /// The config doesn't specify an `auth_type`.
+    #[error("auth_type is not set in the config")]
+    MissingAuthType,
+
+    /// No secret was found in the secret store for the configured profile
+    /// and auth type.
+    #[error("no credentials found in the secret store for this profile and auth type")]
+    SecretNotFound,
+
+    /// The secret stored in the secret store doesn't match the configured
+    /// `auth_type` (e.g., config says `UserAccount` but the secret store
+    /// contains `ApiKeys`).
+    #[error("secret type in store doesn't match the configured auth_type")]
+    AuthTypeMismatch,
+
+    /// An error from the secret store.
+    #[error("secret store error: {0}")]
+    SecretStoreError(#[from] SecretStoreError),
+}
 
 impl AuthenticationLayer {
     /// Create an authentication layer from the Atlas CLI config.
@@ -18,7 +45,9 @@ impl AuthenticationLayer {
     /// This is the recommended constructor for CLI usage. It reads the
     /// `auth_type` from the config, looks up the matching credentials
     /// in the provided secret store, and wires everything together
-    /// with the token endpoint of the configured base URL.
+    /// with the endpoint that issues the tokens: one under the configured
+    /// base URL, or for `UserAccount` the Authorization Server that issued
+    /// them.
     ///
     /// The caller creates the stores (via
     /// [`get_secret_store()`](crate::secrets::get_secret_store) and
@@ -141,14 +170,13 @@ mod tests {
 
     use super::*;
     use crate::client::test_support::{
-        API_URL, CapturedRequest, ISSUER, MockHttpService, authorization, call_api, issuer,
-        metadata_document, response, stored_tokens, unauthorized_response,
+        API_URL, CapturedRequest, MockHttpService, authorization, call_api, fresh_metadata, issuer,
+        response, stored_tokens, unauthorized_response,
     };
-    use crate::config::auth_server::CachedAuthServerMetadata;
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::HttpsUrl;
-    use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, SecretStoreError, ServiceAccount};
+    use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, ServiceAccount};
 
     fn config_with(auth_type: AuthType) -> AtlasCLIConfig {
         AtlasCLIConfig {
@@ -319,14 +347,10 @@ mod tests {
     #[tokio::test]
     async fn a_user_account_is_refreshed_with_the_auth_code_client_id() {
         // Fresh metadata: the first request is the refresh, not a discovery.
-        let metadata = CachedAuthServerMetadata {
-            metadata: serde_json::from_value(metadata_document(ISSUER)).unwrap(),
-            cache_expiry: Utc::now() + TimeDelta::days(1),
-        };
         let config = AtlasCLIConfig {
             user_account_session: expired(UserAccountSession {
                 auth_server_issuer: Some(issuer()),
-                auth_server_metadata: Some(metadata),
+                auth_server_metadata: Some(fresh_metadata()),
                 ..Default::default()
             }),
             ..config_with(AuthType::UserAccount)

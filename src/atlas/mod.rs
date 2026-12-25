@@ -17,8 +17,8 @@ mod path_parameter;
 mod version;
 
 pub use error::{AtlasApiError, OperationError};
-pub use path_parameter::{EmptyPathParameter, PathParameter};
-pub use version::{Date, DateError, InvalidDate, Version, VersionError};
+pub use path_parameter::{InvalidPathParameter, PathParameter};
+pub use version::{Date, InvalidDate, Version};
 
 /// The response format an operation asks for in the `Accept` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

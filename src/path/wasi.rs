@@ -37,27 +37,22 @@ mod tests {
         );
     }
 
-    #[test]
-    fn config_dir_from_env_falls_back_to_dot_config_in_home() {
-        let expected = Some(PathBuf::from("/home/me/.config"));
-
-        for xdg_config_home in [None, Some(""), Some("config")] {
-            assert_eq!(
-                config_dir_from_env(xdg_config_home.map(OsString::from), Some("/home/me".into())),
-                expected,
-                "XDG_CONFIG_HOME = {xdg_config_home:?}"
-            );
-        }
+    #[rstest::rstest]
+    #[case::not_set(None)]
+    #[case::empty(Some(""))]
+    #[case::relative(Some("config"))]
+    fn config_dir_from_env_falls_back_to_dot_config_in_home(#[case] xdg_config_home: Option<&str>) {
+        assert_eq!(
+            config_dir_from_env(xdg_config_home.map(OsString::from), Some("/home/me".into())),
+            Some(PathBuf::from("/home/me/.config"))
+        );
     }
 
-    #[test]
-    fn config_dir_from_env_is_unknown_without_an_absolute_path() {
-        for home in [None, Some(""), Some("home/me")] {
-            assert_eq!(
-                config_dir_from_env(None, home.map(OsString::from)),
-                None,
-                "HOME = {home:?}"
-            );
-        }
+    #[rstest::rstest]
+    #[case::not_set(None)]
+    #[case::empty(Some(""))]
+    #[case::relative(Some("home/me"))]
+    fn config_dir_from_env_is_unknown_without_an_absolute_path(#[case] home: Option<&str>) {
+        assert_eq!(config_dir_from_env(None, home.map(OsString::from)), None);
     }
 }

@@ -86,31 +86,3 @@ impl<E> From<DiscoverError<E>> for AuthError<E> {
         }
     }
 }
-
-/// Errors that can occur when constructing an [`AuthenticationLayer`](super::AuthenticationLayer)
-/// from an [`AtlasCLIConfig`](crate::config::AtlasCLIConfig).
-///
-/// These are *setup-time* errors (not per-request errors like [`AuthError`]).
-/// They indicate that the config or secret store doesn't contain enough
-/// information to construct the authentication layer.
-#[derive(Debug, thiserror::Error)]
-pub enum FromConfigError {
-    /// The config doesn't specify an `auth_type`.
-    #[error("auth_type is not set in the config")]
-    MissingAuthType,
-
-    /// No secret was found in the secret store for the configured profile
-    /// and auth type.
-    #[error("no credentials found in the secret store for this profile and auth type")]
-    SecretNotFound,
-
-    /// The secret stored in the secret store doesn't match the configured
-    /// `auth_type` (e.g., config says `UserAccount` but the secret store
-    /// contains `ApiKeys`).
-    #[error("secret type in store doesn't match the configured auth_type")]
-    AuthTypeMismatch,
-
-    /// An error from the secret store.
-    #[error("secret store error: {0}")]
-    SecretStoreError(#[from] SecretStoreError),
-}

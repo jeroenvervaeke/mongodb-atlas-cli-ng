@@ -43,6 +43,16 @@ fn treats_cleared_and_unreadable_values_as_absent() {
     assert_eq!(session, UserAccountSession::default());
 }
 
+/// A refresh restores both, so a value of another type must not stop the
+/// config from loading.
+#[rstest::rstest]
+#[case("token_expiry = 1700000000")]
+#[case("token_expiry = true")]
+#[case("auth_server_metadata = 1")]
+fn treats_a_value_that_is_not_text_as_absent(#[case] toml: &str) {
+    assert_eq!(session(toml).unwrap(), UserAccountSession::default());
+}
+
 #[test]
 fn rejects_an_issuer_that_is_not_an_https_url() {
     assert!(session("auth_server_issuer = 'http://example.com'").is_err());

@@ -5,7 +5,7 @@ use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStore
 mod backend;
 #[cfg(test)]
 use backend::MockKeyringBackend;
-pub(crate) use backend::{KeychainService, KeyringBackend};
+pub(crate) use backend::{KeychainAccount, KeychainService, KeyringBackend};
 
 // Also compiled under `test` so its pure parsing/quoting tests run on every OS.
 #[cfg(any(target_os = "macos", test))]
@@ -17,10 +17,6 @@ pub use security_cli::SecurityCli as OsKeyring;
 mod keyring_crate;
 #[cfg(not(target_os = "macos"))]
 pub use keyring_crate::KeyringCrate as OsKeyring;
-
-// Same probe the Go Atlas CLI's secure store uses to decide between the
-// keyring and the config file: this item of the default profile.
-const PROBE_PROPERTY: &str = "test";
 
 /// Keeps every value of a secret as its own item in the keyring of the OS.
 pub struct KeyringSecretStore<B = OsKeyring> {
@@ -35,42 +31,15 @@ impl KeyringSecretStore {
 }
 
 impl<B: KeyringBackend> KeyringSecretStore<B> {
-    /// `None` when `backend` cannot be reached.
+    /// `None` when `backend` cannot be reached. Like the Go Atlas CLI, it
+    /// probes for an item of the default profile.
     pub(crate) fn with_backend(backend: B) -> Option<Self> {
         backend
             .is_available(
                 &KeychainService::for_profile(&ProfileName::default()),
-                PROBE_PROPERTY,
+                KeychainAccount::PROBE,
             )
             .then_some(Self { backend })
-    }
-
-    fn get_value(
-        &self,
-        profile_name: &ProfileName,
-        key: SecretKey,
-    ) -> Result<Option<String>, SecretStoreError> {
-        let service = KeychainService::for_profile(profile_name);
-        self.backend.get(&service, key.as_str())
-    }
-
-    fn set_value(
-        &self,
-        profile_name: &ProfileName,
-        key: SecretKey,
-        value: &str,
-    ) -> Result<(), SecretStoreError> {
-        let service = KeychainService::for_profile(profile_name);
-        self.backend.set(&service, key.as_str(), value)
-    }
-
-    fn delete_value(
-        &self,
-        profile_name: &ProfileName,
-        key: SecretKey,
-    ) -> Result<(), SecretStoreError> {
-        let service = KeychainService::for_profile(profile_name);
-        self.backend.delete(&service, key.as_str())
     }
 }
 
@@ -80,32 +49,35 @@ impl<B: KeyringBackend> SecretStore for KeyringSecretStore<B> {
         profile_name: &ProfileName,
         kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError> {
-        Secret::from_entries(kind, |key| self.get_value(profile_name, key))
+        let service = KeychainService::for_profile(profile_name);
+        Secret::from_entries(kind, |key| self.backend.get(&service, key.into()))
     }
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
+        let service = KeychainService::for_profile(profile_name);
         let entries = secret.entries();
         // Clear stale values before writing the new ones: if a delete fails
         // midway we must not leave a fresh client_id paired with the previous
         // account's access token.
         for (key, value) in &entries {
             if value.is_none() {
-                self.delete_value(profile_name, *key)?;
+                self.backend.delete(&service, (*key).into())?;
             }
         }
         for (key, value) in &entries {
             if let Some(value) = value {
-                self.set_value(profile_name, *key, value)?;
+                self.backend.set(&service, (*key).into(), value)?;
             }
         }
         Ok(())
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
+        let service = KeychainService::for_profile(profile_name);
         // Attempt every key so one failure doesn't leave the rest behind.
         let mut first_error = None;
         for key in SecretKey::ALL {
-            if let Err(e) = self.delete_value(profile_name, *key) {
+            if let Err(e) = self.backend.delete(&service, (*key).into()) {
                 warn!(key = key.as_str(), error = %e, "failed to delete keyring entry");
                 first_error.get_or_insert(e);
             }

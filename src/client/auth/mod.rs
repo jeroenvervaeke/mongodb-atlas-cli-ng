@@ -69,6 +69,7 @@ use bearer_state::{BearerKind, BearerState, UserTokens};
 use service::Auth;
 
 pub use bearer_state::TokenPersistence;
+pub use from_config::FromConfigError;
 pub use service::Authentication;
 
 /// A Tower [`Layer`] that adds authentication to HTTP requests.

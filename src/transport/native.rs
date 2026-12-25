@@ -1,6 +1,10 @@
 //! HTTP over sockets, with TLS from rustls.
+//!
+//! The timeouts need the time driver of the tokio runtime (`enable_time` or
+//! `enable_all`), like the connections need its I/O driver.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::Full;
@@ -8,17 +12,40 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use tower::timeout::Timeout;
+use tower_http::timeout::ResponseBodyTimeout;
 
-pub(crate) type HttpClient = Client<HttpsConnector<HttpConnector>, Full<Bytes>>;
+/// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
+/// of mongodb/atlas-cli-core).
+const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server may stay silent: before the response starts, and
+/// between two parts of its body. It is not a limit on the whole request, so
+/// a long download is not cut off as long as data keeps coming. The Go Atlas
+/// CLI has no such limit: this one only keeps a silent server from hanging
+/// the caller forever.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) type HttpClient =
+    Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>;
 
 pub(crate) fn http_client() -> HttpClient {
+    let mut http_connector = HttpConnector::new();
+    http_connector.set_connect_timeout(Some(DIAL_TIMEOUT));
+    // The HTTPS connector on top decides which schemes are allowed.
+    http_connector.enforce_http(false);
+
     let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_provider_and_webpki_roots(crypto_provider())
         .expect("the crypto provider supports TLS 1.2 or 1.3")
         .https_or_http()
         .enable_http1()
-        .build();
-    Client::builder(TokioExecutor::new()).build(https_connector)
+        .wrap_connector(http_connector);
+    let client = Client::builder(TokioExecutor::new()).build(https_connector);
+
+    Timeout::new(
+        ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
+        RESPONSE_TIMEOUT,
+    )
 }
 
 /// The provider the application installed, or aws-lc-rs when there is none.

@@ -19,6 +19,10 @@ use syn::parse_macro_input;
 /// `...OperationUrlParams` struct: it is never empty, and it is percent-encoded
 /// as one path segment.
 ///
+/// For `POST`, `PUT` and `PATCH` the struct is the JSON request body: the
+/// macro derives `serde::Serialize` for it, so do not derive it yourself. Its
+/// `#[serde(...)]` attributes are kept.
+///
 /// The derives of the request struct are forwarded to the generated
 /// operation struct, but only when they are placed below `#[operation]`: an
 /// attribute macro does not see the attributes above it.
