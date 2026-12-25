@@ -22,6 +22,7 @@ pub enum SecretKind {
     UserAccount,
 }
 
+/// The API key pair of an `api_keys` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApiKeys {
     pub public_api_key: PublicApiKey,
@@ -43,12 +44,13 @@ impl From<ApiKeys> for Secret {
     }
 }
 
+/// The client credentials of a `service_account` profile, with the access token they last acquired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceAccount {
     pub client_id: ClientId,
     pub client_secret: ClientSecret,
-    /// When present, the auth middleware uses it directly instead of making
-    /// a token endpoint request on the first call.
+    /// The token an earlier process acquired. The auth middleware uses it
+    /// until it expires, instead of asking the token endpoint for one first.
     pub cached_token: Option<CachedAccessToken>,
 }
 

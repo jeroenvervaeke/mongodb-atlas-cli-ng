@@ -18,12 +18,14 @@ pub struct BaseUrl {
     parsed: Url,
 }
 
+/// A value that is not a [`BaseUrl`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
     "invalid base URL {0:?}: must be an absolute http or https URL without a query or fragment"
 )]
 pub struct InvalidBaseUrl(String);
 
+/// A path that [`BaseUrl::join`] rejected.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("invalid path {0:?}: must start with `/`")]
 pub struct InvalidPath(String);
@@ -46,6 +48,7 @@ impl BaseUrl {
         }
     }
 
+    /// The URL, without a trailing `/`.
     pub fn as_str(&self) -> &str {
         self.parsed.as_str().trim_end_matches('/')
     }

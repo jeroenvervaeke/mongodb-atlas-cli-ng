@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use url::Url;
 
+use crate::config::{OrgId, ProjectId};
+
 /// The value of one `{parameter}` in the URL of an operation, like a group id
 /// or a cluster name.
 ///
@@ -21,6 +23,7 @@ use url::Url;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PathParameter(String);
 
+/// Why a value cannot be a [`PathParameter`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidPathParameter {
     #[error("a URL path parameter must not be empty")]
@@ -71,8 +74,24 @@ impl TryFrom<String> for PathParameter {
     }
 }
 
+/// An Atlas id is 24 hexadecimal digits, which is always a valid parameter.
+macro_rules! from_id {
+    ($id:ty) => {
+        impl From<&$id> for PathParameter {
+            fn from(id: &$id) -> Self {
+                Self::new(id.as_str()).expect("24 hexadecimal digits are a valid path parameter")
+            }
+        }
+    };
+}
+
+from_id!(OrgId);
+from_id!(ProjectId);
+
 impl fmt::Display for PathParameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The `url` crate only encodes a path segment as part of a URL, so the
+        // value is pushed onto a throwaway one and its path is read back.
         let mut url = Url::parse("https://localhost").map_err(|_| fmt::Error)?;
         url.path_segments_mut()
             .map_err(|()| fmt::Error)?
@@ -101,6 +120,20 @@ mod tests {
         let parameter = PathParameter::new(value).unwrap();
 
         assert_eq!(parameter.to_string(), expected);
+    }
+
+    #[test]
+    fn an_org_id_is_a_parameter_with_the_same_text() {
+        let id = OrgId::new("0123456789abcdef01234567").unwrap();
+
+        assert_eq!(PathParameter::from(&id).as_str(), id.as_str());
+    }
+
+    #[test]
+    fn a_project_id_is_a_parameter_with_the_same_text() {
+        let id = ProjectId::new("0123456789abcdef01234567").unwrap();
+
+        assert_eq!(PathParameter::from(&id).as_str(), id.as_str());
     }
 
     #[test]

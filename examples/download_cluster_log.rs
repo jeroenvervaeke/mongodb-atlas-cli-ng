@@ -86,7 +86,7 @@ async fn main() -> Result<()> {
                 client.config().project_id.as_ref().context(
                     "no group_id: pass --group-id or set project_id in the active profile",
                 )?;
-            PathParameter::new(project_id.to_string())?
+            PathParameter::from(project_id)
         }
     };
     let log_name = args.log_name.api_name();

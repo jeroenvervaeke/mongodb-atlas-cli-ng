@@ -121,6 +121,7 @@ pub struct AccessToken {
     bearer: HeaderValue,
 }
 
+/// Why a value cannot be an [`AccessToken`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InvalidAccessToken {
     #[error(transparent)]

@@ -18,6 +18,14 @@ mod keyring_crate;
 #[cfg(not(target_os = "macos"))]
 pub use keyring_crate::KeyringCrate as OsKeyring;
 
+/// Strict decoding: a lossy conversion would hand a silently mangled secret
+/// to the caller.
+fn utf8(bytes: Vec<u8>) -> Result<String, SecretStoreError> {
+    String::from_utf8(bytes).map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
+        reason: format!("secret is not valid UTF-8: {e}"),
+    })
+}
+
 /// Keeps every value of a secret as its own item in the keyring of the OS.
 pub struct KeyringSecretStore<B = OsKeyring> {
     backend: B,

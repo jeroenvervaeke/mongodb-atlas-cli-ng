@@ -18,10 +18,12 @@ pub enum Version {
 }
 
 impl Version {
+    /// The stable version that was released on this date.
     pub fn date(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
         Date::new(year, month, day).map(Self::Date)
     }
 
+    /// The version that is announced for this date.
     pub fn upcoming(year: i32, month: u32, day: u32) -> Result<Self, InvalidDate> {
         Date::new(year, month, day).map(Self::Upcoming)
     }
@@ -42,6 +44,7 @@ impl fmt::Display for Version {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Date(NaiveDate);
 
+/// A year, month and day that [`Date::new`] rejected.
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 #[error("{year:04}-{month:02}-{day:02} is not a calendar date in the years 0000 to 9999")]
 pub struct InvalidDate {

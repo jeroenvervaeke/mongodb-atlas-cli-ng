@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use tower::{Service, ServiceExt};
 use tracing::{debug, info};
 
-use super::bearer_state::BearerState;
+use super::bearer_state::{BearerState, PersistTokenError};
 use crate::client::error::AuthError;
 use crate::client::oauth;
 use crate::secrets::AccessToken;
@@ -104,6 +104,15 @@ where
     state.persist(&response, now)?;
 
     Ok(response.access_token)
+}
+
+impl<E> From<PersistTokenError> for AuthError<E> {
+    fn from(error: PersistTokenError) -> Self {
+        match error {
+            PersistTokenError::SecretStore(e) => AuthError::SecretStoreError(e),
+            PersistTokenError::SessionStore(e) => AuthError::SessionStoreError(e),
+        }
+    }
 }
 
 #[cfg(test)]

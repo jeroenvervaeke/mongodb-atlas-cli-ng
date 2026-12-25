@@ -14,13 +14,13 @@ use chrono::{DateTime, TimeDelta, Utc};
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body::Body;
-use http_body_util::BodyExt;
 use serde::{Deserialize, Deserializer};
 use tower::{Service, ServiceExt};
 use tracing::{debug, warn};
 use url::Url;
 use url::form_urlencoded::{self, Serializer};
 
+use super::body;
 use crate::secrets::{AccessToken, ClientId, ClientSecret, RefreshToken};
 
 /// The response of an OAuth2 token endpoint.
@@ -187,11 +187,9 @@ where
     let status = response.status();
     debug!(status = %status, "token endpoint responded");
 
-    let body = BodyExt::collect(response.into_body())
+    let body = body::read(response.into_body())
         .await
-        // The error of a body is only known to be `Debug`.
-        .map_err(|e| OAuthError::ReadResponse(format!("{e:?}")))?
-        .to_bytes();
+        .map_err(OAuthError::ReadResponse)?;
 
     if !status.is_success() {
         let body = String::from_utf8_lossy(&body).to_string();

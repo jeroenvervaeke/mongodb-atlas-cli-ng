@@ -6,9 +6,13 @@ use std::{fmt, str::FromStr};
 /// `security -i` on macOS, which splits its input into commands on line
 /// breaks, so those are rejected here instead of deep inside a backend, and
 /// a NUL cannot be passed to a process or a keyring API.
+///
+/// The name is kept in lowercase, as the Go Atlas CLI does: `-P Prod` and
+/// `-P prod` are the same profile there, stored as `[prod]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProfileName(String);
 
+/// A value that is not a [`ProfileName`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("invalid profile name {0:?}: must not be empty or contain line breaks or NUL characters")]
 pub struct InvalidProfileName(String);
@@ -19,7 +23,7 @@ impl ProfileName {
         if name.is_empty() || name.contains(['\n', '\r', '\0']) {
             return Err(InvalidProfileName(name));
         }
-        Ok(Self(name))
+        Ok(Self(name.to_lowercase()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -65,6 +69,11 @@ mod tests {
     #[case("my profile")]
     fn accepts_a_name_on_one_line(#[case] name: &str) {
         assert_eq!(ProfileName::new(name).unwrap().as_str(), name);
+    }
+
+    #[test]
+    fn a_name_is_kept_in_lowercase() {
+        assert_eq!(ProfileName::new("Prod").unwrap().as_str(), "prod");
     }
 
     #[rstest]

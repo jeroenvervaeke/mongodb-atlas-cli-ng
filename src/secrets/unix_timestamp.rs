@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct UnixTimestamp(DateTime<Utc>);
 
+/// Why a value cannot be a [`UnixTimestamp`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum InvalidUnixTimestamp {
     #[error("{0} seconds since the Unix epoch is too far in the future")]

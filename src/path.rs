@@ -9,6 +9,7 @@ use wasi::config_dir;
 #[cfg(target_os = "wasi")]
 mod wasi;
 
+/// Why [`config_directory`] failed.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum GetCLICfgDirectoryError {
     #[error("Could not determine config directory")]
@@ -33,6 +34,7 @@ pub fn config_directory() -> Result<PathBuf, GetCLICfgDirectoryError> {
     Ok(cli_config_dir)
 }
 
+/// Why [`config_file`] failed.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
 pub enum GetCLICfgFilePathError {
     #[error("Could not determine config directory")]
@@ -59,4 +61,19 @@ pub fn config_file() -> Result<PathBuf, GetCLICfgFilePathError> {
 
     // Return the path to the config file
     Ok(config_file_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The location is a contract with the Go Atlas CLI, which keeps its
+    /// config in the same file.
+    #[test]
+    fn the_config_file_is_config_toml_in_the_atlascli_directory() {
+        let file = config_file().unwrap();
+
+        assert!(file.ends_with("atlascli/config.toml"));
+        assert_eq!(file.parent(), Some(config_directory().unwrap().as_path()));
+    }
 }

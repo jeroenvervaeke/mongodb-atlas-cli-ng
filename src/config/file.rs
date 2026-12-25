@@ -26,6 +26,7 @@ pub(super) struct ConfigFile {
     root: Table,
 }
 
+/// Why a config file could not be read.
 #[derive(thiserror::Error, Debug)]
 pub enum ReadConfigFileError {
     #[error("Failed to read config file {0}: {1}")]
@@ -48,6 +49,7 @@ impl From<ReadTomlFileError> for ReadConfigFileError {
     }
 }
 
+/// The config file holds something else than a table under the name of the profile.
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 #[error("Profile {0} is not a table")]
 pub struct ProfileNotATable(String);

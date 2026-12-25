@@ -3,23 +3,14 @@
 
 pub use {bytes, http, serde, serde_json, typed_builder};
 
-use super::version::{Date, Version};
+use super::version::Date;
 
-/// The stable version of a date the macro has read from `version = "..."`.
+/// The date the macro has read from `version = "..."`.
 ///
 /// Panics on a date that does not exist. The macro only calls this in a
 /// `const` item, so that panic is a compile error of the operation and never
 /// happens at run time.
-pub const fn date_version(year: i32, month: u32, day: u32) -> Version {
-    Version::Date(date(year, month, day))
-}
-
-/// Like [`date_version`], for `version = "YYYY-MM-DD.upcoming"`.
-pub const fn upcoming_version(year: i32, month: u32, day: u32) -> Version {
-    Version::Upcoming(date(year, month, day))
-}
-
-const fn date(year: i32, month: u32, day: u32) -> Date {
+pub const fn date(year: i32, month: u32, day: u32) -> Date {
     match Date::new(year, month, day) {
         Ok(date) => date,
         Err(_) => panic!("the version of the operation is not a calendar date"),
@@ -31,26 +22,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn date_version_is_the_stable_version_of_that_date() {
-        const VERSION: Version = date_version(2024, 8, 5);
+    fn date_is_that_calendar_date() {
+        const DATE: Date = date(2024, 8, 5);
 
-        assert_eq!(Some(VERSION), Version::date(2024, 8, 5).ok());
-    }
-
-    #[test]
-    fn upcoming_version_is_the_upcoming_version_of_that_date() {
-        const VERSION: Version = upcoming_version(2025, 1, 1);
-
-        assert_eq!(Some(VERSION), Version::upcoming(2025, 1, 1).ok());
+        assert_eq!(Some(DATE), Date::new(2024, 8, 5).ok());
     }
 
     /// This panic is what turns `version = "2023-02-30"` into a compile
     /// error: the macro itself only checks the shape of the date.
-    #[rstest::rstest]
-    #[case(date_version)]
-    #[case(upcoming_version)]
+    #[test]
     #[should_panic(expected = "not a calendar date")]
-    fn a_date_that_does_not_exist_panics(#[case] version: fn(i32, u32, u32) -> Version) {
-        version(2023, 2, 30);
+    fn a_date_that_does_not_exist_panics() {
+        date(2023, 2, 30);
     }
 }

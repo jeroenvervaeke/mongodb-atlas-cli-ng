@@ -73,12 +73,28 @@ pub enum DigestError {
     InvalidHeader(#[source] InvalidHeaderValue),
 }
 
+/// The `Authorization: Digest ...` header that answers the Digest challenge
+/// of `response`, for a request with `method` to `uri` (path and query).
+///
+/// `Ok(None)` when `response` is not a 401 or offers no Digest challenge.
+pub(crate) fn authorization<B>(
+    response: &Response<B>,
+    keys: &ApiKeys,
+    method: &Method,
+    uri: &str,
+) -> Result<Option<HeaderValue>, DigestError> {
+    let Some(mut challenge) = extract_digest_challenge(response)? else {
+        return Ok(None);
+    };
+    compute_authorization_header(&mut challenge, keys, method, uri).map(Some)
+}
+
 /// The Digest challenge of a `401 Unauthorized` response.
 ///
 /// `Ok(None)` when the response is not a 401 or offers no Digest challenge.
 /// A server can offer several schemes, each in its own `WWW-Authenticate`
 /// header, and scheme names are case-insensitive (RFC 9110 §11.1).
-pub(crate) fn extract_digest_challenge<B>(
+fn extract_digest_challenge<B>(
     response: &Response<B>,
 ) -> Result<Option<WwwAuthenticateHeader>, DigestError> {
     if response.status() != StatusCode::UNAUTHORIZED {
@@ -112,7 +128,7 @@ fn digest_parameters(challenge: &[u8]) -> Option<&[u8]> {
 ///
 /// The public API key is the Digest username, the private one the password.
 /// `challenge` is mutable because it counts how often its nonce was used.
-pub(crate) fn compute_authorization_header(
+fn compute_authorization_header(
     challenge: &mut WwwAuthenticateHeader,
     keys: &ApiKeys,
     method: &Method,
@@ -229,12 +245,12 @@ mod tests {
                 .unwrap();
 
         let header = header.to_str().unwrap();
-        assert!(header.starts_with("Digest "));
-        assert!(header.contains("username=\"my-public-key\""));
-        assert!(header.contains("realm=\"test@example.org\""));
-        assert!(header.contains("nonce=\"abc123\""));
-        assert!(header.contains("uri=\"/api/v2/test\""));
-        assert!(header.contains("response=\""));
         assert!(!header.contains("my-private-key"));
+        let answer = digest_auth::AuthorizationHeader::parse(header).unwrap();
+        assert_eq!(answer.username, "my-public-key");
+        assert_eq!(answer.realm, "test@example.org");
+        assert_eq!(answer.nonce, "abc123");
+        assert_eq!(answer.uri, "/api/v2/test");
+        assert!(!answer.response.is_empty());
     }
 }

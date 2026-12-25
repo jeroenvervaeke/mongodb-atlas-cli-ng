@@ -14,19 +14,21 @@ fn private() -> TokenStream {
 /// A constant, so an impossible date such as February 30 fails to compile.
 fn version_to_tokens(v: &VersionKind) -> TokenStream {
     let private = private();
-    let constant = |constructor: TokenStream, Date { year, month, day }: &Date| {
+    let constant = |variant: TokenStream, Date { year, month, day }: &Date| {
         quote! {
             {
                 const VERSION: ::mongodb_atlas_cli::atlas::Version =
-                    #private::#constructor(#year, #month, #day);
+                    ::mongodb_atlas_cli::atlas::Version::#variant(
+                        #private::date(#year, #month, #day)
+                    );
                 VERSION
             }
         }
     };
     match v {
-        VersionKind::Date(date) => constant(quote! { date_version }, date),
+        VersionKind::Date(date) => constant(quote! { Date }, date),
         VersionKind::Preview => quote! { ::mongodb_atlas_cli::atlas::Version::Preview },
-        VersionKind::Upcoming(date) => constant(quote! { upcoming_version }, date),
+        VersionKind::Upcoming(date) => constant(quote! { Upcoming }, date),
     }
 }
 

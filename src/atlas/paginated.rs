@@ -33,7 +33,7 @@ impl PaginationRequest {
             param("itemsPerPage", &n.to_string());
         }
         if let Some(b) = self.include_count {
-            param("includeCount", if b { "true" } else { "false" });
+            param("includeCount", &b.to_string());
         }
     }
 }
@@ -73,10 +73,12 @@ pub enum LinkRelation {
 }
 
 impl<T> PaginatedResponse<T> {
+    /// The URL of the next page. `None` on the last page.
     pub fn next_link(&self) -> Option<&str> {
         self.link(LinkRelation::Next)
     }
 
+    /// The URL of the previous page. `None` on the first page.
     pub fn previous_link(&self) -> Option<&str> {
         self.link(LinkRelation::Previous)
     }
@@ -88,6 +90,7 @@ impl<T> PaginatedResponse<T> {
             .map(|link| link.href.as_str())
     }
 
+    /// Whether there is a page after this one.
     pub fn has_next(&self) -> bool {
         self.next_link().is_some()
     }

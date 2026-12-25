@@ -44,6 +44,7 @@ impl TryFrom<i64> for ConfigVersion {
     }
 }
 
+/// Why the `version` property of a config file cannot be read.
 #[derive(thiserror::Error, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvalidConfigVersion {
     #[error("config version {0} is not supported, this library reads versions 1 to 3")]

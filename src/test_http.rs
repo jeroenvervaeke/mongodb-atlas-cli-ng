@@ -95,6 +95,44 @@ impl Service<Request<Full<Bytes>>> for MockHttpService {
     }
 }
 
+/// A service that, like one with a rate or concurrency limit, may only be
+/// called after `poll_ready` of that same value: a clone is not ready.
+pub(crate) struct NeedsReady {
+    ready: bool,
+    inner: MockHttpService,
+}
+
+impl NeedsReady {
+    pub(crate) fn new(inner: MockHttpService) -> Self {
+        NeedsReady {
+            ready: false,
+            inner,
+        }
+    }
+}
+
+impl Clone for NeedsReady {
+    fn clone(&self) -> Self {
+        Self::new(self.inner.clone())
+    }
+}
+
+impl Service<Request<Full<Bytes>>> for NeedsReady {
+    type Response = Response<Full<Bytes>>;
+    type Error = TransportError;
+    type Future = <MockHttpService as Service<Request<Full<Bytes>>>>::Future;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.ready = true;
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: Request<Full<Bytes>>) -> Self::Future {
+        assert!(std::mem::take(&mut self.ready), "called without poll_ready");
+        self.inner.call(req)
+    }
+}
+
 pub(crate) fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)

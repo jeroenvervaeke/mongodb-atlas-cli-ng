@@ -10,11 +10,11 @@ use http::{
     header::{ACCEPT, CACHE_CONTROL, EXPIRES},
 };
 use http_body::Body;
-use http_body_util::BodyExt;
 use tower::{Service, ServiceExt};
 use tracing::debug;
 use url::Url;
 
+use super::body;
 use crate::{
     config::auth_server::{AuthServerMetadata, CachedAuthServerMetadata},
     https_url::HttpsUrl,
@@ -93,11 +93,9 @@ where
     }
 
     let (parts, body) = response.into_parts();
-    let body = BodyExt::collect(body)
+    let body = body::read(body)
         .await
-        // The error of a body is only known to be `Debug`.
-        .map_err(|e| DiscoveryError::ReadResponse(format!("{e:?}")))?
-        .to_bytes();
+        .map_err(DiscoveryError::ReadResponse)?;
 
     let metadata: AuthServerMetadata =
         serde_json::from_slice(&body).map_err(DiscoveryError::InvalidMetadata)?;
@@ -255,10 +253,9 @@ mod tests {
         #[case] pairs: &[(http::HeaderName, &'static str)],
         #[case] expected: &str,
     ) {
-        let now: DateTime<Utc> = "2026-11-18T10:00:00Z".parse().unwrap();
         let expected: DateTime<Utc> = expected.parse().unwrap();
 
-        assert_eq!(cache_expiry(&headers(pairs), now), expected);
+        assert_eq!(cache_expiry(&headers(pairs), now()), expected);
     }
 
     #[tokio::test]

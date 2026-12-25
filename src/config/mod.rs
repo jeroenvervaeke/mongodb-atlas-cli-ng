@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use config::{Config, Environment};
 
 use file::ConfigFile;
 use serde::Deserialize;
+use serde::de::IntoDeserializer;
 
 use crate::{
     base_url::BaseUrl,
@@ -26,7 +28,7 @@ pub use id::{InvalidId, OrgId, ProjectId};
 pub use output::{InvalidOutputFormat, OutputFormat};
 pub use version::InvalidConfigVersion;
 
-use property::absent_if_empty;
+use property::{absent_if_empty, absent_if_no_auth, go_bool};
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
     UserAccountSessionStore, get_session_store,
@@ -36,6 +38,7 @@ pub use session::{
 /// Authorization Server. It is the same in every environment.
 const AUTH_CODE_CLIENT_ID: &str = "https://mongodb.com/products/tools/atlas-cli";
 
+/// Why [`load_config`] or [`load_config_from_file`] failed.
 #[derive(thiserror::Error, Debug)]
 pub enum LoadCLIConfigError {
     #[error("Failed to get config file path: {0}")]
@@ -54,6 +57,9 @@ pub enum LoadCLIConfigError {
     FailedToBuildConfig(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
+/// The settings of one profile: the global properties of the config file,
+/// the properties of the profile and the environment variables, each
+/// winning over the one before it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct AtlasCLIConfig {
     /// The image to use for local deployments
@@ -63,11 +69,15 @@ pub struct AtlasCLIConfig {
     #[serde(default, deserialize_with = "absent_if_empty")]
     pub mongosh_path: Option<PathBuf>,
     /// Whether telemetry is enabled or not
+    #[serde(default, deserialize_with = "go_bool")]
     pub telemetry_enabled: Option<bool>,
     /// Whether to skip the update check
+    #[serde(default, deserialize_with = "go_bool")]
     pub skip_update_check: Option<bool>,
 
-    /// The authentication type to use
+    /// The authentication type to use. Absent when the profile is not logged
+    /// in (`no_auth`).
+    #[serde(default, deserialize_with = "absent_if_no_auth")]
     pub auth_type: Option<AuthType>,
     /// The organization ID to use
     #[serde(default, deserialize_with = "absent_if_empty")]
@@ -76,6 +86,7 @@ pub struct AtlasCLIConfig {
     #[serde(default, deserialize_with = "absent_if_empty")]
     pub project_id: Option<ProjectId>,
     /// The service to use
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub service: Option<Service>,
     /// The output format to use
     #[serde(default, deserialize_with = "absent_if_empty")]
@@ -113,6 +124,7 @@ pub struct AtlasCLIConfig {
     pub user_account_session: UserAccountSession,
 }
 
+/// How a profile authenticates: its `auth_type` property.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AuthType {
@@ -120,9 +132,33 @@ pub enum AuthType {
     UserAccount,
     /// The device flow, which was `user_account` before config version 3.
     UserAccountLegacy,
+    /// A public and a private API key, sent with HTTP Digest.
     ApiKeys,
+    /// The OAuth2 client credentials grant.
     ServiceAccount,
 }
+
+/// A value that is not the name of a variant.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct UnknownVariant(serde::de::value::Error);
+
+/// Reads the type from the name serde knows it by, so the names are listed
+/// once.
+macro_rules! from_str_by_name {
+    ($name:ty) => {
+        impl FromStr for $name {
+            type Err = UnknownVariant;
+
+            fn from_str(name: &str) -> Result<Self, Self::Err> {
+                Self::deserialize(name.into_deserializer()).map_err(UnknownVariant)
+            }
+        }
+    };
+}
+
+from_str_by_name!(AuthType);
+from_str_by_name!(Service);
 
 impl From<AuthType> for SecretKind {
     fn from(auth_type: AuthType) -> Self {
@@ -233,7 +269,17 @@ pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadCLI
     let config_file_path = crate::path::config_file()?;
 
     // Load the config from the file
-    load_config_from_file(config_file_path, true, profile_name)
+    load_config_from_file(config_file_path, EnvironmentVariables::Load, profile_name)
+}
+
+/// Whether the environment variables of the process are a layer of the
+/// config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentVariables {
+    /// `MCLI_*` and `MONGODB_ATLAS_*` win over the file.
+    Load,
+    /// Only the file counts.
+    Ignore,
 }
 
 /// Load the config for a given file and profile, optionally loading environment variables
@@ -242,14 +288,13 @@ pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadCLI
 /// memory. The file itself is left as it is.
 pub fn load_config_from_file(
     config_file_path: impl AsRef<Path>,
-    load_environment_variables: bool,
+    environment_variables: EnvironmentVariables,
     profile_name: &ProfileName,
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let config_file = ConfigFile::read(config_file_path.as_ref())?;
-    let environment = if load_environment_variables {
-        environment_sources(None)
-    } else {
-        Vec::new()
+    let environment = match environment_variables {
+        EnvironmentVariables::Load => environment_sources(None),
+        EnvironmentVariables::Ignore => Vec::new(),
     };
 
     build(&config_file, profile_name, environment)
@@ -322,8 +367,45 @@ mod tests {
     #[case("ops_manager_url = ''")]
     #[case("auth_server_url = ''")]
     #[case("output = ''")]
+    #[case("service = ''")]
+    #[case("auth_type = ''")]
     fn a_cleared_property_is_absent(#[case] toml: &str) {
         assert_eq!(config(toml).unwrap(), AtlasCLIConfig::default());
+    }
+
+    #[test]
+    fn a_profile_that_is_not_logged_in_has_no_auth_type() {
+        assert_eq!(config("auth_type = 'no_auth'").unwrap().auth_type, None);
+    }
+
+    #[rstest]
+    #[case("auth_type = 'password'")]
+    #[case("service = 'moon'")]
+    fn rejects_a_name_that_is_not_a_variant(#[case] toml: &str) {
+        assert!(config(toml).is_err());
+    }
+
+    #[rstest]
+    #[case("true", true)]
+    #[case("false", false)]
+    #[case("'y'", true)]
+    #[case("'T'", true)]
+    #[case("'1'", true)]
+    #[case("'YES'", true)]
+    #[case("'n'", false)]
+    #[case("'false'", false)]
+    #[case("'anything else'", false)]
+    fn a_flag_is_read_the_way_the_go_cli_reads_it(#[case] value: &str, #[case] expected: bool) {
+        let config = config(&format!("telemetry_enabled = {value}")).unwrap();
+
+        assert_eq!(config.telemetry_enabled, Some(expected));
+    }
+
+    #[test]
+    fn a_flag_in_the_environment_does_not_have_to_be_true_or_false() {
+        let config = built_under(&[("MONGODB_ATLAS_SKIP_UPDATE_CHECK", "y")]);
+
+        assert_eq!(config.skip_update_check, Some(true));
     }
 
     #[test]
@@ -343,8 +425,8 @@ mod tests {
         assert!(config(toml).is_err());
     }
 
-    /// The config of a file with `org_id` and `project_id` at both levels,
-    /// under these environment variables.
+    /// The config of a file with `org_id` at both levels and `project_id`
+    /// only at the global one, under these environment variables.
     fn built_under(variables: &[(&str, &str)]) -> AtlasCLIConfig {
         let root = toml::from_str(&format!(
             "org_id = '{GLOBAL}'\nproject_id = '{GLOBAL}'\n[default]\norg_id = '{PROFILE}'\n"

@@ -42,7 +42,7 @@ async fn main() -> Result<()> {
     let op = ListGroupClusterOperation::builder()
         .url_parameters(
             ListGroupClusterOperationUrlParams::builder()
-                .group_id(PathParameter::new(group_id.to_string())?)
+                .group_id(PathParameter::from(group_id))
                 .build(),
         )
         .build();

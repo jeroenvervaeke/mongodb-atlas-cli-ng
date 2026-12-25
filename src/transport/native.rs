@@ -4,14 +4,17 @@
 //! `enable_all`), like the connections need its I/O driver.
 
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use http::Request;
 use http_body_util::Full;
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use tower::Service;
 use tower::timeout::Timeout;
 use tower_http::timeout::ResponseBodyTimeout;
 
@@ -25,8 +28,29 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 /// the caller forever.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(crate) type HttpClient =
-    Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>;
+type Stack = Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>;
+
+/// The HTTP client of a native build. Public because it is the default
+/// service of `AtlasClient`; the module is private, so it cannot be named.
+///
+/// A struct and not an alias, so that the layers it is made of are not part
+/// of the type of `AtlasClient`.
+#[derive(Clone)]
+pub struct HttpClient(Stack);
+
+impl Service<Request<Full<Bytes>>> for HttpClient {
+    type Response = <Stack as Service<Request<Full<Bytes>>>>::Response;
+    type Error = <Stack as Service<Request<Full<Bytes>>>>::Error;
+    type Future = <Stack as Service<Request<Full<Bytes>>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: Request<Full<Bytes>>) -> Self::Future {
+        self.0.call(request)
+    }
+}
 
 pub(crate) fn http_client() -> HttpClient {
     let mut http_connector = HttpConnector::new();
@@ -42,10 +66,10 @@ pub(crate) fn http_client() -> HttpClient {
         .wrap_connector(http_connector);
     let client = Client::builder(TokioExecutor::new()).build(https_connector);
 
-    Timeout::new(
+    HttpClient(Timeout::new(
         ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
         RESPONSE_TIMEOUT,
-    )
+    ))
 }
 
 /// The provider the application installed, or aws-lc-rs when there is none.

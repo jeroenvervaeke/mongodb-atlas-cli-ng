@@ -14,6 +14,7 @@ use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, ProfileName, SecretStore};
 use crate::transport::{HttpClient, http_client};
 
+/// Why an [`AtlasClient`] could not be built.
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
     #[error("failed to load config: {0}")]
@@ -183,6 +184,25 @@ mod tests {
         assert_eq!(
             requests[0].uri,
             "https://cloud.mongodb.com/api/atlas/v2/text"
+        );
+    }
+
+    #[tokio::test]
+    async fn every_request_names_the_client_in_its_user_agent() {
+        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
+        let client = AtlasClient::with_service(
+            AtlasCLIConfig::default(),
+            AuthenticationLayer::api_keys(keys),
+            server.clone(),
+        );
+
+        client.execute(GetText).await.unwrap();
+
+        let requests = server.take_captured_requests();
+        assert_eq!(
+            requests[0].headers[USER_AGENT],
+            concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))
         );
     }
 }

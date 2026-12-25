@@ -35,10 +35,8 @@ mod __generated {
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
             {
-                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::__private::date_version(
-                    2024i32,
-                    10u32,
-                    23u32,
+                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                    ::mongodb_atlas_cli::atlas::__private::date(2024i32, 10u32, 23u32),
                 );
                 VERSION
             }

@@ -7,8 +7,10 @@
 //! - **UserAccount** (OAuth2 Bearer + refresh token): Uses an access token
 //!   as a Bearer token, automatically refreshing it at the dedicated
 //!   Authorization Server when expired.
-//! - **UserAccountLegacy** (OAuth2 Bearer + refresh token): The same, with
-//!   tokens of the device flow that predates config version 3.
+//! - **UserAccountLegacy** (OAuth2 Bearer + refresh token): Tokens of the
+//!   device flow that predates config version 3. Their expiry is not known,
+//!   so the access token is used until the server rejects it, and is then
+//!   refreshed at the device-flow token endpoint.
 //! - **ServiceAccount** (OAuth2 Client Credentials): Acquires an access token
 //!   using client_id/client_secret, caching it until expiry.
 //! - **ApiKeys** (HTTP Digest): Performs the digest challenge-response protocol

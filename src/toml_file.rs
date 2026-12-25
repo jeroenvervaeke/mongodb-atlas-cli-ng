@@ -4,7 +4,6 @@ use std::{
     fs,
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 use toml::{Table, Value};
@@ -154,27 +153,13 @@ fn replace(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
         .inspect_err(|_| remove_temp_file(temp_path))
 }
 
-/// Counts the writes of this process, so two of them never share a temp file.
-static NEXT_WRITE: AtomicU64 = AtomicU64::new(0);
-
 /// Next to the target, so the rename stays on one file system.
+///
+/// One name per target is enough: the lock of [`update_locked`] keeps a
+/// second writer out, and a WASI component, which has no lock, runs on one
+/// thread.
 fn temp_path(target: &Path) -> PathBuf {
-    let write = NEXT_WRITE.fetch_add(1, Ordering::Relaxed);
-    let mut name = target.as_os_str().to_os_string();
-    name.push(format!(".{}.{write}.tmp", writer_id()));
-    PathBuf::from(name)
-}
-
-/// Keeps two processes from writing the same temp file.
-#[cfg(not(target_os = "wasi"))]
-fn writer_id() -> u32 {
-    std::process::id()
-}
-
-/// A component has no process id.
-#[cfg(target_os = "wasi")]
-fn writer_id() -> u32 {
-    0
+    target.with_added_extension("tmp")
 }
 
 fn write_temp_file(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
@@ -234,10 +219,9 @@ mod permissions {
 #[cfg(not(target_os = "wasi"))]
 mod lock {
     use std::{
-        ffi::OsString,
         fs::{File, OpenOptions},
         io,
-        path::{Path, PathBuf},
+        path::Path,
     };
 
     /// An exclusive lock, held until this is dropped.
@@ -248,13 +232,11 @@ mod lock {
     /// The lock is on a file of its own next to `path`, because `path` itself
     /// is replaced by every write.
     pub(super) fn exclusive(path: &Path) -> io::Result<Guard> {
-        let mut name = OsString::from(path.as_os_str());
-        name.push(".lock");
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(PathBuf::from(name))?;
+            .open(path.with_added_extension("lock"))?;
         file.lock()?;
         Ok(Guard { _file: file })
     }
@@ -341,13 +323,6 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
-    }
-
-    #[test]
-    fn two_writes_do_not_share_a_temp_file() {
-        let path = Path::new("config.toml");
-
-        assert_ne!(temp_path(path), temp_path(path));
     }
 
     #[cfg(unix)]

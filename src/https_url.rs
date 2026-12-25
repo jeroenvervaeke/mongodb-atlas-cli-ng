@@ -15,6 +15,7 @@ pub struct HttpsUrl {
     parsed: Url,
 }
 
+/// A value that is not an [`HttpsUrl`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("invalid URL {0:?}: must be an absolute https URL without spaces or control characters")]
 pub struct InvalidHttpsUrl(String);
@@ -35,10 +36,12 @@ impl HttpsUrl {
         }
     }
 
+    /// The URL as it was passed in.
     pub fn as_str(&self) -> &str {
         &self.raw
     }
 
+    /// The parsed URL, in the normalised form of the `url` crate.
     pub fn as_url(&self) -> &Url {
         &self.parsed
     }

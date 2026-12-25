@@ -28,9 +28,10 @@ pub enum FromConfigError {
     #[error("no credentials found in the secret store for this profile and auth type")]
     SecretNotFound,
 
-    /// The secret stored in the secret store doesn't match the configured
-    /// `auth_type` (e.g., config says `UserAccount` but the secret store
-    /// contains `ApiKeys`).
+    /// The secret store answered with another kind of secret than the one
+    /// it was asked for. The stores of this crate never do: a profile that
+    /// holds credentials of another kind is a
+    /// [`SecretNotFound`](Self::SecretNotFound).
     #[error("secret type in store doesn't match the configured auth_type")]
     AuthTypeMismatch,
 
@@ -225,6 +226,13 @@ mod tests {
 
     /// The requests a layer built by `from_config` makes when its first
     /// request is answered with a 401 and its second with a 404.
+    /// The `client_id` in the form of a token request.
+    fn client_id_of(request: &CapturedRequest) -> Option<String> {
+        url::form_urlencoded::parse(&request.body)
+            .find(|(key, _)| key == "client_id")
+            .map(|(_, value)| value.into_owned())
+    }
+
     async fn requests(config: &AtlasCLIConfig, secret: Secret) -> Vec<CapturedRequest> {
         let layer = from_config(config, Some(secret)).unwrap();
         let mock_svc = MockHttpService::new(vec![
@@ -374,8 +382,10 @@ mod tests {
 
         let requests = requests(&config, stored_tokens().into()).await;
 
-        let form = String::from_utf8_lossy(&requests[1].body);
-        assert!(form.contains("client_id=0oabtyfelbTBdoucy297"), "{form}");
+        assert_eq!(
+            client_id_of(&requests[1]).as_deref(),
+            Some("0oabtyfelbTBdoucy297")
+        );
     }
 
     #[tokio::test]
@@ -392,10 +402,9 @@ mod tests {
 
         let requests = requests(&config, stored_tokens().into()).await;
 
-        let form = String::from_utf8_lossy(&requests[0].body);
-        assert!(
-            form.contains("client_id=https%3A%2F%2Fmongodb.com%2Fproducts%2Ftools%2Fatlas-cli"),
-            "{form}"
+        assert_eq!(
+            client_id_of(&requests[0]).as_deref(),
+            Some("https://mongodb.com/products/tools/atlas-cli")
         );
     }
 

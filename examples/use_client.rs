@@ -22,13 +22,17 @@
 //! ```
 
 use bytes::Bytes;
-use http::{HeaderValue, Request, header::USER_AGENT};
+use http::{
+    HeaderValue, Method, Request,
+    header::{ACCEPT, USER_AGENT},
+};
 use http_body_util::{BodyExt, Full};
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use tower::{ServiceBuilder, ServiceExt};
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
 use mongodb_atlas_cli::{
+    atlas::{ResponseType, Version},
     client::AuthenticationLayer,
     config,
     secrets::{ProfileName, get_secret_store},
@@ -115,10 +119,11 @@ async fn main() {
         .expect("the path starts with a slash");
     println!("\nRequesting: {uri}");
 
+    let version = Version::date(2024, 8, 5).expect("a calendar date");
     let request = Request::builder()
-        .method("GET")
+        .method(Method::GET)
         .uri(uri)
-        .header("Accept", "application/vnd.atlas.2024-08-05+json")
+        .header(ACCEPT, format!("{version}+{}", ResponseType::Json))
         .body(Full::<Bytes>::default())
         .unwrap();
 

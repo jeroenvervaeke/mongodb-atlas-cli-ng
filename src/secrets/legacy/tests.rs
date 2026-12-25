@@ -297,44 +297,47 @@ fn set_rejects_a_profile_that_is_not_a_table() {
     assert_eq!(original, content(&file));
 }
 
-/// The token a service account acquired is stored with its expiry, and both
-/// are removed again by a secret without one.
 #[test]
-fn keeps_the_cached_token_of_a_service_account_in_step() {
+fn set_stores_the_cached_token_of_a_service_account_with_its_expiry() {
     let name = profile_name("profile_with_service_account");
     let file = file_with(FIXTURE);
     let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
-    let without_token = service_account("id", "secret");
     let with_token = ServiceAccount {
         cached_token: Some(CachedAccessToken {
             token: "token".parse().unwrap(),
             expires_at: Some(UnixTimestamp::new(1_700_000_000).unwrap()),
         }),
-        ..without_token.clone()
+        ..service_account("id", "secret")
     };
 
     legacy_store.set(&name, with_token.clone().into()).unwrap();
+
     let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
     assert_eq!(Some(Secret::ServiceAccount(with_token)), stored.unwrap());
+}
+
+/// A token that stays behind would be used for the next credentials.
+#[test]
+fn set_without_a_cached_token_removes_the_stored_one() {
+    let name = profile_name("p");
+    let file = file_with(
+        "[p]\nclient_id = 'id'\nclient_secret = 'secret'\n\
+         service_account_access_token = 'token'\n\
+         service_account_token_expires_at = '1700000000'\n\
+         service_account_token_client_id = 'id'\n",
+    );
+    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let without_token = service_account("id", "secret");
 
     legacy_store
         .set(&name, without_token.clone().into())
         .unwrap();
+
     let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
     assert_eq!(Some(Secret::ServiceAccount(without_token)), stored.unwrap());
-    let written = content(&file);
-    assert!(
-        !written.contains("service_account_access_token"),
-        "{written}"
-    );
-    assert!(
-        !written.contains("service_account_token_expires_at"),
-        "{written}"
-    );
-    assert!(
-        !written.contains("service_account_token_client_id"),
-        "{written}"
-    );
+    let written: Table = content(&file).parse().unwrap();
+    let keys: Vec<_> = written["p"].as_table().unwrap().keys().collect();
+    assert_eq!(keys, ["client_id", "client_secret"]);
 }
 
 #[test]

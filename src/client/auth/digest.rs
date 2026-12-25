@@ -29,18 +29,15 @@ where
     let probe = (&mut inner).oneshot(req).await.map_err(AuthError::Inner)?;
     debug!(status = %probe.status(), "probe response received");
 
-    let Some(mut challenge) = digest::extract_digest_challenge(&probe)? else {
-        debug!("no digest challenge in response, passing through");
-        return Ok(probe);
-    };
-
     // The query is part of what the Digest response signs.
     let uri = retry
         .uri()
         .path_and_query()
         .map_or("/", |path_and_query| path_and_query.as_str());
-    let authorization =
-        digest::compute_authorization_header(&mut challenge, keys, retry.method(), uri)?;
+    let Some(authorization) = digest::authorization(&probe, keys, retry.method(), uri)? else {
+        debug!("no digest challenge in response, passing through");
+        return Ok(probe);
+    };
     retry.headers_mut().insert(AUTHORIZATION, authorization);
 
     inner.oneshot(retry).await.map_err(AuthError::Inner)
@@ -55,13 +52,18 @@ mod tests {
     use super::*;
     use crate::client::digest::DigestError;
     use crate::client::test_support::{authorization, call_api, call_url};
-    use crate::test_http::{MockHttpService, ok_response, unauthorized_response};
+    use crate::test_http::{CapturedRequest, MockHttpService, ok_response, unauthorized_response};
 
     fn api_keys_layer() -> AuthenticationLayer {
         AuthenticationLayer::api_keys(ApiKeys::new(
             "my-public-key".parse().unwrap(),
             "my-private-key".parse().unwrap(),
         ))
+    }
+
+    /// The Digest answer `request` was sent with.
+    fn digest_answer(request: &CapturedRequest) -> digest_auth::AuthorizationHeader {
+        digest_auth::AuthorizationHeader::parse(authorization(request)).unwrap()
     }
 
     fn challenge_response(challenge: &'static str) -> Response<http_body_util::Full<bytes::Bytes>> {
@@ -88,10 +90,9 @@ mod tests {
         assert_eq!(captured.len(), 2, "expected probe + retry");
         assert!(!captured[0].headers.contains_key(AUTHORIZATION));
         assert_eq!(captured[1].uri, captured[0].uri);
-        let answer = authorization(&captured[1]);
-        assert!(answer.starts_with("Digest "), "{answer}");
-        assert!(answer.contains(r#"username="my-public-key""#), "{answer}");
-        assert!(answer.contains(r#"uri="/test""#), "{answer}");
+        let answer = digest_answer(&captured[1]);
+        assert_eq!(answer.username, "my-public-key");
+        assert_eq!(answer.uri, "/test");
     }
 
     #[tokio::test]
@@ -106,8 +107,7 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK);
         let captured = mock_svc.take_captured_requests();
-        let answer = authorization(&captured[1]);
-        assert!(answer.contains(r#"uri="/test?pageNum=2""#), "{answer}");
+        assert_eq!(digest_answer(&captured[1]).uri, "/test?pageNum=2");
     }
 
     #[tokio::test]

@@ -13,7 +13,6 @@ use url::Url;
 
 use crate::client::auth_server::{self, DiscoverError};
 use crate::client::cached_token::CachedToken;
-use crate::client::error::AuthError;
 use crate::client::oauth::{OAuthTokenResponse, TokenRequest};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession, UserAccountSessionStore};
@@ -89,15 +88,6 @@ pub(super) enum PersistTokenError {
     SecretStore(#[from] SecretStoreError),
     #[error(transparent)]
     SessionStore(#[from] SaveUserAccountSessionError),
-}
-
-impl<E> From<PersistTokenError> for AuthError<E> {
-    fn from(error: PersistTokenError) -> Self {
-        match error {
-            PersistTokenError::SecretStore(e) => AuthError::SecretStoreError(e),
-            PersistTokenError::SessionStore(e) => AuthError::SessionStoreError(e),
-        }
-    }
 }
 
 impl UserTokens {

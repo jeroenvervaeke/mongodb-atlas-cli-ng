@@ -12,7 +12,9 @@ use http::header::{AUTHORIZATION, CONTENT_LENGTH, USER_AGENT};
 use http::{Method, Request, StatusCode};
 use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
 use mongodb_atlas_cli::base_url::BaseUrl;
-use mongodb_atlas_cli::config::{ConfigFileSessionStore, load_config_from_file};
+use mongodb_atlas_cli::config::{
+    ConfigFileSessionStore, EnvironmentVariables, load_config_from_file,
+};
 use mongodb_atlas_cli::secrets::legacy::LegacySecretStore;
 use mongodb_atlas_cli::secrets::{Secret, SecretKind, SecretStore};
 use tempfile::NamedTempFile;
@@ -181,7 +183,9 @@ impl TestClient {
     fn new(profile: &str, base_url: &str) -> Self {
         let config_file = copy_of_fixture("wasi.toml");
         let profile = profile_name(profile);
-        let mut config = load_config_from_file(config_file.path(), false, &profile).unwrap();
+        let mut config =
+            load_config_from_file(config_file.path(), EnvironmentVariables::Ignore, &profile)
+                .unwrap();
         config.ops_manager_url = Some(BaseUrl::new(base_url).unwrap());
 
         let atlas = AtlasClient::new(

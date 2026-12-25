@@ -6,8 +6,6 @@ use base64::{DecodeError, Engine, prelude::*};
 use hex::FromHexError;
 use thiserror::Error;
 
-use crate::secrets::SecretStoreError;
-
 const HEX_ENCODING_PREFIX: &str = "go-keyring-encoded:";
 const BASE64_ENCODING_PREFIX: &str = "go-keyring-base64:";
 
@@ -19,14 +17,6 @@ pub(super) enum DecodePasswordError {
     Utf8(#[from] FromUtf8Error),
     #[error("Invalid base64 value: {0}")]
     Base64(#[from] DecodeError),
-}
-
-impl From<DecodePasswordError> for SecretStoreError {
-    fn from(error: DecodePasswordError) -> Self {
-        SecretStoreError::Serialization {
-            reason: (error.to_string()),
-        }
-    }
 }
 
 /// The plain value of a keychain item. go-keyring wrote it as base64 or hex

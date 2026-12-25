@@ -22,6 +22,7 @@ pub enum OutputFormat {
     GoTemplateFile(PathBuf),
 }
 
+/// A value that is not an [`OutputFormat`].
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 #[error(
     "Invalid output format: {0}, expected json, plaintext, json-path=<expression>, go-template=<template> or go-template-file=<path>"

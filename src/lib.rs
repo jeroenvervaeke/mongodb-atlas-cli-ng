@@ -1,3 +1,11 @@
+//! Library to talk to the MongoDB Atlas Admin API with the config and the
+//! credentials of the Atlas CLI.
+//!
+//! - [`atlas`]: [`atlas::client::AtlasClient`] and the operations it executes.
+//! - [`client`]: the Tower middleware that authenticates requests.
+//! - [`config`]: the config file of the Atlas CLI.
+//! - [`secrets`]: where the credentials of a profile are kept.
+
 #[cfg(all(target_os = "wasi", not(all(target_env = "p3", feature = "wasi"))))]
 compile_error!("on WASI, only the wasm32-wasip3 target with the `wasi` feature is supported");
 

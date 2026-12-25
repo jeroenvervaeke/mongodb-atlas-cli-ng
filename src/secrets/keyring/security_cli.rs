@@ -23,7 +23,7 @@ mod backend;
 mod encoding;
 #[cfg(target_os = "macos")]
 pub use backend::SecurityCli;
-use encoding::decode_password;
+use encoding::{DecodePasswordError, decode_password};
 
 /// The exit code of `security` for errSecItemNotFound.
 const ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
@@ -38,14 +38,16 @@ fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError
     if !output.status.success() {
         return Err(unavailable(output));
     }
-    // Strict decoding, matching the keyring-crate backend: a lossy conversion
-    // would hand a silently mangled secret to the caller.
-    let value = String::from_utf8(output.stdout.clone()).map_err(|e| {
-        SecretStoreError::InvalidKeyStoreFormat {
-            reason: format!("secret is not valid UTF-8: {e}"),
-        }
-    })?;
+    let value = super::utf8(output.stdout.clone())?;
     Ok(Some(decode_password(value.trim().to_string())?))
+}
+
+impl From<DecodePasswordError> for SecretStoreError {
+    fn from(error: DecodePasswordError) -> Self {
+        SecretStoreError::Serialization {
+            reason: error.to_string(),
+        }
+    }
 }
 
 fn build_add_command(

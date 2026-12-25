@@ -46,11 +46,14 @@ fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
     let path = file.path().to_path_buf();
     let expected = user_account("user_account-1234567890", "user_account-0987654321");
 
-    let auth_type =
-        config::load_config_from_file(&path, false, &profile_name("profile_with_user_account"))
-            .expect("should be able to load config file")
-            .auth_type
-            .expect("version 1 tokens stand for an auth type");
+    let auth_type = config::load_config_from_file(
+        &path,
+        config::EnvironmentVariables::Ignore,
+        &profile_name("profile_with_user_account"),
+    )
+    .expect("should be able to load config file")
+    .auth_type
+    .expect("version 1 tokens stand for an auth type");
     let actual = LegacySecretStore::new(path)
         .get(&profile_name("profile_with_user_account"), auth_type.into())
         .expect("should be able to load config file");

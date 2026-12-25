@@ -2,7 +2,7 @@ use pretty_assertions::assert_eq;
 use tempfile::NamedTempFile;
 
 use super::*;
-use crate::config::{AtlasCLIConfig, AuthType, load_config_from_file};
+use crate::config::{AtlasCLIConfig, AuthType, EnvironmentVariables, load_config_from_file};
 use crate::test_files::{content, file_with};
 
 const PROFILE: &str = "profile_with_user_account";
@@ -23,8 +23,12 @@ fn profile_name(name: &str) -> ProfileName {
 }
 
 fn load(config_file: &NamedTempFile) -> AtlasCLIConfig {
-    load_config_from_file(config_file.path(), false, &profile_name(PROFILE))
-        .expect("should be able to load config file")
+    load_config_from_file(
+        config_file.path(),
+        EnvironmentVariables::Ignore,
+        &profile_name(PROFILE),
+    )
+    .expect("should be able to load config file")
 }
 
 fn session(toml: &str) -> Result<UserAccountSession, toml::de::Error> {
@@ -94,10 +98,10 @@ fn the_token_expiry_is_saved_in_utc_without_fractions() {
         .save(&session)
         .expect("should be able to save the session");
 
-    let saved = content(&config_file);
-    assert!(
-        saved.contains("token_expiry = \"2026-11-18T12:00:00Z\"\n"),
-        "{saved}"
+    let saved: toml::Table = content(&config_file).parse().unwrap();
+    assert_eq!(
+        saved[PROFILE]["token_expiry"].as_str(),
+        Some("2026-11-18T12:00:00Z")
     );
 }
 
@@ -129,8 +133,12 @@ fn saving_creates_a_profile_that_is_not_in_the_file() {
         .save(&session)
         .expect("should be able to save the session");
 
-    let loaded = load_config_from_file(config_file.path(), false, &profile_name("new_profile"))
-        .expect("should be able to load config file");
+    let loaded = load_config_from_file(
+        config_file.path(),
+        EnvironmentVariables::Ignore,
+        &profile_name("new_profile"),
+    )
+    .expect("should be able to load config file");
     assert_eq!(session, loaded.user_account_session);
 }
 

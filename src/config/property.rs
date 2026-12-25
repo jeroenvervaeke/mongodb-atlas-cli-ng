@@ -56,3 +56,48 @@ where
         .inspect_err(|e| warn!(error = %e, "ignoring unreadable profile property"))
         .ok())
 }
+
+/// What the Go Atlas CLI writes as the `auth_type` of a profile that is not
+/// logged in.
+const NO_AUTH: &str = "no_auth";
+
+/// An `auth_type` that is absent when it is cleared or says the profile is
+/// not logged in. Any other value has to parse.
+pub(super) fn absent_if_no_auth<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: FromStr,
+    T::Err: fmt::Display,
+{
+    non_empty_string(deserializer)?
+        .filter(|value| value != NO_AUTH)
+        .map(|value| value.parse().map_err(de::Error::custom))
+        .transpose()
+}
+
+/// The texts the Go Atlas CLI reads as true. Every other text is false.
+const GO_TRUE: [&str; 11] = [
+    "t", "T", "true", "True", "TRUE", "y", "Y", "yes", "Yes", "YES", "1",
+];
+
+/// A yes/no property as it is in the file or the environment.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Flag {
+    Bool(bool),
+    Text(String),
+}
+
+/// A yes/no property, read the way the Go Atlas CLI reads it: it never
+/// fails on a text, so that an environment like `=y` does not stop the
+/// config from loading.
+pub(super) fn go_bool<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error> {
+    Ok(
+        Option::<Flag>::deserialize(deserializer)?.map(|flag| match flag {
+            Flag::Bool(value) => value,
+            Flag::Text(text) => GO_TRUE.contains(&text.as_str()),
+        }),
+    )
+}
