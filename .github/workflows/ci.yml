@@ -107,3 +107,40 @@ jobs:
 
     - name: Run tests
       run: cargo test --verbose --lib
+
+  wasi:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Install Rust toolchain
+      run: |
+        rustup update stable
+        rustup default stable
+        rustup component add clippy
+        rustup target add wasm32-wasip3
+
+    - name: Cache cargo registry
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-wasi-cargo-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-wasi-cargo-
+
+    - name: Install cargo-binstall
+      uses: cargo-bins/cargo-binstall@v1.27.0
+
+    # Runs the tests, see .cargo/config.toml. Pinned because the `-S p3` flag and
+    # the WASI 0.3 version it offers belong to the release: bump it with `wasip3`.
+    - name: Install Wasmtime
+      run: cargo binstall --no-confirm wasmtime-cli@52.0.1
+
+    - name: Run clippy
+      run: cargo clippy --target wasm32-wasip3 --features wasi,derive --lib --test wasi -- -D warnings
+
+    - name: Run tests
+      run: cargo test --verbose --target wasm32-wasip3 --features wasi,derive --lib --test wasi
