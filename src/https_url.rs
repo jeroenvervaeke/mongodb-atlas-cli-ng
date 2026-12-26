@@ -3,7 +3,10 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// An absolute `https://` URL.
+use crate::base_url::has_no_credentials;
+
+/// An absolute `https://` URL, without a username or password: it is logged
+/// and printed as it is.
 ///
 /// Keeps the spelling it was created from: OAuth issuers are compared as
 /// strings, and parsing alone would normalise them (for example by adding a
@@ -17,7 +20,9 @@ pub struct HttpsUrl {
 
 /// A value that is not an [`HttpsUrl`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid URL {0:?}: must be an absolute https URL without spaces or control characters")]
+#[error(
+    "invalid URL {0:?}: must be an absolute https URL without a username, password, spaces or control characters"
+)]
 pub struct InvalidHttpsUrl(String);
 
 impl HttpsUrl {
@@ -29,7 +34,11 @@ impl HttpsUrl {
             return Err(InvalidHttpsUrl(raw));
         }
         match Url::parse(&raw) {
-            Ok(parsed) if parsed.scheme() == "https" && parsed.has_host() => {
+            Ok(parsed)
+                if parsed.scheme() == "https"
+                    && parsed.has_host()
+                    && has_no_credentials(&parsed) =>
+            {
                 Ok(Self { raw, parsed })
             }
             _ => Err(InvalidHttpsUrl(raw)),
@@ -98,6 +107,8 @@ mod tests {
     #[case(" https://authorize.mongodb.com")]
     #[case("https://exa\tmple.com")]
     #[case("https://example.com/a b")]
+    #[case("https://user:pw@example.com")]
+    #[case("https://user@example.com")]
     fn rejects_everything_else(#[case] url: &str) {
         assert_eq!(HttpsUrl::new(url), Err(InvalidHttpsUrl(url.to_string())));
     }

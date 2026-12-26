@@ -5,7 +5,7 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
-use http_body_util::{BodyExt, Full};
+use http_body_util::Full;
 use tower::{BoxError, Layer, Service};
 
 use super::Operation;
@@ -84,12 +84,9 @@ where
                 .map_err(OperationError::Service)?;
 
             let status = response.status();
-            let body = response
-                .into_body()
-                .collect()
+            let body = crate::client::body::read(response.into_body())
                 .await
-                .map_err(|e| OperationError::Body(e.into()))?
-                .to_bytes();
+                .map_err(OperationError::Body)?;
 
             if !status.is_success() {
                 return Err(status_error(status, &body));
@@ -112,6 +109,7 @@ fn http_request<O: Operation, E>(
         .endpoint(&op.path())
         .map_err(OperationError::InvalidPath)?;
     let query = op.query();
+    // `query_pairs_mut` adds the `?` by itself, also when no pair follows.
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
     }

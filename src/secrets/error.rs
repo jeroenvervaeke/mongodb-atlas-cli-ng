@@ -10,3 +10,13 @@ pub enum SecretStoreError {
     #[error("Secret too large for the key store: {actual} bytes, max {max}")]
     SecretTooLarge { actual: usize, max: usize },
 }
+
+#[cfg(test)]
+impl SecretStoreError {
+    /// A store that cannot be reached, for a test.
+    pub(crate) fn unavailable(reason: &str) -> Self {
+        Self::KeyStoreUnavailable {
+            reason: reason.to_string(),
+        }
+    }
+}

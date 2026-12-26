@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::{
     path::{GetCLICfgFilePathError, config_file},
     secrets::legacy::LegacySecretStore,
@@ -15,8 +17,8 @@ mod store;
 mod unix_timestamp;
 
 pub use credentials::{
-    AccessToken, ClientId, ClientSecret, EmptyCredential, InvalidAccessToken, PrivateApiKey,
-    PublicApiKey, RefreshToken,
+    AccessToken, AuthCodeClientId, ClientId, ClientSecret, DeviceFlowClientId, EmptyCredential,
+    InvalidAccessToken, PrivateApiKey, PublicApiKey, RefreshToken,
 };
 pub use error::SecretStoreError;
 pub(crate) use key::SecretKey;
@@ -33,13 +35,15 @@ pub use unix_timestamp::{InvalidUnixTimestamp, UnixTimestamp};
 /// file: that is where config version 1 keeps them, and where they stay
 /// when the Go Atlas CLI could not move them to a keyring.
 pub fn get_secret_store() -> Result<Box<dyn SecretStore>, GetCLICfgFilePathError> {
-    let config_file = LegacySecretStore::new(config_file()?);
+    Ok(secret_store_at(config_file()?))
+}
+
+/// The store of [`get_secret_store`], for a config file at another place.
+pub fn secret_store_at(config_file: PathBuf) -> Box<dyn SecretStore> {
+    let config_file = LegacySecretStore::new(config_file);
     #[cfg(not(target_os = "wasi"))]
     if let Some(keyring) = keyring::KeyringSecretStore::new() {
-        return Ok(Box::new(fallback::FallbackSecretStore::new(
-            keyring,
-            config_file,
-        )));
+        return Box::new(fallback::FallbackSecretStore::new(keyring, config_file));
     }
-    Ok(Box::new(config_file))
+    Box::new(config_file)
 }

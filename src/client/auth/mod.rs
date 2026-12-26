@@ -59,7 +59,7 @@ use url::Url;
 use crate::base_url::BaseUrl;
 use crate::config::{UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ApiKeys, ClientId, ServiceAccount, UserAccount};
+use crate::secrets::{ApiKeys, AuthCodeClientId, DeviceFlowClientId, ServiceAccount, UserAccount};
 
 use super::cached_token::CachedToken;
 
@@ -148,7 +148,7 @@ impl AuthenticationLayer {
         account: UserAccount,
         session: UserAccountSession,
         default_issuer: HttpsUrl,
-        client_id: ClientId,
+        client_id: AuthCodeClientId,
         persistence: TokenPersistence,
         session_store: Box<dyn UserAccountSessionStore>,
     ) -> Self {
@@ -168,7 +168,7 @@ impl AuthenticationLayer {
             BearerKind::UserAccount {
                 tokens: UserTokens {
                     refresh_token: account.refresh_token,
-                    client_id,
+                    client_id: client_id.into(),
                     persistence,
                 },
                 issuer,
@@ -197,7 +197,7 @@ impl AuthenticationLayer {
     pub fn user_account_legacy(
         account: UserAccount,
         base_url: &BaseUrl,
-        client_id: ClientId,
+        client_id: DeviceFlowClientId,
         persistence: TokenPersistence,
     ) -> Self {
         Self::bearer(
@@ -205,7 +205,7 @@ impl AuthenticationLayer {
             BearerKind::UserAccountLegacy {
                 tokens: UserTokens {
                     refresh_token: account.refresh_token,
-                    client_id,
+                    client_id: client_id.into(),
                     persistence,
                 },
                 token_endpoint: token_endpoint(base_url, USER_ACCOUNT_LEGACY_TOKEN_PATH),

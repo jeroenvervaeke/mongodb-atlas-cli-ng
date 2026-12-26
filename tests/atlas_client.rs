@@ -17,9 +17,10 @@ use chrono::Utc;
 use http::header::USER_AGENT;
 use http::{Request, Response, StatusCode};
 use http_body_util::Full;
-use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
+use mongodb_atlas_cli::atlas::OperationError;
+use mongodb_atlas_cli::atlas::client::{AtlasClient, TransportError};
 use mongodb_atlas_cli::base_url::BaseUrl;
-use mongodb_atlas_cli::client::AuthenticationLayer;
+use mongodb_atlas_cli::client::{AuthError, AuthenticationLayer};
 use mongodb_atlas_cli::config::{
     ConfigFileSessionStore, EnvironmentVariables, load_config_from_file,
 };
@@ -62,7 +63,7 @@ async fn every_request_names_the_client_in_its_user_agent() {
     let request = requests.try_recv().unwrap();
     assert_eq!(
         request.headers()[USER_AGENT],
-        concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))
+        scenarios::USER_AGENT_OF_THE_CLIENT
     );
 }
 
@@ -134,7 +135,12 @@ async fn unreachable_server_is_a_service_error() {
     let cluster = client.atlas.execute(get_cluster()).await;
 
     assert!(
-        matches!(cluster, Err(OperationError::Service(_))),
+        matches!(
+            cluster,
+            Err(OperationError::Service(AuthError::Inner(
+                TransportError { .. }
+            )))
+        ),
         "cluster = {cluster:?}"
     );
 }

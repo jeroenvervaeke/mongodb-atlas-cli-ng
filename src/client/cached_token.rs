@@ -103,6 +103,13 @@ mod tests {
         assert!(!token.is_expired(DateTime::<Utc>::MAX_UTC));
     }
 
+    #[test]
+    fn a_now_too_late_to_add_the_buffer_to_is_after_every_expiry() {
+        let now = DateTime::<Utc>::MAX_UTC - TimeDelta::seconds(10);
+
+        assert!(expiring(DateTime::<Utc>::MAX_UTC).is_expired(now));
+    }
+
     #[rstest]
     #[case::well_before("2026-11-18T10:59:29Z", false)]
     #[case::a_buffer_before("2026-11-18T10:59:30Z", true)]
@@ -148,6 +155,19 @@ mod tests {
         assert_eq!(
             CachedToken::from(stored),
             expiring(at("2023-11-14T22:13:20Z"))
+        );
+    }
+
+    #[test]
+    fn a_token_without_expiry_is_stored_without_one() {
+        let stored = CachedToken::new(access_token()).to_stored();
+
+        assert_eq!(
+            stored,
+            Some(CachedAccessToken {
+                token: access_token(),
+                expires_at: None
+            })
         );
     }
 

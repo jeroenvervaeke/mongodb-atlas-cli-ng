@@ -76,7 +76,7 @@ cargo build
 ### Running tests
 
 ```bash
-cargo test --features derive
+cargo test --workspace --features derive
 ```
 
 The tests for `wasm32-wasip3` run in [Wasmtime](https://wasmtime.dev) 52.0.1, which has to be on the `PATH`:

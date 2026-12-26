@@ -8,7 +8,7 @@ use crate::base_url::BaseUrl;
 use crate::client::auth_server::DiscoveryError;
 use crate::client::oauth::OAuthError;
 use crate::client::test_support::{
-    API_URL, ISSUER, authorization, call_api, call_request, fresh_metadata, issuer,
+    API_URL, ISSUER, authorization, call_api, call_request, expired, fresh_metadata, issuer,
     metadata_document, post_request, store_expecting_tokens, stored_tokens,
     token_endpoint_response,
 };
@@ -258,11 +258,10 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
 #[tokio::test]
 async fn a_token_that_cannot_be_persisted_is_an_error_but_is_used_from_then_on() {
     let mut store = MockSecretStore::new();
-    store.expect_set().times(1).returning(|_, _| {
-        Err(SecretStoreError::KeyStoreUnavailable {
-            reason: "locked".to_string(),
-        })
-    });
+    store
+        .expect_set()
+        .times(1)
+        .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
     let layer = legacy_layer(store);
     let mock_svc = MockHttpService::new(vec![
         unauthorized_response(),
@@ -307,15 +306,6 @@ async fn an_api_request_that_gets_no_answer_is_an_inner_error() {
         matches!(error, AuthError::Inner("connection reset")),
         "{error:?}"
     );
-}
-
-/// The session of a login whose access token expired an hour ago.
-fn expired_session(metadata: Option<CachedAuthServerMetadata>) -> UserAccountSession {
-    UserAccountSession {
-        token_expiry: Some(Utc::now() - TimeDelta::hours(1)),
-        auth_server_issuer: None,
-        auth_server_metadata: metadata,
-    }
 }
 
 /// A session store that expects one `save` of a session accepted by `check`.
@@ -369,7 +359,10 @@ async fn a_user_account_token_is_used_until_the_expiry_of_its_session() {
 #[tokio::test]
 async fn a_user_account_is_refreshed_at_the_cached_token_endpoint() {
     let layer = user_account_layer(
-        expired_session(Some(fresh_metadata())),
+        expired(UserAccountSession {
+            auth_server_metadata: Some(fresh_metadata()),
+            ..Default::default()
+        }),
         store_expecting_tokens("new-access-token", "new-refresh-token"),
         session_store_expecting(|_| true),
     );
@@ -400,7 +393,10 @@ async fn a_user_account_refresh_saves_the_session_of_the_new_token() {
                 .is_some_and(|expiry| expiry >= before + TimeDelta::hours(1))
     });
     let layer = user_account_layer(
-        expired_session(Some(metadata)),
+        expired(UserAccountSession {
+            auth_server_metadata: Some(metadata),
+            ..Default::default()
+        }),
         store_expecting_tokens("new-access-token", "old-refresh-token"),
         session_store,
     );
@@ -433,7 +429,10 @@ async fn a_user_account_without_fresh_metadata_discovers_its_auth_server_first(
             .is_some_and(|metadata| metadata.cache_expiry > Utc::now())
     });
     let layer = user_account_layer(
-        expired_session(cached),
+        expired(UserAccountSession {
+            auth_server_metadata: cached,
+            ..Default::default()
+        }),
         store_expecting_tokens("new-access-token", "old-refresh-token"),
         session_store,
     );
@@ -459,7 +458,10 @@ async fn a_user_account_without_fresh_metadata_discovers_its_auth_server_first(
 async fn a_failed_discovery_is_an_error_and_nothing_is_persisted() {
     // Neither store expects a call.
     let layer = user_account_layer(
-        expired_session(None),
+        expired(UserAccountSession {
+            auth_server_metadata: None,
+            ..Default::default()
+        }),
         MockSecretStore::new(),
         MockUserAccountSessionStore::new(),
     );
@@ -480,7 +482,10 @@ async fn a_failed_discovery_is_an_error_and_nothing_is_persisted() {
 async fn a_discovery_that_gets_no_answer_is_an_inner_error_and_nothing_is_persisted() {
     // Neither store expects a call.
     let layer = user_account_layer(
-        expired_session(None),
+        expired(UserAccountSession {
+            auth_server_metadata: None,
+            ..Default::default()
+        }),
         MockSecretStore::new(),
         MockUserAccountSessionStore::new(),
     );
@@ -503,7 +508,10 @@ async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_t
         })
     });
     let layer = user_account_layer(
-        expired_session(Some(fresh_metadata())),
+        expired(UserAccountSession {
+            auth_server_metadata: Some(fresh_metadata()),
+            ..Default::default()
+        }),
         store_expecting_tokens("new-access-token", "old-refresh-token"),
         session_store,
     );

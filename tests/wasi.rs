@@ -15,8 +15,10 @@ use std::sync::mpsc::channel;
 
 use http::header::CONTENT_LENGTH;
 use http::{Method, Request, StatusCode};
-use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient, operation};
+use mongodb_atlas_cli::atlas::client::{AtlasClient, TransportError};
+use mongodb_atlas_cli::atlas::{OperationError, operation};
 use mongodb_atlas_cli::base_url::BaseUrl;
+use mongodb_atlas_cli::client::AuthError;
 use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
 use mongodb_atlas_cli::path;
 use mongodb_atlas_cli::profile_name::ProfileName;
@@ -160,7 +162,12 @@ fn unreachable_server_is_a_service_error() {
         let cluster = client.execute(get_cluster()).await;
 
         assert!(
-            matches!(cluster, Err(OperationError::Service(_))),
+            matches!(
+                cluster,
+                Err(OperationError::Service(AuthError::Inner(
+                    TransportError { .. }
+                )))
+            ),
             "cluster = {cluster:?}"
         );
     });

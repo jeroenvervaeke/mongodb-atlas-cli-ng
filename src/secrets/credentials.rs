@@ -105,9 +105,30 @@ credential!(public
     /// The public half of an API key pair: the digest username.
     PublicApiKey);
 credential!(public
-    /// An OAuth2 client id: of a service account, or of the Atlas CLI itself
-    /// for a user account login.
+    /// An OAuth2 client id, as it is sent to a token endpoint: of a service
+    /// account, or of the Atlas CLI itself for a user account login.
     ClientId);
+credential!(public
+    /// The client the Atlas CLI is for the device flow: the one the tokens
+    /// of a `user_account_legacy` login were issued to. Its own type, so
+    /// that it cannot be passed where the Authorization Code client goes.
+    DeviceFlowClientId);
+credential!(public
+    /// The client the Atlas CLI is at the dedicated Authorization Server:
+    /// the one the tokens of a `user_account` login were issued to.
+    AuthCodeClientId);
+
+impl From<DeviceFlowClientId> for ClientId {
+    fn from(client_id: DeviceFlowClientId) -> Self {
+        Self(client_id.0)
+    }
+}
+
+impl From<AuthCodeClientId> for ClientId {
+    fn from(client_id: AuthCodeClientId) -> Self {
+        Self(client_id.0)
+    }
+}
 
 /// An OAuth2 access token, sent as a Bearer token.
 ///
@@ -186,13 +207,15 @@ mod tests {
     }
 
     /// Every credential whose only rule is that it is not empty.
-    fn parse_all(value: &str) -> [Parsed; 5] {
+    fn parse_all(value: &str) -> [Parsed; 7] {
         [
             parsed(value, RefreshToken::expose),
             parsed(value, PrivateApiKey::expose),
             parsed(value, ClientSecret::expose),
             parsed(value, PublicApiKey::as_str),
             parsed(value, ClientId::as_str),
+            parsed(value, DeviceFlowClientId::as_str),
+            parsed(value, AuthCodeClientId::as_str),
         ]
     }
 
@@ -214,6 +237,8 @@ mod tests {
             "ClientSecret",
             "PublicApiKey",
             "ClientId",
+            "DeviceFlowClientId",
+            "AuthCodeClientId",
         ];
         for (parsed, name) in parse_all("").into_iter().zip(names) {
             assert_eq!(parsed, Err(format!("{name} must not be empty")));

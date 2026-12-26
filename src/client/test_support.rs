@@ -9,6 +9,7 @@ use url::Url;
 
 use crate::client::AuthenticationLayer;
 use crate::client::error::AuthError;
+use crate::config::UserAccountSession;
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::https_url::HttpsUrl;
 use crate::secrets::{MockSecretStore, Secret, UserAccount};
@@ -129,4 +130,12 @@ pub(crate) fn authorization(request: &CapturedRequest) -> &str {
     request.headers[http::header::AUTHORIZATION]
         .to_str()
         .unwrap()
+}
+
+/// The session of a login whose access token expired an hour ago.
+pub(crate) fn expired(session: UserAccountSession) -> UserAccountSession {
+    UserAccountSession {
+        token_expiry: Some(chrono::Utc::now() - chrono::TimeDelta::hours(1)),
+        ..session
+    }
 }

@@ -1,25 +1,26 @@
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use serde::Deserialize;
-use serde::de::IntoDeserializer;
 
 use crate::{
     base_url::BaseUrl,
     https_url::HttpsUrl,
-    secrets::{ClientId, SecretKind},
+    secrets::{AuthCodeClientId, DeviceFlowClientId},
 };
 
 pub mod auth_server;
+mod auth_type;
 mod file;
 mod id;
 mod load;
 mod migrate;
 mod output;
 mod property;
+mod service;
 pub mod session;
 mod version;
 
+pub use auth_type::AuthType;
 pub use file::{ProfileNotATable, ReadConfigFileError};
 pub use id::{InvalidId, OrgId, ProjectId};
 pub use load::{
@@ -27,6 +28,8 @@ pub use load::{
     load_config_from_file,
 };
 pub use output::{InvalidOutputFormat, OutputFormat};
+pub use property::UnknownVariant;
+pub use service::Service;
 pub use version::InvalidConfigVersion;
 
 use property::{absent_if_empty, absent_if_no_auth, go_bool};
@@ -38,11 +41,6 @@ pub use session::{
 /// The public OAuth2 client the Atlas CLI is registered as at the
 /// Authorization Server. It is the same in every environment.
 const AUTH_CODE_CLIENT_ID: &str = "https://mongodb.com/products/tools/atlas-cli";
-
-/// The device-flow client of the Atlas CLI in commercial Atlas.
-const CLOUD_CLIENT_ID: &str = "0oabtxactgS3gHIR0297";
-/// The device-flow client of the Atlas CLI in Atlas for Government.
-const CLOUD_GOV_CLIENT_ID: &str = "0oabtyfelbTBdoucy297";
 
 /// The settings of one profile: the properties of the profile, the global
 /// properties of the config file and the environment variables, each winning
@@ -93,7 +91,7 @@ pub struct AtlasCLIConfig {
     /// production. When set, this takes priority over the
     /// hardcoded per-service defaults.
     #[serde(default, deserialize_with = "absent_if_empty")]
-    pub client_id: Option<ClientId>,
+    pub client_id: Option<DeviceFlowClientId>,
 
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
@@ -104,67 +102,11 @@ pub struct AtlasCLIConfig {
     /// `MONGODB_ATLAS_AUTH_CLIENT_ID`. Not `client_id`, which is also the
     /// service account client ID.
     #[serde(default, deserialize_with = "absent_if_empty")]
-    pub auth_client_id: Option<ClientId>,
+    pub auth_client_id: Option<AuthCodeClientId>,
 
     /// What the profile records about the tokens of a `user_account` login.
     #[serde(flatten)]
     pub user_account_session: UserAccountSession,
-}
-
-/// How a profile authenticates: its `auth_type` property.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum AuthType {
-    /// The Authorization Code flow against the dedicated Authorization Server.
-    UserAccount,
-    /// The device flow, which was `user_account` before config version 3.
-    UserAccountLegacy,
-    /// A public and a private API key, sent with HTTP Digest.
-    ApiKeys,
-    /// The OAuth2 client credentials grant.
-    ServiceAccount,
-}
-
-/// A value that is not the name of a variant.
-#[derive(Debug, thiserror::Error)]
-#[error(transparent)]
-pub struct UnknownVariant(serde::de::value::Error);
-
-/// Reads the type from the name serde knows it by, so the names are listed
-/// once.
-macro_rules! from_str_by_name {
-    ($name:ty) => {
-        impl FromStr for $name {
-            type Err = UnknownVariant;
-
-            fn from_str(name: &str) -> Result<Self, Self::Err> {
-                Self::deserialize(name.into_deserializer()).map_err(UnknownVariant)
-            }
-        }
-    };
-}
-
-from_str_by_name!(AuthType);
-from_str_by_name!(Service);
-
-impl From<AuthType> for SecretKind {
-    fn from(auth_type: AuthType) -> Self {
-        match auth_type {
-            AuthType::ApiKeys => SecretKind::ApiKeys,
-            AuthType::ServiceAccount => SecretKind::ServiceAccount,
-            AuthType::UserAccount | AuthType::UserAccountLegacy => SecretKind::UserAccount,
-        }
-    }
-}
-
-/// The Atlas environment a profile talks to: commercial Atlas or Atlas for
-/// Government.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Service {
-    #[default]
-    Cloud,
-    CloudGov,
 }
 
 impl AtlasCLIConfig {
@@ -187,12 +129,12 @@ impl AtlasCLIConfig {
     /// 2. The client of the environment `ops_manager_url` points at, when it
     ///    is one of the known MongoDB environments
     /// 3. Hardcoded per-service default (production Cloud / CloudGov)
-    pub fn cli_client_id(&self) -> ClientId {
+    pub fn cli_client_id(&self) -> DeviceFlowClientId {
         self.client_id
             .clone()
             .or_else(|| {
                 let base_url = self.ops_manager_url.as_ref()?;
-                device_flow_client_id_of(base_url)
+                service::device_flow_client_id_of(base_url)
             })
             .unwrap_or_else(|| self.service.unwrap_or_default().cli_client_id())
     }
@@ -216,60 +158,10 @@ impl AtlasCLIConfig {
     /// Priority (matching the Go CLI):
     /// 1. `auth_client_id` from the config
     /// 2. The registered public client of the Atlas CLI
-    pub fn auth_code_client_id(&self) -> ClientId {
+    pub fn auth_code_client_id(&self) -> AuthCodeClientId {
         self.auth_client_id.clone().unwrap_or_else(|| {
-            ClientId::new(AUTH_CODE_CLIENT_ID).expect("the literal is not empty")
+            AuthCodeClientId::new(AUTH_CODE_CLIENT_ID).expect("the literal is not empty")
         })
-    }
-}
-
-/// The device-flow client that is registered for a MongoDB environment, by
-/// its base URL. The same table as the Go Atlas CLI has.
-fn device_flow_client_id_of(base_url: &BaseUrl) -> Option<ClientId> {
-    let client_id = match base_url.as_str() {
-        "https://localhost:8080"
-        | "http://cloud-local.mmscloudteam.com"
-        | "https://cloud-dev.mongodb.com"
-        | "https://cloud-qa.mongodb.com" => "0oadn4hoajpzxeSEy357",
-        "https://cloud-internal.mongodb.com" => "0oayl6fukpaL0ilPP297",
-        "https://cloud-dev.mongodbgov.com" => "0oafm2iv10KRawp5U357",
-        "https://cloud-stage.mongodb.com" | "https://cloud.mongodb.com" => CLOUD_CLIENT_ID,
-        "https://cloud.mongodbgov.com" => CLOUD_GOV_CLIENT_ID,
-        _ => return None,
-    };
-    Some(ClientId::new(client_id).expect("the literal is not empty"))
-}
-
-impl Service {
-    /// The default base URL for this service environment.
-    pub fn default_base_url(&self) -> BaseUrl {
-        let base_url = match self {
-            Service::Cloud => "https://cloud.mongodb.com",
-            Service::CloudGov => "https://cloud.mongodbgov.com",
-        };
-        BaseUrl::new(base_url).expect("the literal is an absolute https URL")
-    }
-
-    /// The well-known OAuth2 client ID for the Atlas CLI device flow.
-    ///
-    /// This is the public client ID registered with MongoDB's identity
-    /// provider specifically for the Atlas CLI. It is not a secret.
-    pub fn cli_client_id(&self) -> ClientId {
-        let client_id = match self {
-            Service::Cloud => CLOUD_CLIENT_ID,
-            Service::CloudGov => CLOUD_GOV_CLIENT_ID,
-        };
-        ClientId::new(client_id).expect("the literal is not empty")
-    }
-
-    /// The Authorization Server that issues `user_account` tokens for this
-    /// service environment.
-    pub fn default_auth_server_issuer(&self) -> HttpsUrl {
-        let issuer = match self {
-            Service::Cloud => "https://authorize.mongodb.com",
-            Service::CloudGov => "https://authorize.mongodbgov.com",
-        };
-        HttpsUrl::new(issuer).expect("the literal is an absolute https URL")
     }
 }
 
@@ -471,18 +363,6 @@ mod tests {
         };
 
         assert_eq!(config.auth_server_issuer().as_str(), expected);
-    }
-
-    #[rstest]
-    #[case(AuthType::ApiKeys, SecretKind::ApiKeys)]
-    #[case(AuthType::ServiceAccount, SecretKind::ServiceAccount)]
-    #[case(AuthType::UserAccount, SecretKind::UserAccount)]
-    #[case(AuthType::UserAccountLegacy, SecretKind::UserAccount)]
-    fn each_auth_type_reads_its_own_kind_of_secret(
-        #[case] auth_type: AuthType,
-        #[case] expected: SecretKind,
-    ) {
-        assert_eq!(SecretKind::from(auth_type), expected);
     }
 
     #[test]

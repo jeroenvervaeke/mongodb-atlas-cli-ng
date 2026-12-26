@@ -5,8 +5,9 @@ use url::Url;
 
 /// The URL every API request and token endpoint starts with.
 ///
-/// An absolute `http://` or `https://` URL with a host, and without a query
-/// or fragment. `http` is allowed for Ops Manager and local test servers. It
+/// An absolute `http://` or `https://` URL with a host, and without a
+/// username, password, query or fragment. Credentials are refused because
+/// the URL is logged and printed as it is. `http` is allowed for Ops Manager and local test servers. It
 /// never ends in `/`. It is kept in the normalised form of the `url` crate:
 /// surrounding whitespace is gone and a space in the path is percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -20,14 +21,19 @@ pub struct BaseUrl {
 /// A value that is not a [`BaseUrl`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
-    "invalid base URL {0:?}: must be an absolute http or https URL without a query or fragment"
+    "invalid base URL {0:?}: must be an absolute http or https URL without a username, password, query or fragment"
 )]
 pub struct InvalidBaseUrl(String);
 
 /// A path that [`BaseUrl::endpoint`] refused.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid path {0:?}: must not have a `.` or `..` segment or a `\\`")]
+#[error("invalid path {0:?}: must not have a `.` or `..` segment, a `\\`, a tab or a line break")]
 pub struct InvalidEndpointPath(String);
+
+/// Whether the URL has no username and no password.
+pub(crate) fn has_no_credentials(url: &Url) -> bool {
+    url.username().is_empty() && url.password().is_none()
+}
 
 impl BaseUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidBaseUrl> {
@@ -37,7 +43,8 @@ impl BaseUrl {
                 if matches!(parsed.scheme(), "http" | "https")
                     && parsed.has_host()
                     && parsed.query().is_none()
-                    && parsed.fragment().is_none() =>
+                    && parsed.fragment().is_none()
+                    && has_no_credentials(&parsed) =>
             {
                 let path = parsed.path().trim_end_matches('/').to_string();
                 parsed.set_path(&path);
@@ -58,17 +65,20 @@ impl BaseUrl {
     /// host, a missing leading `/` is added, and a `?` or `#` in it is
     /// percent-encoded instead of starting a query or fragment. A path with a
     /// `.` or `..` segment or a `\` is refused: the `url` crate resolves
-    /// those, which would move the endpoint out from under the base URL.
+    /// those, which would move the endpoint out from under the base URL. A
+    /// tab or a line break is refused too: the `url` crate drops those, which
+    /// would address another resource than the one that is written.
     pub fn endpoint(&self, path: &str) -> Result<Url, InvalidEndpointPath> {
         let mut endpoint = self.parsed.clone();
         let base_path = endpoint.path().trim_end_matches('/');
         let joined = format!("{base_path}/{}", path.trim_start_matches('/'));
         endpoint.set_path(&joined);
 
-        // The `url` crate reads a `\` as a `/`. Resolving a dot segment drops
-        // segments, or at the end of the path leaves an empty one behind.
+        // The `url` crate reads a `\` as a `/` and drops a tab or a line
+        // break. Resolving a dot segment drops segments, or at the end of
+        // the path leaves an empty one behind.
         let segments = endpoint.path_segments().map_or(0, Iterator::count);
-        let is_unchanged = !path.contains('\\')
+        let is_unchanged = !path.contains(['\\', '\t', '\n', '\r'])
             && segments == joined.split('/').skip(1).count()
             && endpoint.path().ends_with('/') == joined.ends_with('/');
         if is_unchanged {
@@ -144,6 +154,7 @@ mod tests {
     #[case("@evil.example/x", "https://example.com/ops/@evil.example/x")]
     #[case("//evil.example/x", "https://example.com/ops/evil.example/x")]
     #[case("/x?y=1#z", "https://example.com/ops/x%3Fy=1%23z")]
+    #[case("/x/", "https://example.com/ops/x/")]
     fn endpoint_keeps_the_path_a_path_under_the_base_url(
         #[case] path: &str,
         #[case] expected: &str,
@@ -163,6 +174,9 @@ mod tests {
     #[case("/a/./b")]
     #[case("/a/.")]
     #[case("/a\\b")]
+    #[case("/a\tb")]
+    #[case("/a\nb")]
+    #[case("/a\rb")]
     #[case("/..")]
     #[case("/.")]
     fn endpoint_refuses_a_path_that_would_not_stay_as_it_is_written(
@@ -190,6 +204,8 @@ mod tests {
     #[case("https://")]
     #[case("https://cloud.mongodb.com?x=1")]
     #[case("https://cloud.mongodb.com/#frag")]
+    #[case("https://user:pw@example.com")]
+    #[case("https://user@example.com")]
     fn rejects_everything_else(#[case] url: &str) {
         assert_eq!(BaseUrl::new(url), Err(InvalidBaseUrl(url.to_string())));
     }

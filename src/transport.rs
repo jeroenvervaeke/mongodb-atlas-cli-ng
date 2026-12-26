@@ -1,9 +1,19 @@
 //! The HTTP client that carries requests to the Atlas API.
 //!
 //! Every backend exposes the same two items: `HttpClient`, a Tower service
-//! for `Request<Full<Bytes>>`, and `http_client()` to build one.
+//! for `Request<Full<Bytes>>`, and `http_client()` to build one. Both fail
+//! with [`TransportError`], so the error of the default client is the same
+//! type on every target.
 
 use std::time::Duration;
+
+use tower::BoxError;
+
+/// Why the HTTP client got no response: no connection, a timeout, or a
+/// failure of the backend that sends the request.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct TransportError(#[from] BoxError);
 
 /// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
 /// of mongodb/atlas-cli-core).

@@ -1,5 +1,6 @@
 use http::Method;
 use http::header::{ACCEPT, CONTENT_TYPE};
+use http_body_util::BodyExt;
 use tower::ServiceExt;
 
 use super::*;

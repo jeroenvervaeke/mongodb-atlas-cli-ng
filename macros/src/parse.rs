@@ -9,6 +9,7 @@ use syn::{Attribute, Ident, ItemStruct, LitStr, Token, Type};
 
 const INVALID_VERSION: &str = "version must be YYYY-MM-DD, YYYY-MM-DD.upcoming or preview";
 const DOT_SEGMENT: &str = "url must not have a `.` or `..` segment";
+const REWRITTEN_CHARACTER: &str = "url must not contain a `\\`, a tab or a line break";
 
 /// The generated struct that holds the URL parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,7 +140,7 @@ fn parse_digits(part: &str, len: usize) -> Option<u32> {
 }
 
 /// Checks that the template is a path (leading `/`, no `?` or `#`, no `.` or
-/// `..` segment, balanced braces) and returns its parameter names, e.g.
+/// `..` segment, no `\`, tab or line break, balanced braces) and returns its parameter names, e.g.
 /// "/groups/{group_id}/x" -> [group_id]. A name that is used twice is
 /// returned once.
 fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
@@ -189,6 +190,11 @@ fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
         .any(|segment| matches!(segment, "." | ".."))
     {
         return Err(error(DOT_SEGMENT.to_string()));
+    }
+    // A URL reads a `\` as a `/` and drops a tab or a line break, so the
+    // request would go to another path than the one that is written.
+    if value.contains(['\\', '\t', '\n', '\r']) {
+        return Err(error(REWRITTEN_CHARACTER.to_string()));
     }
     Ok(names)
 }
@@ -268,7 +274,12 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
     let mut response = None;
     // A second attribute would silently replace the first.
     for attr in &item.attrs {
-        if attr.path().is_ident("url") {
+        if attr.path().is_ident("operation") {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "duplicate #[operation] attribute",
+            ));
+        } else if attr.path().is_ident("url") {
             if url_template.replace(attr.parse_args::<LitStr>()?).is_some() {
                 return Err(syn::Error::new_spanned(attr, "duplicate #[url] attribute"));
             }
@@ -403,10 +414,12 @@ mod tests {
     #[case::paginated("paginated, T", Response::Paginated(syn::parse_quote!(T)))]
     #[case::gzip("gzip", Response::Gzip)]
     #[case::empty("empty", Response::Empty)]
+    #[case::generic("Vec<T>", Response::Json(syn::parse_quote!(Vec<T>)))]
+    #[case::path("models::T", Response::Json(syn::parse_quote!(models::T)))]
+    #[case::path_that_ends_in_a_modifier("models::gzip", Response::Json(syn::parse_quote!(models::gzip)))]
     fn parses_response(#[case] args: &str, #[case] expected: Response) {
         let item = format!(r#"#[url("/x")] #[response({args})] struct R {{}}"#);
-        let attr = r#"method = GET, version = "preview""#;
-        assert_eq!(parsed(attr, &item).response, expected);
+        assert_eq!(parsed(VALID_ATTR, &item).response, expected);
     }
 
     #[rstest]
@@ -518,6 +531,26 @@ mod tests {
         VALID_ATTR,
         r#"#[url("/api/./x")] #[response(T)] struct R {}"#,
         DOT_SEGMENT
+    )]
+    #[case::url_with_backslash(
+        VALID_ATTR,
+        r#"#[url("/a\\b")] #[response(T)] struct R {}"#,
+        REWRITTEN_CHARACTER
+    )]
+    #[case::url_with_tab(
+        VALID_ATTR,
+        r#"#[url("/a\tb")] #[response(T)] struct R {}"#,
+        REWRITTEN_CHARACTER
+    )]
+    #[case::url_with_line_break(
+        VALID_ATTR,
+        r#"#[url("/a\nb")] #[response(T)] struct R {}"#,
+        REWRITTEN_CHARACTER
+    )]
+    #[case::operation_twice(
+        VALID_ATTR,
+        r#"#[operation(method = DELETE, version = "preview")] #[url("/x")] #[response(T)] struct R {}"#,
+        "duplicate #[operation] attribute"
     )]
     #[case::url_twice(
         VALID_ATTR,

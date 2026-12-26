@@ -147,7 +147,7 @@ mod tests {
 
     use super::*;
     use crate::client::test_support::{
-        API_URL, authorization, call_api, fresh_metadata, issuer, stored_tokens,
+        API_URL, authorization, call_api, expired, fresh_metadata, issuer, stored_tokens,
         token_endpoint_response,
     };
     use crate::config::session::MockUserAccountSessionStore;
@@ -251,14 +251,6 @@ mod tests {
         assert_eq!(status, http::StatusCode::OK);
     }
 
-    /// The session of a login whose access token expired an hour ago.
-    fn expired(session: UserAccountSession) -> UserAccountSession {
-        UserAccountSession {
-            token_expiry: Some(Utc::now() - TimeDelta::hours(1)),
-            ..session
-        }
-    }
-
     #[rstest]
     #[case::no_auth_type(
         AtlasCLIConfig::default(),
@@ -290,11 +282,9 @@ mod tests {
     #[test]
     fn a_secret_store_that_cannot_be_read_is_an_error() {
         let mut store = MockSecretStore::new();
-        store.expect_get().returning(|_, _| {
-            Err(SecretStoreError::KeyStoreUnavailable {
-                reason: "locked".to_string(),
-            })
-        });
+        store
+            .expect_get()
+            .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
 
         let result = from_config(&config_with(AuthType::ApiKeys), store);
 

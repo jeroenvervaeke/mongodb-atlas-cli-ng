@@ -51,7 +51,7 @@ where
     ReqBody: From<Bytes> + Clone + Send + 'static,
     ResBody: Body + Send + 'static,
     ResBody::Data: Send,
-    // Debug: a body that cannot be read is reported with its error.
+    // Into<BoxError>: a body that cannot be read is reported with its error.
     ResBody::Error: Into<BoxError> + Send,
 {
     type Response = Response<ResBody>;

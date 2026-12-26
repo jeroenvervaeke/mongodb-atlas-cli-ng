@@ -9,12 +9,14 @@ use http::header::CONTENT_LENGTH;
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
 use http_body_util::Full;
-use tower::Service;
+use tower::{BoxError, Service};
 use wasip3::http::client;
 use wasip3::http::types::{Duration, ErrorCode, RequestOptions, RequestOptionsError};
 use wasip3::http_compat::{
     IncomingResponseBody, RequestOptionsExtension, http_from_wasi_response, http_into_wasi_request,
 };
+
+use super::TransportError;
 
 const NANOSECONDS_PER_SECOND: Duration = 1_000_000_000;
 /// `TLSHandshakeTimeout` of Go's `http.DefaultTransport`. The Go Atlas CLI sets
@@ -42,7 +44,7 @@ pub(crate) fn http_client() -> HttpClient {
 
 /// Why a request could not be sent through `wasi:http`.
 #[derive(Debug, thiserror::Error)]
-pub enum SendError {
+enum SendError {
     #[error("the host does not accept request timeouts: {0}")]
     Timeouts(#[from] RequestOptionsError),
 
@@ -52,25 +54,33 @@ pub enum SendError {
 
 impl Service<Request<Full<Bytes>>> for HttpClient {
     type Response = Response<IncomingResponseBody>;
-    type Error = SendError;
+    type Error = TransportError;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
     fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         Poll::Ready(Ok(()))
     }
 
-    fn call(&mut self, mut request: Request<Full<Bytes>>) -> Self::Future {
-        announce_body_length(&mut request);
+    fn call(&mut self, request: Request<Full<Bytes>>) -> Self::Future {
         Box::pin(async move {
-            // `http_into_wasi_request` takes the request options from this extension.
-            request
-                .extensions_mut()
-                .insert(RequestOptionsExtension(timeouts()?));
-            let request = http_into_wasi_request(request)?;
-            let response = client::send(request).await?;
-            Ok(http_from_wasi_response(response)?)
+            send(request)
+                .await
+                .map_err(|e| TransportError::from(BoxError::from(e)))
         })
     }
+}
+
+async fn send(
+    mut request: Request<Full<Bytes>>,
+) -> Result<Response<IncomingResponseBody>, SendError> {
+    announce_body_length(&mut request);
+    // `http_into_wasi_request` takes the request options from this extension.
+    request
+        .extensions_mut()
+        .insert(RequestOptionsExtension(timeouts()?));
+    let request = http_into_wasi_request(request)?;
+    let response = client::send(request).await?;
+    Ok(http_from_wasi_response(response)?)
 }
 
 /// `wasi:http` takes the body as a stream of unknown length. Unless the

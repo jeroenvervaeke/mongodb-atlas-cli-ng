@@ -65,12 +65,6 @@ mod tests {
         ApiKeys::new(public_api_key.parse().unwrap(), "private".parse().unwrap()).into()
     }
 
-    fn unavailable() -> SecretStoreError {
-        SecretStoreError::KeyStoreUnavailable {
-            reason: "locked".into(),
-        }
-    }
-
     fn is_unavailable<T>(result: Result<T, SecretStoreError>) -> bool {
         matches!(result, Err(SecretStoreError::KeyStoreUnavailable { .. }))
     }
@@ -132,7 +126,10 @@ mod tests {
 
     #[test]
     fn a_failing_primary_is_an_error_and_the_fallback_is_not_read() {
-        let found = get(store_with(Err(unavailable())), MockSecretStore::new());
+        let found = get(
+            store_with(Err(SecretStoreError::unavailable("locked"))),
+            MockSecretStore::new(),
+        );
 
         assert!(is_unavailable(found));
     }
@@ -157,8 +154,10 @@ mod tests {
 
     #[test]
     fn a_failing_fallback_read_is_an_error_and_the_primary_is_not_written() {
-        let mut store =
-            FallbackSecretStore::new(MockSecretStore::new(), store_with(Err(unavailable())));
+        let mut store = FallbackSecretStore::new(
+            MockSecretStore::new(),
+            store_with(Err(SecretStoreError::unavailable("locked"))),
+        );
 
         assert!(is_unavailable(
             store.set(&ProfileName::default(), secret("new"))
@@ -171,7 +170,7 @@ mod tests {
         primary
             .expect_set()
             .times(1)
-            .returning(|_, _| Err(unavailable()));
+            .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
         let mut store = FallbackSecretStore::new(primary, store_with(Ok(Some(secret("old")))));
 
         assert!(is_unavailable(
@@ -187,7 +186,7 @@ mod tests {
         fallback
             .expect_set()
             .times(1)
-            .returning(|_, _| Err(unavailable()));
+            .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
         let mut store = FallbackSecretStore::new(expect_set(MockSecretStore::new()), fallback);
 
         assert!(is_unavailable(
@@ -212,7 +211,7 @@ mod tests {
         fallback
             .expect_delete()
             .times(1)
-            .returning(|_| Err(unavailable()));
+            .returning(|_| Err(SecretStoreError::unavailable("locked")));
         let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
 
         assert!(is_unavailable(store.delete(&ProfileName::default())));

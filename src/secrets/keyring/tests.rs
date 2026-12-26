@@ -7,12 +7,6 @@ use crate::secrets::{ApiKeys, CachedAccessToken, UserAccount, secret::test_servi
 
 const SERVICE: &str = "atlascli_default";
 
-fn unavailable(reason: &str) -> SecretStoreError {
-    SecretStoreError::KeyStoreUnavailable {
-        reason: reason.into(),
-    }
-}
-
 fn store(backend: MockKeyringBackend) -> KeyringSecretStore<MockKeyringBackend> {
     KeyringSecretStore { backend }
 }
@@ -131,7 +125,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
     backend
         .expect_delete()
         .times(1)
-        .returning(|_, _| Err(unavailable("locked")));
+        .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
 
     let result = store(backend).set(&ProfileName::default(), test_service_account(None));
 
@@ -176,8 +170,8 @@ fn delete_tries_every_key_and_returns_the_first_error() {
         .expect_delete()
         .times(SecretKey::ALL.len())
         .returning(|_, account| match account.as_str() {
-            "refresh_token" => Err(unavailable("first")),
-            "client_id" => Err(unavailable("second")),
+            "refresh_token" => Err(SecretStoreError::unavailable("first")),
+            "client_id" => Err(SecretStoreError::unavailable("second")),
             _ => Ok(()),
         });
 

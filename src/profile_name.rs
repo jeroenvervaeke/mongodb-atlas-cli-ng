@@ -23,7 +23,8 @@ pub struct ProfileName(String);
 )]
 pub struct InvalidProfileName(String);
 
-/// The top-level property of the config file that is not a profile.
+/// The top-level property that holds the version of the config file. A
+/// profile cannot have this name.
 pub(crate) const CONFIG_VERSION_PROPERTY: &str = "version";
 
 impl ProfileName {

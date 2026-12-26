@@ -8,16 +8,19 @@ use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeader
 use super::layer::OperationLayer;
 use super::{Operation, OperationError};
 use crate::client::{AuthError, AuthenticationLayer};
-use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
+use crate::config::{
+    self, AtlasCLIConfig, ConfigFileSessionStore, EnvironmentVariables, UserAccountSessionStore,
+};
 use crate::profile_name::ProfileName;
 use crate::secrets::{self, SecretStore};
+pub use crate::transport::TransportError;
 use crate::transport::{HttpClient, http_client};
 
 /// Why an [`AtlasClient`] could not be built.
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
     #[error("failed to load config: {0}")]
-    Config(#[from] config::LoadDefaultConfigError),
+    Config(#[from] config::LoadCLIConfigError),
 
     #[error("failed to locate config file: {0}")]
     ConfigFilePath(#[from] crate::path::GetCLICfgFilePathError),
@@ -69,12 +72,13 @@ impl AtlasClient {
 
     /// Build using a named profile — config and secret store loaded from default paths.
     pub fn with_profile(profile: &ProfileName) -> Result<Self, AtlasClientError> {
-        let config = config::load_config(profile)?;
+        let path = crate::path::config_file()?;
+        let config = config::load_config_from_file(&path, EnvironmentVariables::Load, profile)?;
         Self::new(
             config,
             profile,
-            secrets::get_secret_store()?,
-            config::get_session_store(profile)?,
+            secrets::secret_store_at(path.clone()),
+            Box::new(ConfigFileSessionStore::new(path, profile.clone())),
         )
     }
 
@@ -102,7 +106,9 @@ impl<S> AtlasClient<S> {
     /// Execute an [`Operation`] and return its response.
     ///
     /// A failure of the authentication layer or of the service below it is
-    /// an [`OperationError::Service`] that holds the [`AuthError`].
+    /// an [`OperationError::Service`] that holds the [`AuthError`]. When the
+    /// default client gets no response, that is
+    /// `OperationError::Service(AuthError::Inner(TransportError))`.
     pub async fn execute<O, ResBody>(
         &self,
         op: O,

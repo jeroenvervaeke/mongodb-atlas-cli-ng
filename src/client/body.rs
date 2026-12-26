@@ -6,7 +6,7 @@ use http_body_util::BodyExt;
 use tower::BoxError;
 
 /// The whole body.
-pub(super) async fn read<B>(body: B) -> Result<Bytes, BoxError>
+pub(crate) async fn read<B>(body: B) -> Result<Bytes, BoxError>
 where
     B: Body,
     B::Error: Into<BoxError>,

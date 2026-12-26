@@ -16,7 +16,8 @@ use crate::operations::{Cluster, create_cluster, get_cluster};
 /// The requests a stub received, in order.
 pub type Requests = Receiver<Request<String>>;
 
-const USER_AGENT_OF_THE_CLIENT: &str = concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT_OF_THE_CLIENT: &str =
+    concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"));
 
 fn cluster0() -> Cluster {
     Cluster {
@@ -143,8 +144,6 @@ pub async fn api_keys_answer_the_digest_challenge(
     let retry = requests.try_recv().unwrap();
     assert_eq!(retry.uri(), probe.uri());
     let authorization = retry.headers()[AUTHORIZATION].to_str().unwrap();
-    assert!(
-        authorization.starts_with(r#"Digest username="public""#),
-        "authorization = {authorization}"
-    );
+    let answer = digest_auth::AuthorizationHeader::parse(authorization).unwrap();
+    assert_eq!(answer.username, "public");
 }

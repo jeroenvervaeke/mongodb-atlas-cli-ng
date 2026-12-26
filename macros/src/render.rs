@@ -232,7 +232,7 @@ fn emit_operation_impl(code: &ParsedInput) -> TokenStream {
 fn emit_original_struct(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
     let mut item = original.clone();
     item.attrs.retain(|attr| {
-        !["operation", "url", "response"]
+        !["url", "response"]
             .iter()
             .any(|consumed| attr.path().is_ident(consumed))
     });

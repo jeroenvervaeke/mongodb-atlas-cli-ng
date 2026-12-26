@@ -395,9 +395,7 @@ mod tests {
     #[test]
     fn a_failing_read_is_passed_on() {
         let read = Secret::from_entries(SecretKind::ApiKeys, |_| {
-            Err(SecretStoreError::KeyStoreUnavailable {
-                reason: "locked".into(),
-            })
+            Err(SecretStoreError::unavailable("locked"))
         });
 
         assert!(matches!(

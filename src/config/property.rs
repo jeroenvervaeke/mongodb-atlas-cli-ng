@@ -108,3 +108,24 @@ pub(super) fn go_bool<'de, D: Deserializer<'de>>(
         }),
     )
 }
+
+/// A value that is not the name of a variant.
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
+pub struct UnknownVariant(pub(super) serde::de::value::Error);
+
+/// Reads the type from the name serde knows it by, so the names are listed
+/// once.
+macro_rules! from_str_by_name {
+    ($name:ty) => {
+        impl FromStr for $name {
+            type Err = UnknownVariant;
+
+            fn from_str(name: &str) -> Result<Self, Self::Err> {
+                Self::deserialize(name.into_deserializer()).map_err(UnknownVariant)
+            }
+        }
+    };
+}
+
+pub(super) use from_str_by_name;

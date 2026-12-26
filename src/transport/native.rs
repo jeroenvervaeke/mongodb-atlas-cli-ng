@@ -13,25 +13,30 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
-use tower::Service;
 use tower::timeout::Timeout;
+use tower::util::MapErr;
+use tower::{BoxError, Service};
 use tower_http::timeout::ResponseBodyTimeout;
 
-use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT};
+use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT, TransportError};
 
-type Stack = Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>;
+type Stack = MapErr<
+    Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>,
+    fn(BoxError) -> TransportError,
+>;
 
 /// The HTTP client of a native build. Public because it is the default
 /// service of `AtlasClient`; the module is private, so it cannot be named.
 ///
 /// A struct and not an alias, so that the layers it is made of are not part
-/// of the type of `AtlasClient`.
+/// of the type of `AtlasClient`. Its error is [`TransportError`] for the same
+/// reason: the error of the outermost layer is not public API.
 #[derive(Clone)]
 pub struct HttpClient(Stack);
 
 impl Service<Request<Full<Bytes>>> for HttpClient {
     type Response = <Stack as Service<Request<Full<Bytes>>>>::Response;
-    type Error = <Stack as Service<Request<Full<Bytes>>>>::Error;
+    type Error = TransportError;
     type Future = <Stack as Service<Request<Full<Bytes>>>>::Future;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
@@ -57,9 +62,12 @@ pub(crate) fn http_client() -> HttpClient {
         .wrap_connector(http_connector);
     let client = Client::builder(TokioExecutor::new()).build(https_connector);
 
-    HttpClient(Timeout::new(
-        ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
-        RESPONSE_TIMEOUT,
+    HttpClient(MapErr::new(
+        Timeout::new(
+            ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
+            RESPONSE_TIMEOUT,
+        ),
+        TransportError::from,
     ))
 }
 

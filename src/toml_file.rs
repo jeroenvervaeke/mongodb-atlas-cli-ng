@@ -213,7 +213,7 @@ mod permissions {
     use std::{
         fs::{self, File, OpenOptions},
         io::{self, ErrorKind},
-        os::unix::fs::OpenOptionsExt,
+        os::unix::fs::{OpenOptionsExt, PermissionsExt},
         path::Path,
     };
 
@@ -231,7 +231,11 @@ mod permissions {
             .open(path)?;
         match fs::metadata(target) {
             Ok(metadata) => file.set_permissions(metadata.permissions())?,
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            // The mode of `open` only counts when it creates the file: a
+            // temp file that was left behind keeps the permissions it had.
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                file.set_permissions(fs::Permissions::from_mode(NEW_FILE_MODE))?
+            }
             Err(e) => return Err(e),
         }
         Ok(file)
@@ -606,6 +610,23 @@ mod tests {
 
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_is_for_its_owner_only_when_a_temp_file_was_left_behind() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        let left_behind = temp_path(&path);
+        fs::write(&left_behind, "").unwrap();
+        fs::set_permissions(&left_behind, fs::Permissions::from_mode(0o644)).unwrap();
+
+        write(&path, &table("version = 3")).unwrap();
+
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
