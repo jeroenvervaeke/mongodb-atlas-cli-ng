@@ -124,10 +124,8 @@ fn saving_an_empty_session_removes_it_from_the_profile() {
 #[test]
 fn saving_creates_a_profile_that_is_not_in_the_file() {
     let config_file = file_with(FIXTURE);
-    let session = UserAccountSession {
-        token_expiry: Some("2026-11-18T12:00:00Z".parse().unwrap()),
-        ..UserAccountSession::default()
-    };
+    // A whole session: the expiry, the issuer and the metadata.
+    let session = load(&config_file).user_account_session;
 
     ConfigFileSessionStore::new(config_file.path(), profile_name("new_profile"))
         .save(&session)

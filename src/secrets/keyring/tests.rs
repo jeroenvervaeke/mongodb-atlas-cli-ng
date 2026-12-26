@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use mockall::predicate::always;
 
 use super::*;
-use crate::secrets::{ApiKeys, CachedAccessToken, secret::test_service_account};
+use crate::secrets::{ApiKeys, CachedAccessToken, UserAccount, secret::test_service_account};
 
 const SERVICE: &str = "atlascli_default";
 
@@ -107,6 +107,21 @@ fn set_clears_the_stale_token_before_it_writes_the_new_credentials() {
             "set client_id",
             "set client_secret",
         ]
+    );
+}
+
+#[test]
+fn set_writes_the_refresh_token_before_the_access_token() {
+    let (backend, calls) = recording_backend();
+    let account = UserAccount::new("access".parse().unwrap(), "refresh".parse().unwrap());
+
+    store(backend)
+        .set(&ProfileName::default(), Secret::UserAccount(account))
+        .unwrap();
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        ["set refresh_token", "set access_token"]
     );
 }
 

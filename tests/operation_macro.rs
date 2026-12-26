@@ -103,32 +103,37 @@ fn method_is_the_method_of_the_attribute() {
 }
 
 #[test]
-fn url_fills_in_the_url_parameters() {
+fn path_fills_in_the_url_parameters() {
     assert_eq!(
-        download_log().url(),
+        download_log().path(),
         "/api/atlas/v2/groups/abc123/clusters/host-0/logs/mongodb.gz"
     );
 }
 
 #[test]
-fn url_percent_encodes_the_url_parameters() {
+fn path_percent_encodes_the_url_parameters() {
     assert_eq!(
-        delete_cluster("a/b c").url(),
+        delete_cluster("a/b c").path(),
         "/api/atlas/v2/groups/abc123/clusters/a%2Fb%20c"
     );
 }
 
 #[test]
-fn url_of_a_paginated_operation_ends_in_the_pagination() {
+fn query_of_a_paginated_operation_is_the_pagination() {
     let pagination = PaginationRequest {
         page_num: NonZeroU32::new(2),
         ..Default::default()
     };
 
     assert_eq!(
-        list_clusters("abc123", pagination).url(),
-        "/api/atlas/v2/groups/abc123/clusters?pageNum=2"
+        list_clusters("abc123", pagination).query(),
+        [("pageNum", "2".to_string())]
     );
+}
+
+#[test]
+fn an_operation_that_is_not_paginated_has_no_query() {
+    assert!(download_log().query().is_empty());
 }
 
 #[test]

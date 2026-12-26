@@ -10,7 +10,8 @@ use syn::parse_macro_input;
 /// Generates an `Operation` implementation and related types from a request struct.
 ///
 /// Requires companion attributes:
-/// - `#[url("/path/{param}/...")]` — URL template with optional `{param}` placeholders
+/// - `#[url("/path/{param}/...")]` — template of the path, with optional `{param}`
+///   placeholders; it has no query or fragment
 /// - `#[response(Type)]` or `#[response(paginated, Type)]` — JSON response; `paginated` = list endpoint
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 /// - `#[response(empty)]` — no response body (e.g. a `204 No Content`); response type is `()`

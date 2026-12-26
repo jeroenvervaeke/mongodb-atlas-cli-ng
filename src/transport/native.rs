@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Duration;
 
 use bytes::Bytes;
 use http::Request;
@@ -18,15 +17,7 @@ use tower::Service;
 use tower::timeout::Timeout;
 use tower_http::timeout::ResponseBodyTimeout;
 
-/// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
-/// of mongodb/atlas-cli-core).
-const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long the server may stay silent: before the response starts, and
-/// between two parts of its body. It is not a limit on the whole request, so
-/// a long download is not cut off as long as data keeps coming. The Go Atlas
-/// CLI has no such limit: this one only keeps a silent server from hanging
-/// the caller forever.
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT};
 
 type Stack = Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>;
 

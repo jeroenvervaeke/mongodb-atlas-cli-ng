@@ -93,7 +93,8 @@ fn invalid_entry(e: keyring::Error) -> SecretStoreError {
     }
 }
 
-// Compiled under `test` on every OS so the go-keyring naming contract is checked in CI everywhere.
+// Also compiled under `test`, so the go-keyring naming contract is checked on
+// Linux too. Not on macOS: this module is not built there.
 #[cfg(any(windows, test))]
 fn windows_target_name(service: &str, account: &str) -> String {
     format!("{service}:{account}")

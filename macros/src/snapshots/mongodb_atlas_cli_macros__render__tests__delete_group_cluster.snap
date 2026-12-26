@@ -24,7 +24,7 @@ mod __generated {
         fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
             ::mongodb_atlas_cli::atlas::__private::http::Method::DELETE
         }
-        fn url(&self) -> String {
+        fn path(&self) -> ::std::string::String {
             format!(
                 "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
                 self.url_parameters.group_id, cluster_name = self.url_parameters

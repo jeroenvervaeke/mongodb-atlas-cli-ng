@@ -17,19 +17,19 @@ use wasip3::http_compat::{
 };
 
 const NANOSECONDS_PER_SECOND: Duration = 1_000_000_000;
-/// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
-/// of mongodb/atlas-cli-core).
-const DIAL_TIMEOUT: Duration = 5 * NANOSECONDS_PER_SECOND;
 /// `TLSHandshakeTimeout` of Go's `http.DefaultTransport`. The Go Atlas CLI sets
 /// none.
 const TLS_HANDSHAKE_TIMEOUT: Duration = 10 * NANOSECONDS_PER_SECOND;
 /// `wasi:http` has one limit for connecting, which in Wasmtime covers the dial
 /// and the TLS handshake together.
-const CONNECT_TIMEOUT: Duration = DIAL_TIMEOUT + TLS_HANDSHAKE_TIMEOUT;
-/// How long the server may stay silent, before and during the response. The
-/// Go Atlas CLI has no such limit: this one only keeps a silent server from
-/// hanging the component forever.
-const RESPONSE_TIMEOUT: Duration = 300 * NANOSECONDS_PER_SECOND;
+const CONNECT_TIMEOUT: Duration = nanoseconds(super::DIAL_TIMEOUT) + TLS_HANDSHAKE_TIMEOUT;
+/// The limit `wasi:http` has before and between the parts of a response.
+const RESPONSE_TIMEOUT: Duration = nanoseconds(super::RESPONSE_TIMEOUT);
+
+/// A timeout in the unit of `wasi:http`.
+const fn nanoseconds(timeout: std::time::Duration) -> Duration {
+    timeout.as_secs() * NANOSECONDS_PER_SECOND
+}
 
 /// The `wasi:http` client of the host. Public because it is the default
 /// service of `AtlasClient`; the module is private, so it cannot be named.

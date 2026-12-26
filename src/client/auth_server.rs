@@ -244,6 +244,10 @@ mod tests {
     )]
     #[case::no_store(&[(CACHE_CONTROL, "max-age=3600, no-store")], "2026-11-18T10:00:00Z")]
     #[case::no_cache(&[(CACHE_CONTROL, "no-cache, max-age=3600")], "2026-11-18T10:00:00Z")]
+    #[case::second_header(
+        &[(CACHE_CONTROL, "public"), (CACHE_CONTROL, "max-age=60")],
+        "2026-11-18T10:01:00Z"
+    )]
     #[case::unreadable_max_age(
         &[(CACHE_CONTROL, "max-age=soon"), EXPIRES_AT_NOON],
         "2026-11-18T12:00:00Z"

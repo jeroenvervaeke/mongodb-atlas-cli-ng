@@ -44,9 +44,14 @@ pub trait Operation {
 
     /// The HTTP method of the request.
     fn method(&self) -> Method;
-    /// The path and query string, starting with `/`. It is appended to the
-    /// base URL of the config, so it must not contain a scheme or host.
-    fn url(&self) -> String;
+    /// The path under the base URL of the config, starting with `/`. Only
+    /// the path: a `?` or `#` in it is sent as part of the path.
+    fn path(&self) -> String;
+    /// The parameters of the query string, as they are before encoding. None
+    /// by default.
+    fn query(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
     /// The API version, sent in the `Accept` and `Content-Type` headers.
     fn version(&self) -> Version;
     /// The format asked for in the `Accept` header. JSON unless overridden.

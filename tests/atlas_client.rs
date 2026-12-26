@@ -3,15 +3,23 @@
 //! A TCP server inside the test plays the Atlas API, so every request goes
 //! through the real stack: the hyper client, decompression, authentication
 //! and the operation layer. The config and the credentials live in a
-//! temporary copy of a config file.
+//! temporary copy of a config file. Only the `user_account` test answers
+//! from memory: its Authorization Server has to be an https URL.
 #![cfg(not(target_os = "wasi"))]
 
+use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 
+use bytes::Bytes;
+use chrono::Utc;
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, USER_AGENT};
-use http::{Method, Request, StatusCode};
+use http::{Method, Request, Response, StatusCode};
+use http_body_util::Full;
 use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
 use mongodb_atlas_cli::base_url::BaseUrl;
+use mongodb_atlas_cli::client::AuthenticationLayer;
 use mongodb_atlas_cli::config::{
     ConfigFileSessionStore, EnvironmentVariables, load_config_from_file,
 };
@@ -174,6 +182,84 @@ async fn unreachable_server_is_a_service_error() {
         matches!(cluster, Err(OperationError::Service(_))),
         "cluster = {cluster:?}"
     );
+}
+
+/// A `user_account` login is refreshed at its Authorization Server, which is
+/// always an https URL, so the TCP stub cannot play it: here the answers come
+/// from memory. The stores are the real ones, on one config file.
+#[tokio::test]
+async fn user_account_refresh_stores_the_new_tokens_and_the_session_in_the_config_file() {
+    const USER_ACCOUNT_PROFILE: &str = "profile_with_user_account";
+    // The token expiry and the metadata cache of this profile are in the past.
+    let config_file = copy_of_fixture("05-all-credential-types.toml");
+    let path = config_file.path();
+    let profile = profile_name(USER_ACCOUNT_PROFILE);
+    let load = || load_config_from_file(path, EnvironmentVariables::Ignore, &profile).unwrap();
+    let config = load();
+    let auth_layer = AuthenticationLayer::from_config(
+        &config,
+        &profile,
+        Box::new(LegacySecretStore::new(path.to_path_buf())),
+        Box::new(ConfigFileSessionStore::new(path, profile.clone())),
+    )
+    .unwrap();
+    let client = AtlasClient::with_service(
+        config,
+        auth_layer,
+        answering([
+            r#"{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token"}"#,
+            r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#,
+            r#"{"name":"cluster0"}"#,
+        ]),
+    );
+
+    client.execute(get_cluster()).await.unwrap();
+
+    let stored = LegacySecretStore::new(path.to_path_buf())
+        .get(&profile, SecretKind::UserAccount)
+        .unwrap();
+    match stored {
+        Some(Secret::UserAccount(account)) => {
+            assert_eq!(account.access_token.expose(), "new-access");
+            assert_eq!(account.refresh_token.expose(), "new-refresh");
+        }
+        other => panic!("expected a user account, got {other:?}"),
+    }
+    let session = load().user_account_session;
+    assert!(
+        session
+            .token_expiry
+            .is_some_and(|expiry| expiry > Utc::now())
+    );
+    assert!(
+        session
+            .auth_server_metadata
+            .is_some_and(|metadata| metadata.cache_expiry > Utc::now())
+    );
+}
+
+/// A service that answers its requests with these bodies, in order.
+fn answering<const N: usize>(
+    bodies: [&'static str; N],
+) -> impl tower::Service<
+    Request<Full<Bytes>>,
+    Response = Response<Full<Bytes>>,
+    Error = Infallible,
+    Future: Send,
+> + Clone
++ Send
++ 'static {
+    let bodies = Arc::new(Mutex::new(VecDeque::from(bodies)));
+    tower::service_fn(move |_request: Request<Full<Bytes>>| {
+        let body = bodies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("an answer for every request");
+        std::future::ready(Ok(Response::new(Full::new(Bytes::from_static(
+            body.as_bytes(),
+        )))))
+    })
 }
 
 /// A client for one profile of a fresh copy of the config file.

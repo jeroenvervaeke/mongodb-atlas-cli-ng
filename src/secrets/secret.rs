@@ -145,9 +145,13 @@ impl Secret {
                     ),
                 ]
             }
+            // The refresh token first: a store that writes value by value and
+            // stops halfway then holds the new refresh token, which gets a new
+            // access token, and not a new access token next to a refresh
+            // token that was already used.
             Secret::UserAccount(account) => vec![
-                (SecretKey::AccessToken, set(account.access_token.expose())),
                 (SecretKey::RefreshToken, set(account.refresh_token.expose())),
+                (SecretKey::AccessToken, set(account.access_token.expose())),
             ],
         }
     }

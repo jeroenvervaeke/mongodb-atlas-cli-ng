@@ -179,11 +179,7 @@ async fn an_acquired_service_account_token_is_persisted_with_its_expiry() {
         })
         .times(1)
         .returning(|_, _| Ok(()));
-    let persistence = TokenPersistence {
-        secret_store: Box::new(store),
-        profile_name: ProfileName::default(),
-    };
-    let layer = service_account_layer(None, Some(persistence));
+    let layer = service_account_layer(None, Some(persistence(store)));
     let mock_svc = MockHttpService::new(vec![
         token_endpoint_response("service-token", None, Some(3600)),
         ok_response(),

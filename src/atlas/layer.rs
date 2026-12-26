@@ -22,7 +22,7 @@ pub struct OperationLayer {
 }
 
 impl OperationLayer {
-    /// `base_url` is what the URL of every operation is appended to.
+    /// `base_url` is what the path of every operation is appended to.
     pub fn new(base_url: BaseUrl) -> Self {
         Self { base_url }
     }
@@ -42,7 +42,7 @@ impl<S: Clone> Layer<S> for OperationLayer {
 /// Tower [`Service`] that accepts any [`Operation`] and returns `Operation::Response`.
 ///
 /// For each incoming operation it:
-/// 1. Joins the base URL with the operation's path
+/// 1. Joins the base URL with the operation's path and query
 /// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body
 /// 3. Forwards the request to the inner service
 /// 4. Converts the response body into `Operation::Response` via `Operation::parse_response`
@@ -110,9 +110,15 @@ fn http_request<O: Operation>(
     let version = op.version();
     let body = op.request_body().map_err(OperationError::SerializeBody)?;
 
+    let mut url = base_url.endpoint(&op.path());
+    let query = op.query();
+    if !query.is_empty() {
+        url.query_pairs_mut().extend_pairs(query);
+    }
+
     let mut builder = Request::builder()
         .method(op.method())
-        .uri(base_url.join(&op.url())?)
+        .uri(url.as_str())
         .header(
             http::header::ACCEPT,
             format!("{version}+{}", op.response_type()),

@@ -172,10 +172,12 @@ fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
     if rest.contains('}') {
         return Err(error("unmatched `}` in url template".to_string()));
     }
-    // `http::Uri` drops a fragment without an error, and with it the query
-    // that pagination appends behind it.
-    if value.contains('#') {
-        return Err(error("url must not contain a `#` fragment".to_string()));
+    // The template is only the path: a `?` or `#` in it would be sent
+    // percent-encoded, as a part of the path.
+    if value.contains(['?', '#']) {
+        return Err(error(
+            "url must be a path, without a `?` query or a `#` fragment".to_string(),
+        ));
     }
     Ok(names)
 }
@@ -253,13 +255,19 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
 
     let mut url_template = None;
     let mut response = None;
+    // A second attribute would silently replace the first.
     for attr in &item.attrs {
         if attr.path().is_ident("url") {
-            let duplicate = url_template.replace(attr.parse_args::<LitStr>()?);
-            reject_duplicate(duplicate.is_some(), attr, "duplicate #[url] attribute")?;
-        } else if attr.path().is_ident("response") {
-            let duplicate = response.replace(parse_response_attr(attr)?);
-            reject_duplicate(duplicate.is_some(), attr, "duplicate #[response] attribute")?;
+            if url_template.replace(attr.parse_args::<LitStr>()?).is_some() {
+                return Err(syn::Error::new_spanned(attr, "duplicate #[url] attribute"));
+            }
+        } else if attr.path().is_ident("response")
+            && response.replace(parse_response_attr(attr)?).is_some()
+        {
+            return Err(syn::Error::new_spanned(
+                attr,
+                "duplicate #[response] attribute",
+            ));
         }
     }
 
@@ -286,14 +294,6 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
         url_template,
         response,
     })
-}
-
-/// A second attribute would silently replace the first.
-fn reject_duplicate(is_duplicate: bool, attr: &Attribute, message: &str) -> syn::Result<()> {
-    if is_duplicate {
-        return Err(syn::Error::new_spanned(attr, message));
-    }
-    Ok(())
 }
 
 /// Parses `#[operation(<attr>)]` on the struct in `item`, as the macro does.
@@ -489,7 +489,12 @@ mod tests {
     #[case::url_with_fragment(
         VALID_ATTR,
         r#"#[url("/x#y")] #[response(T)] struct R {}"#,
-        "url must not contain a `#` fragment"
+        "url must be a path, without a `?` query or a `#` fragment"
+    )]
+    #[case::url_with_query(
+        VALID_ATTR,
+        r#"#[url("/x?y=1")] #[response(T)] struct R {}"#,
+        "url must be a path, without a `?` query or a `#` fragment"
     )]
     #[case::url_twice(
         VALID_ATTR,

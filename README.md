@@ -86,14 +86,6 @@ rustup target add wasm32-wasip3
 cargo test --target wasm32-wasip3 --features wasi,derive --lib --test wasi
 ```
 
-### Running examples
-
-```bash
-cargo run --example print_default_profile
-```
-
-The examples that define operations need `--features derive`: `cargo run --features derive --example list_clusters`.
-
 ## License
 
 See [LICENSE](LICENSE) for details.

@@ -7,9 +7,8 @@ use url::Url;
 ///
 /// An absolute `http://` or `https://` URL with a host, and without a query
 /// or fragment. `http` is allowed for Ops Manager and local test servers. It
-/// never ends in `/`, so a path that starts with `/` can be appended. It is
-/// kept in the normalised form of the `url` crate: surrounding whitespace is
-/// gone and a space in the path is percent-encoded.
+/// never ends in `/`. It is kept in the normalised form of the `url` crate:
+/// surrounding whitespace is gone and a space in the path is percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct BaseUrl {
@@ -24,11 +23,6 @@ pub struct BaseUrl {
     "invalid base URL {0:?}: must be an absolute http or https URL without a query or fragment"
 )]
 pub struct InvalidBaseUrl(String);
-
-/// A path that [`BaseUrl::join`] rejected.
-#[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid path {0:?}: must start with `/`")]
-pub struct InvalidPath(String);
 
 impl BaseUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidBaseUrl> {
@@ -53,24 +47,16 @@ impl BaseUrl {
         self.parsed.as_str().trim_end_matches('/')
     }
 
-    /// The URL of `path` under this base URL.
+    /// The endpoint at `path` under this base URL.
     ///
-    /// `path` has to start with `/`: without it the path would continue the
-    /// host name, and the request would go to another server.
-    pub fn join(&self, path: &str) -> Result<String, InvalidPath> {
-        if !path.starts_with('/') {
-            return Err(InvalidPath(path.to_string()));
-        }
-
-        Ok(format!("{}{path}", self.as_str()))
-    }
-
-    /// The endpoint at `path` under this base URL, as a parsed URL. `path`
-    /// starts with `/` and has no query or fragment.
-    pub(crate) fn endpoint(&self, path: &str) -> Url {
+    /// `path` is only ever a path: it cannot change the host, a missing
+    /// leading `/` is added, and a `?` or `#` in it is percent-encoded
+    /// instead of starting a query or fragment.
+    pub fn endpoint(&self, path: &str) -> Url {
         let mut endpoint = self.parsed.clone();
         let base_path = endpoint.path().trim_end_matches('/');
-        endpoint.set_path(&format!("{base_path}{path}"));
+        let path = path.trim_start_matches('/');
+        endpoint.set_path(&format!("{base_path}/{path}"));
         endpoint
     }
 }
@@ -119,27 +105,6 @@ mod tests {
         assert_eq!(BaseUrl::new(url).unwrap().as_str(), expected);
     }
 
-    #[test]
-    fn join_appends_the_path() {
-        let base_url = BaseUrl::new("https://example.com/opsmanager/").unwrap();
-
-        assert_eq!(
-            base_url.join("/api/atlas/v2?pretty=true").as_deref(),
-            Ok("https://example.com/opsmanager/api/atlas/v2?pretty=true")
-        );
-    }
-
-    #[rstest]
-    #[case("api/x")]
-    #[case(".evil.example/x")]
-    #[case("@evil.example/x")]
-    #[case("")]
-    fn join_rejects_a_path_without_a_leading_slash(#[case] path: &str) {
-        let base_url = BaseUrl::new("https://example.com").unwrap();
-
-        assert_eq!(base_url.join(path), Err(InvalidPath(path.to_string())));
-    }
-
     #[rstest]
     #[case(
         "https://cloud.mongodb.com",
@@ -151,6 +116,23 @@ mod tests {
     )]
     fn endpoint_is_the_path_under_the_base_url(#[case] base_url: &str, #[case] expected: &str) {
         let endpoint = BaseUrl::new(base_url).unwrap().endpoint("/api/oauth/token");
+
+        assert_eq!(endpoint.as_str(), expected);
+    }
+
+    #[rstest]
+    #[case("api/x", "https://example.com/ops/api/x")]
+    #[case(".evil.example/x", "https://example.com/ops/.evil.example/x")]
+    #[case("@evil.example/x", "https://example.com/ops/@evil.example/x")]
+    #[case("//evil.example/x", "https://example.com/ops/evil.example/x")]
+    #[case("/x?y=1#z", "https://example.com/ops/x%3Fy=1%23z")]
+    fn endpoint_keeps_the_path_a_path_under_the_base_url(
+        #[case] path: &str,
+        #[case] expected: &str,
+    ) {
+        let endpoint = BaseUrl::new("https://example.com/ops")
+            .unwrap()
+            .endpoint(path);
 
         assert_eq!(endpoint.as_str(), expected);
     }

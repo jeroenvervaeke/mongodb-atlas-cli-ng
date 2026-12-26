@@ -115,16 +115,13 @@ async fn main() {
     //
     // The URI is built from the config's base URL so that dev/staging
     // environments are supported automatically.
-    let uri = cfg
-        .base_url()
-        .join("/api/atlas/v2/groups")
-        .expect("the path starts with a slash");
+    let uri = cfg.base_url().endpoint("/api/atlas/v2/groups");
     println!("\nRequesting: {uri}");
 
     let version = Version::date(2024, 8, 5).expect("a calendar date");
     let request = Request::builder()
         .method(Method::GET)
-        .uri(uri)
+        .uri(uri.as_str())
         .header(ACCEPT, format!("{version}+{}", ResponseType::Json))
         .body(Full::<Bytes>::default())
         .unwrap();

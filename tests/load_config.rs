@@ -29,9 +29,10 @@ fn minimal_config() {
     assert_eq!(expected, actual);
 }
 
-#[test]
-fn global_properties_config() {
-    let expected = config::AtlasCLIConfig {
+/// The global properties that the fixtures `01-global-properties.toml` and
+/// `03-all-options.toml` share.
+fn global_properties() -> config::AtlasCLIConfig {
+    config::AtlasCLIConfig {
         local_deployment_image: Some(
             "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
         ),
@@ -39,7 +40,12 @@ fn global_properties_config() {
         telemetry_enabled: Some(true),
         skip_update_check: Some(true),
         ..Default::default()
-    };
+    }
+}
+
+#[test]
+fn global_properties_config() {
+    let expected = global_properties();
 
     let actual = load("01-global-properties.toml", &ProfileName::default());
 
@@ -125,14 +131,8 @@ fn all_options_config_profile_with_user_account_legacy() {
 #[test]
 fn all_options_config_profile_with_api_keys() {
     let expected = config::AtlasCLIConfig {
-        local_deployment_image: Some(
-            "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
-        ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
-        telemetry_enabled: Some(true),
-        skip_update_check: Some(true),
         auth_type: Some(config::AuthType::ApiKeys),
-        ..Default::default()
+        ..global_properties()
     };
 
     let actual = load(
@@ -147,16 +147,10 @@ fn all_options_config_profile_with_api_keys() {
 #[test]
 fn all_options_config_profile_with_service_account() {
     let expected = config::AtlasCLIConfig {
-        local_deployment_image: Some(
-            "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
-        ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
-        telemetry_enabled: Some(true),
-        skip_update_check: Some(true),
         auth_type: Some(config::AuthType::ServiceAccount),
         service: Some(config::Service::CloudGov),
         output: Some(config::OutputFormat::Plaintext),
-        ..Default::default()
+        ..global_properties()
     };
 
     let actual = load(

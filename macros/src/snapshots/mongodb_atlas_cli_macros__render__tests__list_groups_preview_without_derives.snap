@@ -17,10 +17,11 @@ mod __generated {
         fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
             ::mongodb_atlas_cli::atlas::__private::http::Method::GET
         }
-        fn url(&self) -> String {
-            let mut url = "/api/atlas/v2/groups".to_string();
-            self.pagination.append_to(&mut url);
-            url
+        fn path(&self) -> ::std::string::String {
+            "/api/atlas/v2/groups".to_string()
+        }
+        fn query(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
+            self.pagination.query()
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
             ::mongodb_atlas_cli::atlas::Version::Preview

@@ -3,7 +3,6 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-use super::encoding::encode_password;
 use super::{build_add_command, is_not_found, parse_find_output, unavailable};
 use crate::secrets::SecretStoreError;
 use crate::secrets::keyring::{KeychainAccount, KeychainService, KeyringBackend};
@@ -43,7 +42,7 @@ impl KeyringBackend for SecurityCli {
         account: KeychainAccount,
         value: &str,
     ) -> Result<(), SecretStoreError> {
-        let command = build_add_command(service, account, &encode_password(value))?;
+        let command = build_add_command(service, account, value)?;
         let output = run_interactive(&command)?;
         if !output.status.success() {
             return Err(unavailable(&output));

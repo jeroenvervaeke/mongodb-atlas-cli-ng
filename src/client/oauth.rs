@@ -238,6 +238,29 @@ mod tests {
         }
     }
 
+    fn basic_header_of(client_id: &str, client_secret: &str) -> HeaderValue {
+        let request = TokenRequest::client_credentials(
+            token_endpoint(),
+            &client_id.parse().unwrap(),
+            &client_secret.parse().unwrap(),
+        );
+        request.authorization.unwrap()
+    }
+
+    #[test]
+    fn the_basic_credentials_are_form_urlencoded_before_they_are_joined() {
+        // base64 of `a%3Ab:c%25d%2Be+f`.
+        assert_eq!(
+            basic_header_of("a:b", "c%d+e f"),
+            "Basic YSUzQWI6YyUyNWQlMkJlK2Y="
+        );
+    }
+
+    #[test]
+    fn the_basic_header_is_sensitive() {
+        assert!(basic_header_of("id", "secret").is_sensitive());
+    }
+
     #[tokio::test]
     async fn the_token_request_is_a_form_post_with_the_authorization_header() {
         let answer = response(StatusCode::OK, r#"{"access_token":"a"}"#);

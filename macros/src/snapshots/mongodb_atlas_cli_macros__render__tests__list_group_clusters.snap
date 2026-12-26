@@ -27,13 +27,14 @@ mod __generated {
         fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
             ::mongodb_atlas_cli::atlas::__private::http::Method::GET
         }
-        fn url(&self) -> String {
-            let mut url = format!(
+        fn path(&self) -> ::std::string::String {
+            format!(
                 "/api/atlas/v2/groups/{group_id}/clusters", group_id = self
                 .url_parameters.group_id
-            );
-            self.pagination.append_to(&mut url);
-            url
+            )
+        }
+        fn query(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
+            self.pagination.query()
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
             {

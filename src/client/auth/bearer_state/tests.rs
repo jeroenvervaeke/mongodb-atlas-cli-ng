@@ -86,19 +86,6 @@ fn a_service_account_token_request_has_the_client_credentials_in_a_basic_header(
     );
 }
 
-#[test]
-fn the_basic_credentials_are_form_urlencoded_before_they_are_joined() {
-    let state = service_account_state("a:b", "c%d+e f", None);
-
-    let request = state.token_request(token_endpoint());
-
-    // base64 of `a%3Ab:c%25d%2Be+f`.
-    assert_eq!(
-        request.authorization.unwrap(),
-        "Basic YSUzQWI6YyUyNWQlMkJlK2Y="
-    );
-}
-
 #[rstest::rstest]
 #[case::the_cached_token("cached", None)]
 #[case::an_older_token("older", Some("cached"))]
@@ -114,11 +101,4 @@ fn only_the_rejected_token_is_invalidated(
         state.valid_cached_token(Utc::now()),
         still_cached.map(|token| token.parse().unwrap())
     );
-}
-
-#[test]
-fn the_basic_header_is_sensitive() {
-    let request = service_account_state("id", "secret", None).token_request(token_endpoint());
-
-    assert!(request.authorization.unwrap().is_sensitive());
 }

@@ -3,6 +3,18 @@
 //! Every backend exposes the same two items: `HttpClient`, a Tower service
 //! for `Request<Full<Bytes>>`, and `http_client()` to build one.
 
+use std::time::Duration;
+
+/// The dial timeout of the Go Atlas CLI (`timeout` in `transport/transport.go`
+/// of mongodb/atlas-cli-core).
+const DIAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the server may stay silent: before the response starts, and
+/// between two parts of its body. It is not a limit on the whole request, so
+/// a long download is not cut off as long as data keeps coming. The Go Atlas
+/// CLI has no such limit: this one only keeps a silent server from hanging
+/// the caller forever.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
+
 #[cfg(not(target_os = "wasi"))]
 mod native;
 #[cfg(not(target_os = "wasi"))]

@@ -24,6 +24,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 
 use mongodb_atlas_cli::atlas::{PathParameter, client::AtlasClient, operation};
+use mongodb_atlas_cli::config::ProjectId;
 
 // https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-downloadgroupclusterlog
 #[derive(Debug)]
@@ -58,7 +59,7 @@ impl LogName {
 struct Args {
     /// Atlas project (group) ID. Defaults to the project_id in the active profile.
     #[arg(long)]
-    group_id: Option<PathParameter>,
+    group_id: Option<ProjectId>,
 
     /// Hostname of the cluster node whose logs to download.
     #[arg(long)]
@@ -79,22 +80,17 @@ async fn main() -> Result<()> {
 
     let client = AtlasClient::from_defaults().context("failed to create Atlas client")?;
 
-    let group_id = match args.group_id {
-        Some(group_id) => group_id,
-        None => {
-            let project_id =
-                client.config().project_id.as_ref().context(
-                    "no group_id: pass --group-id or set project_id in the active profile",
-                )?;
-            PathParameter::from(project_id)
-        }
-    };
+    let group_id = args
+        .group_id
+        .as_ref()
+        .or(client.config().project_id.as_ref())
+        .context("no group_id: pass --group-id or set project_id in the active profile")?;
     let log_name = args.log_name.api_name();
 
     let op = DownloadGroupClusterLogOperation::builder()
         .url_parameters(
             DownloadGroupClusterLogOperationUrlParams::builder()
-                .group_id(group_id)
+                .group_id(PathParameter::from(group_id))
                 .host_name(args.host_name.clone())
                 .log_name(PathParameter::new(log_name)?)
                 .build(),

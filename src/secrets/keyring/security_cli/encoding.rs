@@ -36,8 +36,6 @@ pub(super) fn decode_password(password: String) -> Result<String, DecodePassword
 }
 
 /// The value as go-keyring writes it to the keychain.
-// Only the macOS backend writes; the tests pin the format on every OS.
-#[cfg(any(target_os = "macos", test))]
 pub(super) fn encode_password(password: &str) -> String {
     // We picked base64 as the default encoding because it is what the zalando keyring library uses by default
     let base64 = BASE64_STANDARD.encode(password);

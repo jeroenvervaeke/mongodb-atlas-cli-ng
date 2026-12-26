@@ -10,24 +10,33 @@ use std::{fmt, str::FromStr};
 /// The name is kept in lowercase, as the Go Atlas CLI does: `-P Prod` and
 /// `-P prod` are the same profile there, stored as `[prod]`. A dot is
 /// rejected, as the Go Atlas CLI does: it separates the profile from its
-/// properties there.
+/// properties there. `version` is rejected too: that name is the config
+/// version property of the file, and a profile table under it would make the
+/// file unreadable.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProfileName(String);
 
 /// A value that is not a [`ProfileName`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
-    "invalid profile name {0:?}: must not be empty or contain dots, line breaks or NUL characters"
+    "invalid profile name {0:?}: must not be empty, be `version` or contain dots, line breaks or NUL characters"
 )]
 pub struct InvalidProfileName(String);
+
+/// The top-level property of the config file that is not a profile.
+const CONFIG_VERSION_PROPERTY: &str = "version";
 
 impl ProfileName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidProfileName> {
         let name = name.into();
-        if name.is_empty() || name.contains(['\n', '\r', '\0', '.']) {
+        let lowercase = name.to_lowercase();
+        if name.is_empty()
+            || name.contains(['\n', '\r', '\0', '.'])
+            || lowercase == CONFIG_VERSION_PROPERTY
+        {
             return Err(InvalidProfileName(name));
         }
-        Ok(Self(name.to_lowercase()))
+        Ok(Self(lowercase))
     }
 
     pub fn as_str(&self) -> &str {
@@ -86,7 +95,9 @@ mod tests {
     #[case("a\rb")]
     #[case("a\0b")]
     #[case("a.b")]
-    fn rejects_empty_dots_line_breaks_and_nul(#[case] name: &str) {
+    #[case("version")]
+    #[case("Version")]
+    fn rejects_empty_dots_line_breaks_nul_and_the_version_property(#[case] name: &str) {
         assert_eq!(
             ProfileName::new(name),
             Err(InvalidProfileName(name.to_string()))

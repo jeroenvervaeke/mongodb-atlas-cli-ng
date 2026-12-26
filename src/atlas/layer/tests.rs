@@ -6,6 +6,14 @@ use super::*;
 use crate::atlas::{ResponseType, Version};
 use crate::test_http::{MockHttpService, NeedsReady, NeverReady, broken_body_service, response};
 
+fn base_url() -> BaseUrl {
+    BaseUrl::new("https://example.com").unwrap()
+}
+
+fn layer() -> OperationLayer {
+    OperationLayer::new(base_url())
+}
+
 struct TestOperation {
     response_type: ResponseType,
     body: &'static str,
@@ -27,8 +35,12 @@ impl Operation for TestOperation {
         Method::PATCH
     }
 
-    fn url(&self) -> String {
-        "/api/atlas/v2/groups/g1?pretty=true".to_string()
+    fn path(&self) -> String {
+        "/api/atlas/v2/groups/g1".to_string()
+    }
+
+    fn query(&self) -> Vec<(&'static str, String)> {
+        vec![("pretty", "true".to_string())]
     }
 
     fn version(&self) -> Version {
@@ -49,12 +61,11 @@ impl Operation for TestOperation {
 }
 
 fn request(op: &TestOperation) -> Request<Full<Bytes>> {
-    let base_url = BaseUrl::new("https://example.com").unwrap();
-    http_request(&base_url, op).unwrap()
+    http_request(&base_url(), op).unwrap()
 }
 
 #[test]
-fn request_goes_to_the_operation_path_under_the_base_url() {
+fn request_goes_to_the_path_and_query_of_the_operation_under_the_base_url() {
     let request = request(&TestOperation::json());
 
     assert_eq!(request.method(), Method::PATCH);
@@ -98,8 +109,31 @@ fn request_has_a_content_type_only_with_a_body(
     assert_eq!(content_type, expected);
 }
 
-/// A GET of `url` that answers with a number.
-struct NumberAt(&'static str);
+#[tokio::test]
+async fn request_carries_the_body_of_the_operation() {
+    let request = request(&TestOperation {
+        response_type: ResponseType::Json,
+        body: "{}",
+    });
+
+    let body = request.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body, "{}");
+}
+
+/// A GET of a path, with a `filter` in its query, that answers with a number.
+struct NumberAt {
+    path: String,
+    filter: Option<&'static str>,
+}
+
+impl NumberAt {
+    fn path(path: &str) -> Self {
+        Self {
+            path: path.to_string(),
+            filter: None,
+        }
+    }
+}
 
 impl Operation for NumberAt {
     type Response = u32;
@@ -108,8 +142,15 @@ impl Operation for NumberAt {
         Method::GET
     }
 
-    fn url(&self) -> String {
-        self.0.to_string()
+    fn path(&self) -> String {
+        self.path.clone()
+    }
+
+    fn query(&self) -> Vec<(&'static str, String)> {
+        self.filter
+            .map(|filter| ("filter", filter.to_string()))
+            .into_iter()
+            .collect()
     }
 
     fn version(&self) -> Version {
@@ -122,17 +163,41 @@ impl Operation for NumberAt {
 }
 
 #[test]
-fn request_fails_when_the_path_of_the_operation_has_no_leading_slash() {
-    let base_url = BaseUrl::new("https://example.com").unwrap();
-    let error = http_request(&base_url, &NumberAt(".evil.example/x")).unwrap_err();
+fn request_without_a_query_has_no_question_mark() {
+    let request = http_request(&base_url(), &NumberAt::path("/x")).unwrap();
 
-    assert!(matches!(error, OperationError::InvalidUrl(_)));
+    assert_eq!(request.uri(), "https://example.com/x");
 }
 
 #[test]
-fn request_fails_when_the_url_of_the_operation_is_not_a_uri() {
-    let base_url = BaseUrl::new("https://example.com").unwrap();
-    let error = http_request(&base_url, &NumberAt("/a b")).unwrap_err();
+fn a_query_value_cannot_add_a_parameter() {
+    let operation = NumberAt {
+        path: "/x".to_string(),
+        filter: Some("a&b=c d"),
+    };
+
+    let request = http_request(&base_url(), &operation).unwrap();
+
+    assert_eq!(request.uri(), "https://example.com/x?filter=a%26b%3Dc+d");
+}
+
+/// A hand-written operation cannot reach another host or lose its query to
+/// a fragment.
+#[rstest::rstest]
+#[case(".evil.example/x", "https://example.com/.evil.example/x")]
+#[case("/groups#top", "https://example.com/groups%23top")]
+#[case("/groups?a=b", "https://example.com/groups%3Fa=b")]
+fn the_path_of_an_operation_is_only_a_path(#[case] path: &str, #[case] expected: &str) {
+    let request = http_request(&base_url(), &NumberAt::path(path)).unwrap();
+
+    assert_eq!(request.uri(), expected);
+}
+
+#[test]
+fn request_fails_when_the_url_of_the_operation_is_too_long_for_a_uri() {
+    let path = format!("/{}", "a".repeat(usize::from(u16::MAX)));
+
+    let error = http_request(&base_url(), &NumberAt::path(&path)).unwrap_err();
 
     assert!(matches!(error, OperationError::BuildRequest(_)));
 }
@@ -148,7 +213,7 @@ fn request_fails_when_the_body_cannot_be_serialized() {
             Method::POST
         }
 
-        fn url(&self) -> String {
+        fn path(&self) -> String {
             "/".to_string()
         }
 
@@ -166,8 +231,7 @@ fn request_fails_when_the_body_cannot_be_serialized() {
         }
     }
 
-    let base_url = BaseUrl::new("https://example.com").unwrap();
-    let error = http_request(&base_url, &Unserializable).unwrap_err();
+    let error = http_request(&base_url(), &Unserializable).unwrap_err();
 
     assert!(matches!(error, OperationError::SerializeBody(_)));
 }
@@ -197,7 +261,7 @@ fn error_status_with_another_body_is_an_unexpected_status(#[case] proxy_body: &s
 }
 
 async fn execute(server: &MockHttpService) -> Result<String, OperationError> {
-    OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+    layer()
         .layer(server.clone())
         .oneshot(TestOperation::json())
         .await
@@ -241,7 +305,7 @@ async fn error_of_the_inner_service_is_a_service_error() {
 
 #[tokio::test]
 async fn a_body_that_cannot_be_read_is_a_body_error() {
-    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+    let error = layer()
         .layer(broken_body_service())
         .oneshot(TestOperation::json())
         .await
@@ -260,10 +324,7 @@ async fn the_service_that_was_polled_ready_is_the_one_that_is_called() {
         "hello",
     )]));
 
-    let result = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
-        .layer(server)
-        .oneshot(TestOperation::json())
-        .await;
+    let result = layer().layer(server).oneshot(TestOperation::json()).await;
 
     assert_eq!(result.unwrap(), "hello");
 }
@@ -272,9 +333,9 @@ async fn the_service_that_was_polled_ready_is_the_one_that_is_called() {
 async fn a_response_that_cannot_be_parsed_is_a_deserialize_error() {
     let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
 
-    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+    let error = layer()
         .layer(server)
-        .oneshot(NumberAt("/x"))
+        .oneshot(NumberAt::path("/x"))
         .await
         .unwrap_err();
 
@@ -283,7 +344,7 @@ async fn a_response_that_cannot_be_parsed_is_a_deserialize_error() {
 
 #[tokio::test]
 async fn an_inner_service_that_is_not_ready_is_a_service_error() {
-    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+    let error = layer()
         .layer(NeverReady)
         .oneshot(TestOperation::json())
         .await

@@ -16,25 +16,17 @@ pub struct PaginationRequest {
 }
 
 impl PaginationRequest {
-    /// Appends the pagination query parameters to a URL path string.
-    pub fn append_to(&self, url: &mut String) {
-        let mut first = !url.contains('?');
-        let mut param = |key: &str, value: &str| {
-            url.push(if first { '?' } else { '&' });
-            first = false;
-            url.push_str(key);
-            url.push('=');
-            url.push_str(value);
-        };
-        if let Some(n) = self.page_num {
-            param("pageNum", &n.to_string());
-        }
-        if let Some(n) = self.items_per_page {
-            param("itemsPerPage", &n.to_string());
-        }
-        if let Some(b) = self.include_count {
-            param("includeCount", &b.to_string());
-        }
+    /// The query parameters that are set, for
+    /// [`Operation::query`](super::Operation::query).
+    pub fn query(&self) -> Vec<(&'static str, String)> {
+        [
+            ("pageNum", self.page_num.map(|n| n.to_string())),
+            ("itemsPerPage", self.items_per_page.map(|n| n.to_string())),
+            ("includeCount", self.include_count.map(|b| b.to_string())),
+        ]
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
     }
 }
 
@@ -115,38 +107,25 @@ mod tests {
     }
 
     #[rstest]
-    #[case("/clusters", pagination(None, None, None), "/clusters")]
-    #[case("/clusters", pagination(Some(3), None, None), "/clusters?pageNum=3")]
+    #[case(pagination(None, None, None), &[])]
+    #[case(pagination(Some(3), None, None), &[("pageNum", "3")])]
+    #[case(pagination(None, Some(50), None), &[("itemsPerPage", "50")])]
+    #[case(pagination(None, None, Some(false)), &[("includeCount", "false")])]
     #[case(
-        "/clusters",
-        pagination(None, Some(50), None),
-        "/clusters?itemsPerPage=50"
-    )]
-    #[case(
-        "/clusters",
-        pagination(None, None, Some(false)),
-        "/clusters?includeCount=false"
-    )]
-    #[case(
-        "/clusters",
         pagination(Some(2), Some(25), Some(true)),
-        "/clusters?pageNum=2&itemsPerPage=25&includeCount=true"
+        &[("pageNum", "2"), ("itemsPerPage", "25"), ("includeCount", "true")]
     )]
-    #[case(
-        "/clusters?envelope=false",
-        pagination(Some(1), None, None),
-        "/clusters?envelope=false&pageNum=1"
-    )]
-    fn append_to_adds_the_set_parameters_to_the_query_string(
-        #[case] start: &str,
+    fn query_holds_the_parameters_that_are_set(
         #[case] pagination: PaginationRequest,
-        #[case] expected: &str,
+        #[case] expected: &[(&str, &str)],
     ) {
-        let mut url = start.to_string();
+        let query = pagination.query();
 
-        pagination.append_to(&mut url);
-
-        assert_eq!(url, expected);
+        let query: Vec<_> = query
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        assert_eq!(query, expected);
     }
 
     fn response(body: &str) -> PaginatedResponse<String> {

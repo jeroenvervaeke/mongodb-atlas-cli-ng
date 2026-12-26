@@ -23,7 +23,7 @@ mod backend;
 mod encoding;
 #[cfg(target_os = "macos")]
 pub use backend::SecurityCli;
-use encoding::{DecodePasswordError, decode_password};
+use encoding::{DecodePasswordError, decode_password, encode_password};
 
 /// The exit code of `security` for errSecItemNotFound.
 const ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
@@ -50,25 +50,28 @@ impl From<DecodePasswordError> for SecretStoreError {
     }
 }
 
+/// The `security -i` command that stores `value`, in the form go-keyring
+/// writes, in the item of `service` and `account`.
 fn build_add_command(
     service: &KeychainService,
     account: KeychainAccount,
     value: &str,
 ) -> Result<String, SecretStoreError> {
-    // `security -i` splits its input into commands on line breaks *before*
-    // quote parsing, so single-quoting cannot neutralise an embedded newline:
-    // it would terminate this command and run the remainder as a new one.
-    // The service and the account cannot hold one, by their types.
-    if value.contains(['\n', '\r']) {
-        return Err(SecretStoreError::InvalidKeyStoreFormat {
-            reason: "a secret must not contain line breaks".to_string(),
+    // `quote` follows go-keyring, which quotes as a shell does. Whether the
+    // tokenizer of `security -i` reads an escaped quote or a backslash the
+    // same way is not certain, and reading it differently would write to the
+    // service of another profile. A profile name is the only part that can
+    // hold one: the account is a fixed name and the value is base64.
+    if service.as_str().contains(['\'', '\\']) {
+        return Err(SecretStoreError::KeyStoreUnavailable {
+            reason: "the macOS keychain cannot hold a profile whose name contains a quote or a backslash".to_string(),
         });
     }
     let command = format!(
         "add-generic-password -U -s {} -a {} -w {}\n",
         quote(service.as_str()),
         quote(account.as_str()),
-        quote(value)
+        quote(&encode_password(value))
     );
     if command.len() > MAX_COMMAND_LEN {
         return Err(SecretStoreError::SecretTooLarge {
@@ -118,7 +121,7 @@ mod tests {
 
     /// The command that stores `value` in an item with short names.
     fn add_command(value: &str) -> Result<String, SecretStoreError> {
-        build_add_command(&service("s"), KeychainAccount::for_test("a"), value)
+        build_add_command(&service("s"), KeychainAccount::for_test("acct"), value)
     }
 
     #[cfg(unix)]
@@ -197,11 +200,11 @@ mod tests {
     }
 
     #[test]
-    fn test_build_add_command_leaves_safe_tokens_unquoted() {
+    fn test_build_add_command_stores_the_value_as_go_keyring_encodes_it() {
         let cmd = build_add_command(
             &service("default"),
             KeychainAccount::for_test("access_token"),
-            "go-keyring-base64:YWJj",
+            "abc",
         )
         .unwrap();
         assert_eq!(
@@ -214,48 +217,59 @@ mod tests {
     fn test_build_add_command_quotes_unsafe_tokens() {
         let cmd = build_add_command(
             &service("my profile"),
-            KeychainAccount::for_test("it's"),
+            KeychainAccount::for_test("an account"),
             "a b",
         )
         .unwrap();
         assert_eq!(
             cmd,
-            "add-generic-password -U -s 'atlascli_my profile' -a 'it'\"'\"'s' -w 'a b'\n"
+            "add-generic-password -U -s 'atlascli_my profile' -a 'an account' -w go-keyring-base64:YSBi\n"
+        );
+    }
+
+    /// A line break in a value would end the command and start another one,
+    /// if it were sent as it is.
+    #[test]
+    fn test_build_add_command_keeps_a_line_break_of_the_value_out_of_the_command() {
+        let cmd = add_command("v\ndelete-generic-password -s x").unwrap();
+
+        assert_eq!(cmd.matches('\n').count(), 1);
+        assert!(cmd.ends_with('\n'));
+    }
+
+    #[rstest::rstest]
+    #[case::quote("it's")]
+    #[case::backslash("a\\b")]
+    fn test_build_add_command_refuses_a_profile_it_cannot_quote_for_certain(#[case] profile: &str) {
+        let err =
+            build_add_command(&service(profile), KeychainAccount::for_test("a"), "v").unwrap_err();
+
+        assert!(
+            matches!(err, SecretStoreError::KeyStoreUnavailable { reason } if reason.contains("quote or a backslash"))
         );
     }
 
     #[test]
     fn test_build_add_command_accepts_command_at_exact_limit() {
-        let value = "x".repeat(padding_to_reach(MAX_COMMAND_LEN));
-        let cmd = add_command(&value).unwrap();
+        let cmd = add_command(&"x".repeat(LONGEST_VALUE)).unwrap();
         assert_eq!(cmd.len(), MAX_COMMAND_LEN);
     }
 
     #[test]
-    fn test_build_add_command_rejects_command_one_byte_over_limit() {
-        let value = "x".repeat(padding_to_reach(MAX_COMMAND_LEN) + 1);
-        let err = add_command(&value).unwrap_err();
+    fn test_build_add_command_rejects_command_over_limit() {
+        let err = add_command(&"x".repeat(LONGEST_VALUE + 1)).unwrap_err();
         assert!(matches!(
             err,
-            SecretStoreError::SecretTooLarge { actual, max } if actual == MAX_COMMAND_LEN + 1 && max == MAX_COMMAND_LEN
+            SecretStoreError::SecretTooLarge { actual, max } if actual > MAX_COMMAND_LEN && max == MAX_COMMAND_LEN
         ));
     }
 
-    #[rstest::rstest]
-    #[case::line_feed("v\ndelete-generic-password -s x")]
-    #[case::carriage_return("v\r")]
-    fn test_build_add_command_rejects_a_line_break_in_the_value(#[case] value: &str) {
-        let err = add_command(value).unwrap_err();
-        assert!(
-            matches!(err, SecretStoreError::InvalidKeyStoreFormat { reason } if reason.contains("line breaks"))
-        );
-    }
-
-    /// Number of `x` bytes that makes `add_command(value)` exactly `target` long.
-    fn padding_to_reach(target: usize) -> usize {
-        let with_one_byte = add_command("x").unwrap().len();
-        target - with_one_byte + 1
-    }
+    /// The longest value `add_command` takes: its command is exactly
+    /// `MAX_COMMAND_LEN` long. Base64 writes 4 characters for every 3 bytes.
+    const LONGEST_VALUE: usize = (MAX_COMMAND_LEN
+        - "add-generic-password -U -s atlascli_s -a acct -w go-keyring-base64:\n".len())
+        / 4
+        * 3;
 
     #[test]
     fn test_quote_empty_string() {

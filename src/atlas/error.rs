@@ -6,17 +6,18 @@ use http::StatusCode;
 use serde::Deserialize;
 use tower::BoxError;
 
-use crate::base_url::InvalidPath;
-
 /// Error body returned by the Atlas Admin API on non-2xx responses.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AtlasApiError {
+    /// What went wrong, in a sentence for a person.
     pub detail: Option<String>,
+    /// The HTTP status code, repeated in the body.
     pub error: Option<u16>,
     /// Atlas always sends it, which tells its errors apart from the JSON of a
     /// proxy in between.
     pub error_code: String,
+    /// The reason phrase of the HTTP status, like `Not Found`.
     pub reason: Option<String>,
 }
 
@@ -55,9 +56,6 @@ pub enum OperationError {
 
     #[error("request body serialization failed: {0}")]
     SerializeBody(serde_json::Error),
-
-    #[error("invalid URL of the operation: {0}")]
-    InvalidUrl(#[from] InvalidPath),
 
     #[error("failed to build HTTP request: {0}")]
     BuildRequest(http::Error),

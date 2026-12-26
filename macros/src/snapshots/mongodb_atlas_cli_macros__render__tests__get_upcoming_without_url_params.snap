@@ -15,7 +15,7 @@ mod __generated {
         fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
             ::mongodb_atlas_cli::atlas::__private::http::Method::GET
         }
-        fn url(&self) -> String {
+        fn path(&self) -> ::std::string::String {
             "/api/atlas/v2/clusters".to_string()
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {

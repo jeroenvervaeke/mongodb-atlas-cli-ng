@@ -374,6 +374,20 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
     }
 
+    #[test]
+    fn a_failed_write_leaves_no_temp_file_behind() {
+        let dir = TempDir::new().unwrap();
+        // The rename fails where a directory is in the way.
+        let target = dir.path().join("config.toml");
+        fs::create_dir(&target).unwrap();
+        let temp_path = dir.path().join("config.toml.tmp");
+
+        let result = replace(&temp_path, &target, "version = 4\n");
+
+        assert!(result.is_err());
+        assert!(!temp_path.exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_write_through_a_symlink_replaces_its_target() {

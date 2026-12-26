@@ -96,11 +96,11 @@ fn emit_url_params_struct(url_params: &UrlParams) -> TokenStream {
     }
 }
 
-/// The body of `url()`: the template with its parameters, which display
-/// themselves as one encoded path segment, followed by the pagination query.
-fn emit_url_body(code: &ParsedInput) -> TokenStream {
+/// The body of `path()`: the template with its parameters, which display
+/// themselves as one encoded path segment.
+fn emit_path_body(code: &ParsedInput) -> TokenStream {
     let template = &code.url_template;
-    let url = match &code.url_params {
+    match &code.url_params {
         None => quote! { #template.to_string() },
         Some(UrlParams { names, .. }) => quote! {
             format!(
@@ -108,15 +108,18 @@ fn emit_url_body(code: &ParsedInput) -> TokenStream {
                 #(#names = self.url_parameters.#names),*
             )
         },
-    };
-    if matches!(code.response, Response::Paginated(_)) {
-        quote! {
-            let mut url = #url;
-            self.pagination.append_to(&mut url);
-            url
-        }
-    } else {
-        url
+    }
+}
+
+/// `query()` is only overridden for a paginated operation.
+fn emit_query_fn(response: &Response) -> TokenStream {
+    match response {
+        Response::Json(_) | Response::Gzip | Response::Empty => quote! {},
+        Response::Paginated(_) => quote! {
+            fn query(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
+                self.pagination.query()
+            }
+        },
     }
 }
 
@@ -191,7 +194,8 @@ fn emit_operation_impl(code: &ParsedInput) -> TokenStream {
     let struct_name = &code.operation_name;
     let method = format_ident!("{}", code.method.as_str());
     let response_ty = emit_response_type(&code.response);
-    let url_body = emit_url_body(code);
+    let path_body = emit_path_body(code);
+    let query_fn = emit_query_fn(&code.response);
     let version = version_to_tokens(&code.version);
     let response_type_fn = emit_response_type_fn(&code.response);
     let parse_response_fn = emit_parse_response_fn(&code.response);
@@ -205,9 +209,11 @@ fn emit_operation_impl(code: &ParsedInput) -> TokenStream {
                 #private::http::Method::#method
             }
 
-            fn url(&self) -> String {
-                #url_body
+            fn path(&self) -> ::std::string::String {
+                #path_body
             }
+
+            #query_fn
 
             fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
                 #version

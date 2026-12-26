@@ -40,9 +40,10 @@ pub enum AtlasClientError {
 ///
 /// From most to least configurable:
 ///
-/// - [`AtlasClient::with_service`] — the caller also provides the service
-///   that sends the requests, for example one with its own retries or TLS
-///   setup, or an in-memory one in a test.
+/// - [`AtlasClient::with_service`] — the caller provides the config, the
+///   [`AuthenticationLayer`] and the service that sends the requests, for
+///   example one with its own retries or TLS setup, or an in-memory one in
+///   a test.
 /// - [`AtlasClient::new`] — caller provides config, profile, secret store and
 ///   session store.
 /// - [`AtlasClient::with_profile`] — provide a profile name; config and secrets auto-loaded.
@@ -153,7 +154,7 @@ mod tests {
             http::Method::GET
         }
 
-        fn url(&self) -> String {
+        fn path(&self) -> String {
             "/api/atlas/v2/text".to_string()
         }
 
@@ -187,6 +188,28 @@ mod tests {
             requests[0].uri,
             "https://cloud.mongodb.com/api/atlas/v2/text"
         );
+    }
+
+    #[tokio::test]
+    async fn a_gzip_response_is_decompressed() {
+        const GZIPPED_HELLO: [u8; 25] = [
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xcb, 0x48, 0xcd, 0xc9,
+            0xc9, 0x07, 0x00, 0x86, 0xa6, 0x10, 0x36, 0x05, 0x00, 0x00, 0x00,
+        ];
+        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        let gzipped = Response::builder()
+            .header(http::header::CONTENT_ENCODING, "gzip")
+            .body(Full::new(Bytes::from_static(&GZIPPED_HELLO)))
+            .unwrap();
+        let client = AtlasClient::with_service(
+            AtlasCLIConfig::default(),
+            AuthenticationLayer::api_keys(keys),
+            MockHttpService::new(vec![gzipped]),
+        );
+
+        let text = client.execute(GetText).await.unwrap();
+
+        assert_eq!(text, "hello");
     }
 
     /// A service account without a token asks for one first, so the auth
