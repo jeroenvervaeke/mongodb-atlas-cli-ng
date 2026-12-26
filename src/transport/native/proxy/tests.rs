@@ -24,7 +24,9 @@ fn proxies(vars: &[(&str, &str)]) -> Proxies {
 
 fn proxy_for(vars: &[(&str, &str)], destination: &'static str) -> Option<String> {
     let proxy = proxies(vars).proxy_for(&Uri::from_static(destination));
-    proxy.unwrap().map(|proxy| proxy.uri().to_string())
+    proxy.unwrap().map(|proxy| match proxy {
+        Proxy::Http(proxy) | Proxy::Socks5(proxy) => proxy.uri().to_string(),
+    })
 }
 
 #[rstest]
@@ -284,43 +286,96 @@ async fn an_http_request_is_forwarded_by_the_proxy() {
     assert!(head.contains(AUTHORIZATION), "{head}");
 }
 
+/// Plays a socks5 proxy that asks for a login, up to the point where the
+/// client has its connection to the destination. Returns what it asked for.
+async fn accept_socks5(connection: &mut TcpStream) -> Socks5Request {
+    // The client offers one way to log in: with a user and password.
+    let mut greeting = [0; 3];
+    connection.read_exact(&mut greeting).await.unwrap();
+    connection.write_all(&[5, 2]).await.unwrap();
+    // Version, and the user and password with their lengths.
+    let mut login = [0; 1 + 1 + "user".len() + 1 + "pass".len()];
+    connection.read_exact(&mut login).await.unwrap();
+    connection.write_all(&[1, 0]).await.unwrap();
+    // Version, command, reserved, address type, length, host and port.
+    let mut target = [0; 5 + "atlas.invalid".len() + 2];
+    connection.read_exact(&mut target).await.unwrap();
+    connection
+        .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+        .await
+        .unwrap();
+    Socks5Request {
+        login: login.to_vec(),
+        host_and_port: target[5..].to_vec(),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Socks5Request {
+    login: Vec<u8>,
+    host_and_port: Vec<u8>,
+}
+
 #[tokio::test]
-async fn a_request_goes_through_a_socks5_proxy() {
+async fn an_http_request_goes_through_a_socks5_proxy() {
     let (listener, address) = listen().await;
     let proxy = tokio::spawn(async move {
         let (mut connection, _) = listener.accept().await.unwrap();
-        // The client offers one way to log in: with a user and password.
-        let mut greeting = [0; 3];
-        connection.read_exact(&mut greeting).await.unwrap();
-        connection.write_all(&[5, 2]).await.unwrap();
-        // Version, and the user and password with their lengths.
-        let mut login = [0; 1 + 1 + "user".len() + 1 + "pass".len()];
-        connection.read_exact(&mut login).await.unwrap();
-        connection.write_all(&[1, 0]).await.unwrap();
-        // Version, command, reserved, address type, length, host and port.
-        let mut target = [0; 5 + "atlas.invalid".len() + 2];
-        connection.read_exact(&mut target).await.unwrap();
-        connection
-            .write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
-            .await
-            .unwrap();
+        let request = accept_socks5(&mut connection).await;
         let head = read_head(&mut connection).await;
         connection.write_all(EMPTY_OK).await.unwrap();
-        (login, target, head)
+        (request, head)
     });
 
     let proxy_url = format!("socks5://user:pass@{address}");
     let status = send(&[("HTTP_PROXY", &proxy_url)], "http://atlas.invalid/x").await;
 
     assert_eq!(status.unwrap(), StatusCode::OK);
-    let (login, target, head) = proxy.await.unwrap();
-    assert_eq!(&login, b"\x01\x04user\x04pass");
-    assert_eq!(&target[5..], b"atlas.invalid\x00\x50");
+    let (request, head) = proxy.await.unwrap();
+    assert_eq!(
+        request,
+        Socks5Request {
+            login: b"\x01\x04user\x04pass".to_vec(),
+            host_and_port: b"atlas.invalid\x00\x50".to_vec(),
+        }
+    );
     assert!(head.starts_with("get /x http/1.1\r\n"), "{head}");
 }
 
 #[tokio::test]
-async fn the_connection_to_an_https_proxy_uses_tls() {
+async fn an_https_request_goes_through_a_socks5_proxy() {
+    let (listener, address) = listen().await;
+    let proxy = async {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let request = accept_socks5(&mut connection).await;
+        (request, connection.read_u8().await.unwrap())
+    };
+
+    let proxy_url = format!("socks5://user:pass@{address}");
+    let vars = [("HTTPS_PROXY", proxy_url.as_str())];
+    let (request, first_byte_to_the_destination) = tokio::select! {
+        seen = proxy => seen,
+        result = send(&vars, "https://atlas.invalid/") => panic!("not through the proxy: {result:?}"),
+    };
+
+    assert_eq!(
+        request,
+        Socks5Request {
+            login: b"\x01\x04user\x04pass".to_vec(),
+            host_and_port: b"atlas.invalid\x01\xbb".to_vec(),
+        }
+    );
+    assert_eq!(first_byte_to_the_destination, TLS_HANDSHAKE_RECORD);
+}
+
+#[rstest]
+#[case::tunnel("HTTPS_PROXY", "https://atlas.invalid/")]
+#[case::forwarded("HTTP_PROXY", "http://atlas.invalid/")]
+#[tokio::test]
+async fn the_connection_to_an_https_proxy_uses_tls(
+    #[case] variable: &str,
+    #[case] destination: &'static str,
+) {
     let (listener, address) = listen().await;
     let proxy = async {
         let (mut connection, _) = listener.accept().await.unwrap();
@@ -328,10 +383,10 @@ async fn the_connection_to_an_https_proxy_uses_tls() {
     };
 
     let proxy_url = format!("https://{address}");
-    let vars = [("HTTPS_PROXY", proxy_url.as_str())];
+    let vars = [(variable, proxy_url.as_str())];
     let first_byte = tokio::select! {
         first_byte = proxy => first_byte,
-        result = send(&vars, "https://atlas.invalid/") => panic!("not through the proxy: {result:?}"),
+        result = send(&vars, destination) => panic!("not through the proxy: {result:?}"),
     };
 
     assert_eq!(first_byte, TLS_HANDSHAKE_RECORD);

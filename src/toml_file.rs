@@ -439,6 +439,21 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_write_through_a_symlink_creates_the_missing_directory_of_its_target() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("dotfiles/real.toml", &link).unwrap();
+
+        update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4")))).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("dotfiles/real.toml")).unwrap(),
+            "version = 4\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_write_through_a_chain_of_dangling_symlinks_creates_the_last_target() {
         let dir = TempDir::new().unwrap();
         let link = dir.path().join("config.toml");

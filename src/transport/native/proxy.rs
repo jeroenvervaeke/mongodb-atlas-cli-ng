@@ -11,16 +11,24 @@ use url::{Host, Url};
 
 /// A proxy variable that holds no usable proxy. It names the variable only:
 /// the value can hold a password.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[error("{0} is not the URL of an http, https or socks5 proxy")]
 pub(super) struct InvalidProxy(&'static str);
 
-/// The proxy variables of the environment. No `Debug`: they can hold a
-/// password.
+/// A proxy that can be used, by the way to connect through it.
+#[derive(Clone)]
+pub(super) enum Proxy {
+    /// Reached over `http` or `https`.
+    Http(Intercept),
+    Socks5(Intercept),
+}
+
+/// The proxy variables of the environment. One that holds no usable proxy is
+/// only an error for a request that needs it.
 #[derive(Default)]
 pub(super) struct Proxies {
-    http: String,
-    https: String,
+    http: Option<Result<Proxy, InvalidProxy>>,
+    https: Option<Result<Proxy, InvalidProxy>>,
     no: String,
 }
 
@@ -35,41 +43,38 @@ impl Proxies {
                 .into_iter()
                 .filter_map(&var)
                 .find(|value| !value.is_empty())
-                .unwrap_or_default()
+        };
+        let proxy = |names: [&'static str; 2]| {
+            first_set(names).map(|value| Proxy::parse(&value).ok_or(InvalidProxy(names[0])))
         };
         // In a CGI program `HTTP_PROXY` is the `Proxy` header of the request,
         // so whoever sends that request would choose the proxy.
         let is_cgi = var("REQUEST_METHOD").is_some();
         Self {
             http: if is_cgi {
-                String::new()
+                None
             } else {
-                first_set(["HTTP_PROXY", "http_proxy"])
+                proxy(["HTTP_PROXY", "http_proxy"])
             },
-            https: first_set(["HTTPS_PROXY", "https_proxy"]),
+            https: proxy(["HTTPS_PROXY", "https_proxy"]),
             // Go also accepts `*.example.com`, the matcher only `.example.com`.
-            no: first_set(["NO_PROXY", "no_proxy"]).replace("*.", "."),
+            no: first_set(["NO_PROXY", "no_proxy"])
+                .unwrap_or_default()
+                .replace("*.", "."),
         }
     }
 
     /// The proxy for a request to `destination`. `None` connects directly.
-    pub(super) fn proxy_for(&self, destination: &Uri) -> Result<Option<Intercept>, InvalidProxy> {
-        let (name, value) = if is_https(destination) {
-            ("HTTPS_PROXY", &self.https)
-        } else {
-            ("HTTP_PROXY", &self.http)
-        };
-        if value.is_empty() || is_loopback(destination) || self.is_excluded(destination) {
+    pub(super) fn proxy_for(&self, destination: &Uri) -> Result<Option<Proxy>, InvalidProxy> {
+        if is_loopback(destination) || self.is_excluded(destination) {
             return Ok(None);
         }
-
-        let address = proxy_url(value).ok_or(InvalidProxy(name))?;
-        let proxy = Matcher::builder().all(address.as_str()).build();
-        proxy
-            .intercept(destination)
-            .filter(|proxy| is_http(proxy) || is_socks5(proxy))
-            .map(Some)
-            .ok_or(InvalidProxy(name))
+        let proxy = if is_https(destination) {
+            &self.https
+        } else {
+            &self.http
+        };
+        proxy.clone().transpose()
     }
 
     fn is_excluded(&self, destination: &Uri) -> bool {
@@ -85,25 +90,42 @@ impl Proxies {
             return None;
         }
         // The connector reports a proxy that is not valid.
-        let proxy = self.proxy_for(destination).ok()??;
-        proxy.basic_auth().cloned()
+        match self.proxy_for(destination).ok()?? {
+            Proxy::Http(proxy) => proxy.basic_auth().cloned(),
+            Proxy::Socks5(_) => None,
+        }
     }
 }
 
-/// The proxy of a variable. A value without a scheme is an `http` proxy.
-fn proxy_url(value: &str) -> Option<Url> {
-    // A URL reads a `\` as a `/`, which would end the login `DOMAIN\user`.
-    let value = value.trim().replace('\\', "%5C");
-    let mut url = if value.contains("://") {
-        Url::parse(&value)
-    } else {
-        Url::parse(&format!("http://{value}"))
+impl Proxy {
+    /// The proxy of a variable. A value without a scheme is an `http` proxy.
+    fn parse(value: &str) -> Option<Self> {
+        // A URL reads a `\` as a `/`, which would end the login `DOMAIN\user`.
+        let value = value.trim().replace('\\', "%5C");
+        let mut url = if value.contains("://") {
+            Url::parse(&value)
+        } else {
+            Url::parse(&format!("http://{value}"))
+        }
+        .ok()?;
+        let kind = match url.scheme() {
+            "http" | "https" => Self::Http,
+            "socks5" | "socks5h" => {
+                if url.port().is_none() {
+                    url.set_port(Some(1080)).ok()?;
+                }
+                Self::Socks5
+            }
+            _ => return None,
+        };
+
+        // The matcher splits the login from the address. The destination does
+        // not matter: this one is for all of them.
+        let matcher = Matcher::builder().all(url.as_str()).build();
+        matcher
+            .intercept(&Uri::from_static("http://any.invalid"))
+            .map(kind)
     }
-    .ok()?;
-    if url.scheme().starts_with("socks5") && url.port().is_none() {
-        url.set_port(Some(1080)).ok()?;
-    }
-    Some(url)
 }
 
 /// Whether an entry of `NO_PROXY` is about `destination`. The matcher knows
@@ -138,14 +160,6 @@ fn excludes(entry: &str, destination: &Uri) -> bool {
 
 pub(super) fn is_https(uri: &Uri) -> bool {
     uri.scheme() == Some(&Scheme::HTTPS)
-}
-
-fn is_http(proxy: &Intercept) -> bool {
-    matches!(proxy.uri().scheme_str(), Some("http" | "https"))
-}
-
-pub(super) fn is_socks5(proxy: &Intercept) -> bool {
-    matches!(proxy.uri().scheme_str(), Some("socks5" | "socks5h"))
 }
 
 fn is_loopback(uri: &Uri) -> bool {

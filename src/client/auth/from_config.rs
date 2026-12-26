@@ -456,6 +456,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_user_account_token_without_an_expiry_is_used_until_the_server_rejects_it() {
+        let config = config_with(AuthType::UserAccount);
+        assert_eq!(config.user_account_session.token_expiry, None);
+
+        let requests = requests(&config, stored_tokens().into()).await;
+
+        assert_eq!(requests[0].uri, API_URL);
+        assert_eq!(authorization(&requests[0]), "Bearer old-access-token");
+        assert_eq!(
+            requests[1].uri,
+            "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
+        );
+    }
+
+    #[tokio::test]
     async fn a_user_account_is_refreshed_at_the_issuer_of_its_tokens() {
         let config = AtlasCLIConfig {
             auth_server_url: Some(Issuer::new("https://configured.example.com").unwrap()),
@@ -477,7 +492,7 @@ mod tests {
     #[tokio::test]
     async fn a_user_account_without_issuer_is_refreshed_at_the_configured_one() {
         let config = AtlasCLIConfig {
-            service: Some(Service::CloudGov),
+            auth_server_url: Some(Issuer::new("https://configured.example.com").unwrap()),
             user_account_session: expired(UserAccountSession::default()),
             ..config_with(AuthType::UserAccount)
         };
@@ -486,7 +501,7 @@ mod tests {
 
         assert_eq!(
             requests[0].uri,
-            "https://authorize.mongodbgov.com/.well-known/oauth-authorization-server"
+            "https://configured.example.com/.well-known/oauth-authorization-server"
         );
     }
 

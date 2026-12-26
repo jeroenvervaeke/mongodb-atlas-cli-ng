@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tower::{BoxError, Service, ServiceExt};
 
-use super::proxy::{Proxies, is_https, is_socks5};
+use super::proxy::{Proxies, Proxy, is_https};
 
 /// Connects to the destination of a request, through a proxy if there is one
 /// for it. Public, like [`ProxyStream`], because the response type of
@@ -48,16 +48,18 @@ impl ProxyConnector {
             let stream = self.direct.oneshot(destination).await?;
             return Ok(ProxyStream::new(stream.into(), false));
         };
-        let address = proxy.uri().clone();
-
-        if is_socks5(&proxy) {
-            let mut socks = SocksV5::new(address, self.direct);
-            if let Some((user, password)) = proxy.raw_auth() {
-                socks = socks.with_auth(user.to_string(), password.to_string());
+        let proxy = match proxy {
+            Proxy::Http(proxy) => proxy,
+            Proxy::Socks5(proxy) => {
+                let mut socks = SocksV5::new(proxy.uri().clone(), self.direct);
+                if let Some((user, password)) = proxy.raw_auth() {
+                    socks = socks.with_auth(user.to_string(), password.to_string());
+                }
+                let stream = socks.oneshot(destination).await?;
+                return Ok(ProxyStream::new(stream.into(), false));
             }
-            let stream = socks.oneshot(destination).await?;
-            return Ok(ProxyStream::new(stream.into(), false));
-        }
+        };
+        let address = proxy.uri().clone();
 
         if is_https(&destination) {
             let mut tunnel = Tunnel::new(address, self.to_proxy);
