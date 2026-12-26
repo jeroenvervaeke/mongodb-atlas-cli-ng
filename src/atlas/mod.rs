@@ -55,7 +55,7 @@ pub trait Operation {
     }
     /// The JSON request body. Empty (the default) sends no body and no
     /// `Content-Type` header.
-    fn request_body(&self) -> Result<Bytes, OperationError> {
+    fn request_body(&self) -> Result<Bytes, serde_json::Error> {
         Ok(Bytes::new())
     }
     /// Convert raw response bytes into `Self::Response`.
@@ -64,5 +64,5 @@ pub trait Operation {
     /// - JSON operations deserialize with `serde_json`.
     /// - Gzip / binary operations return the bytes as-is.
     /// - Operations without a response body ignore the bytes.
-    fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError>;
+    fn parse_response(bytes: Bytes) -> Result<Self::Response, serde_json::Error>;
 }

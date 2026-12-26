@@ -73,3 +73,11 @@ pub trait KeyringBackend: Send + Sync {
         account: KeychainAccount,
     ) -> Result<(), SecretStoreError>;
 }
+
+/// Strict decoding: a lossy conversion would hand a silently mangled secret
+/// to the caller.
+pub(super) fn utf8(bytes: Vec<u8>) -> Result<String, SecretStoreError> {
+    String::from_utf8(bytes).map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
+        reason: format!("secret is not valid UTF-8: {e}"),
+    })
+}

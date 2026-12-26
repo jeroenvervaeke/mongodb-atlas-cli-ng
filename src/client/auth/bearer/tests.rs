@@ -4,11 +4,12 @@ use rstest::rstest;
 
 use super::super::{AuthenticationLayer, TokenPersistence};
 use super::*;
+use crate::base_url::BaseUrl;
 use crate::client::auth_server::DiscoveryError;
 use crate::client::oauth::OAuthError;
 use crate::client::test_support::{
-    API_URL, ISSUER, TOKEN_ENDPOINT, authorization, call_api, fresh_metadata, issuer,
-    metadata_document, store_expecting_tokens, stored_tokens, token_endpoint,
+    API_URL, ISSUER, authorization, call_api, call_request, fresh_metadata, issuer,
+    metadata_document, post_request, store_expecting_tokens, stored_tokens,
     token_endpoint_response,
 };
 use crate::config::auth_server::CachedAuthServerMetadata;
@@ -18,15 +19,29 @@ use crate::secrets::{
     CachedAccessToken, MockSecretStore, ProfileName, Secret, SecretStoreError, ServiceAccount,
     UnixTimestamp,
 };
-use crate::test_http::{MockHttpService, ok_response, response, unauthorized_response};
+use crate::test_http::{MockHttpService, NeverReady, ok_response, response, unauthorized_response};
+
+/// The token endpoints the layers below derive from [`base_url`].
+const LEGACY_TOKEN_ENDPOINT: &str = "https://example.com/api/private/unauth/account/device/token";
+const SERVICE_ACCOUNT_TOKEN_ENDPOINT: &str = "https://example.com/api/oauth/token";
+
+fn base_url() -> BaseUrl {
+    BaseUrl::new("https://example.com").unwrap()
+}
+
+fn persistence(secret_store: MockSecretStore) -> TokenPersistence {
+    TokenPersistence {
+        secret_store: Box::new(secret_store),
+        profile_name: ProfileName::default(),
+    }
+}
 
 fn legacy_layer(secret_store: MockSecretStore) -> AuthenticationLayer {
     AuthenticationLayer::user_account_legacy(
         stored_tokens(),
-        token_endpoint(),
+        &base_url(),
         "test-client-id".parse().unwrap(),
-        Box::new(secret_store),
-        ProfileName::default(),
+        persistence(secret_store),
     )
 }
 
@@ -47,7 +62,7 @@ fn service_account_layer(
             client_secret: "my-client-secret".parse().unwrap(),
             cached_token,
         },
-        token_endpoint(),
+        &base_url(),
         persistence,
     )
 }
@@ -89,7 +104,7 @@ async fn without_a_usable_token_one_is_acquired_first(
     let captured = mock_svc.take_captured_requests();
     assert_eq!(captured.len(), 2, "expected token request + API request");
     assert_eq!(captured[0].method, Method::POST);
-    assert_eq!(captured[0].uri, TOKEN_ENDPOINT);
+    assert_eq!(captured[0].uri, SERVICE_ACCOUNT_TOKEN_ENDPOINT);
     assert_eq!(authorization(&captured[1]), "Bearer service-token");
 }
 
@@ -107,7 +122,7 @@ async fn a_rejected_token_is_refreshed_and_the_request_is_sent_once_more() {
     let captured = mock_svc.take_captured_requests();
     assert_eq!(captured.len(), 3, "expected API + token request + API");
     assert_eq!(authorization(&captured[0]), "Bearer old-access-token");
-    assert_eq!(captured[1].uri, TOKEN_ENDPOINT);
+    assert_eq!(captured[1].uri, LEGACY_TOKEN_ENDPOINT);
     assert_eq!(captured[2].method, Method::GET);
     assert_eq!(captured[2].uri, API_URL);
     assert_eq!(authorization(&captured[2]), "Bearer fresh");
@@ -193,7 +208,7 @@ async fn requests_that_need_a_token_at_the_same_time_share_one_token_request() {
     let token_requests = mock_svc
         .take_captured_requests()
         .iter()
-        .filter(|request| request.uri == TOKEN_ENDPOINT)
+        .filter(|request| request.uri == SERVICE_ACCOUNT_TOKEN_ENDPOINT)
         .count();
     assert_eq!(token_requests, 1);
 }
@@ -307,9 +322,8 @@ fn user_account_layer(
         session,
         issuer(),
         "test-client-id".parse().unwrap(),
-        Box::new(secret_store),
+        persistence(secret_store),
         Box::new(session_store),
-        ProfileName::default(),
     )
 }
 
@@ -490,4 +504,35 @@ async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_t
     let captured = mock_svc.take_captured_requests();
     assert_eq!(captured.len(), 2, "expected token refresh + API request");
     assert_eq!(authorization(&captured[1]), "Bearer new-access-token");
+}
+
+#[tokio::test]
+async fn a_rejected_token_sends_the_request_once_more_with_its_body() {
+    let layer = legacy_layer(any_store());
+    let mock_svc = MockHttpService::new(vec![
+        unauthorized_response(),
+        token_endpoint_response("fresh", None, None),
+        ok_response(),
+    ]);
+
+    let status = call_request(&layer, &mock_svc, post_request())
+        .await
+        .unwrap();
+
+    assert_eq!(status, StatusCode::OK);
+    let captured = mock_svc.take_captured_requests();
+    assert_eq!(captured[2].method, Method::POST);
+    assert_eq!(captured[2].body, captured[0].body);
+    assert!(!captured[2].body.is_empty());
+}
+
+#[tokio::test]
+async fn an_inner_service_that_is_not_ready_is_an_inner_error() {
+    let layer = legacy_layer(MockSecretStore::new());
+
+    let result = tower::Layer::layer(&layer, NeverReady)
+        .oneshot(post_request())
+        .await;
+
+    assert!(matches!(result, Err(AuthError::Inner("not ready"))));
 }

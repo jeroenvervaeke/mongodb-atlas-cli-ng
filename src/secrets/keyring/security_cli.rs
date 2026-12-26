@@ -38,7 +38,7 @@ fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError
     if !output.status.success() {
         return Err(unavailable(output));
     }
-    let value = super::utf8(output.stdout.clone())?;
+    let value = super::backend::utf8(output.stdout.clone())?;
     Ok(Some(decode_password(value.trim().to_string())?))
 }
 

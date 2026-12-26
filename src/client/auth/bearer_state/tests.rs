@@ -7,8 +7,10 @@ fn user_tokens() -> UserTokens {
     UserTokens {
         refresh_token: stored_tokens().refresh_token,
         client_id: "test-client-id".parse().unwrap(),
-        secret_store: Box::new(MockSecretStore::new()),
-        profile_name: ProfileName::default(),
+        persistence: TokenPersistence {
+            secret_store: Box::new(MockSecretStore::new()),
+            profile_name: ProfileName::default(),
+        },
     }
 }
 
@@ -112,4 +114,11 @@ fn only_the_rejected_token_is_invalidated(
         state.valid_cached_token(Utc::now()),
         still_cached.map(|token| token.parse().unwrap())
     );
+}
+
+#[test]
+fn the_basic_header_is_sensitive() {
+    let request = service_account_state("id", "secret", None).token_request(token_endpoint());
+
+    assert!(request.authorization.unwrap().is_sensitive());
 }

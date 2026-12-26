@@ -99,13 +99,15 @@ async fn main() {
     let http_client = Client::builder(TokioExecutor::new()).build(https_connector);
 
     // The request passes the layers in the order they are listed:
-    // SetRequestHeader → AuthenticationLayer → DecompressionLayer → Client.
+    // AuthenticationLayer → SetRequestHeader → DecompressionLayer → Client.
+    // The header layer is below the auth layer, so the token requests the
+    // auth layer makes itself get the User-Agent too.
     let client = ServiceBuilder::new()
+        .layer(auth_layer)
         .layer(SetRequestHeaderLayer::overriding(
             USER_AGENT,
             HeaderValue::from_static(concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))),
         ))
-        .layer(auth_layer)
         .layer(DecompressionLayer::new())
         .service(http_client);
 

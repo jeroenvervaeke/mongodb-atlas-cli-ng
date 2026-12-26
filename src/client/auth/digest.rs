@@ -51,7 +51,9 @@ mod tests {
     use super::super::AuthenticationLayer;
     use super::*;
     use crate::client::digest::DigestError;
-    use crate::client::test_support::{authorization, call_api, call_url};
+    use crate::client::test_support::{
+        authorization, call_api, call_request, call_url, post_request,
+    };
     use crate::test_http::{CapturedRequest, MockHttpService, ok_response, unauthorized_response};
 
     fn api_keys_layer() -> AuthenticationLayer {
@@ -108,6 +110,24 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let captured = mock_svc.take_captured_requests();
         assert_eq!(digest_answer(&captured[1]).uri, "/test?pageNum=2");
+    }
+
+    #[tokio::test]
+    async fn the_answer_to_a_challenge_is_the_same_request_with_its_body() {
+        let mock_svc = MockHttpService::new(vec![
+            challenge_response(r#"Digest realm="r", qop="auth", algorithm=MD5, nonce="n""#),
+            ok_response(),
+        ]);
+
+        let status = call_request(&api_keys_layer(), &mock_svc, post_request())
+            .await
+            .unwrap();
+
+        assert_eq!(status, StatusCode::OK);
+        let captured = mock_svc.take_captured_requests();
+        assert_eq!(captured[1].method, http::Method::POST);
+        assert_eq!(captured[1].body, captured[0].body);
+        assert!(!captured[1].body.is_empty());
     }
 
     #[tokio::test]

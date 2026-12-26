@@ -26,15 +26,35 @@ pub(crate) enum WriteTomlFileError {
 }
 
 /// `None` when the file does not exist.
+///
+/// The names of the profiles and of their properties are read in lowercase:
+/// the Go Atlas CLI ignores their case, so `[Prod]` is the profile `prod`.
 pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ReadTomlFileError::Read(path.to_path_buf(), e)),
     };
-    toml::from_str(&content)
-        .map(Some)
-        .map_err(|e| ReadTomlFileError::Parse(path.to_path_buf(), e))
+    let root: Table =
+        toml::from_str(&content).map_err(|e| ReadTomlFileError::Parse(path.to_path_buf(), e))?;
+
+    Ok(Some(
+        root.into_iter()
+            .map(|(key, value)| match value {
+                Value::Table(profile) => (key.to_lowercase(), Value::Table(lowercase(profile))),
+                value => (key.to_lowercase(), value),
+            })
+            .collect(),
+    ))
+}
+
+/// The table with its keys in lowercase. Of two keys that only differ in
+/// case, the later one wins.
+fn lowercase(table: Table) -> Table {
+    table
+        .into_iter()
+        .map(|(key, value)| (key.to_lowercase(), value))
+        .collect()
 }
 
 /// Why [`update`] failed. `E` is the error of the change itself.
@@ -55,8 +75,10 @@ pub(crate) enum UpdateTomlFileError<E> {
 /// process or another one. WASI is not guarded: it has no file locks.
 ///
 /// `change` gets `None` when the file does not exist, and returns `None` to
-/// leave the file as it is. It can run twice, see below. A symlink is
-/// followed, so a write replaces the file it points at and not the link.
+/// leave the file as it is. It runs twice when the directory of the file does
+/// not exist yet: the first run, with `None`, only tells whether it writes. A
+/// symlink is followed, so a write replaces the file it points at and not the
+/// link.
 pub(crate) fn update<E>(
     path: &Path,
     mut change: impl FnMut(Option<Table>) -> Result<Option<Table>, E>,
@@ -278,6 +300,33 @@ mod tests {
         write(&path, &written).unwrap();
 
         assert_eq!(read(&path).unwrap(), Some(written));
+    }
+
+    #[test]
+    fn the_names_of_profiles_and_properties_are_read_in_lowercase() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "Version = 3\n[Prod]\nORG_ID = 'a'\n[Prod.Nested]\nKey = 1",
+        )
+        .unwrap();
+
+        assert_eq!(
+            read(&path).unwrap(),
+            Some(table(
+                "version = 3\n[prod]\norg_id = 'a'\n[prod.nested]\nKey = 1"
+            ))
+        );
+    }
+
+    #[test]
+    fn of_two_names_that_only_differ_in_case_the_later_one_is_read() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[default]\norg_id = 'a'\nORG_ID = 'b'").unwrap();
+
+        assert_eq!(read(&path).unwrap(), Some(table("[default]\norg_id = 'b'")));
     }
 
     #[test]

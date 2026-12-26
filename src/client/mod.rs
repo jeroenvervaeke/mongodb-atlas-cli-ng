@@ -1,7 +1,7 @@
-//! HTTP client with authentication middleware.
+//! The Tower middleware that authenticates requests.
 //!
-//! This module provides a Tower-based HTTP client with pluggable authentication.
-//! The main components are:
+//! It wraps the service that sends the requests: the HTTP client itself is
+//! not in this module. The main components are:
 //!
 //! - [`AuthenticationLayer`] / [`Authentication`]: Tower middleware that adds
 //!   auth headers to outgoing requests. Supports four auth methods:

@@ -4,7 +4,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::atlas::{ResponseType, Version};
-use crate::test_http::{MockHttpService, NeedsReady, broken_body_service, response};
+use crate::test_http::{MockHttpService, NeedsReady, NeverReady, broken_body_service, response};
 
 struct TestOperation {
     response_type: ResponseType,
@@ -39,11 +39,11 @@ impl Operation for TestOperation {
         self.response_type
     }
 
-    fn request_body(&self) -> Result<Bytes, OperationError> {
+    fn request_body(&self) -> Result<Bytes, serde_json::Error> {
         Ok(Bytes::from_static(self.body.as_bytes()))
     }
 
-    fn parse_response(bytes: Bytes) -> Result<String, OperationError> {
+    fn parse_response(bytes: Bytes) -> Result<String, serde_json::Error> {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 }
@@ -98,34 +98,43 @@ fn request_has_a_content_type_only_with_a_body(
     assert_eq!(content_type, expected);
 }
 
-#[test]
-fn request_fails_when_the_path_of_the_operation_has_no_leading_slash() {
-    struct WithoutSlash;
+/// A GET of `url` that answers with a number.
+struct NumberAt(&'static str);
 
-    impl Operation for WithoutSlash {
-        type Response = ();
+impl Operation for NumberAt {
+    type Response = u32;
 
-        fn method(&self) -> Method {
-            Method::GET
-        }
-
-        fn url(&self) -> String {
-            ".evil.example/x".to_string()
-        }
-
-        fn version(&self) -> Version {
-            Version::Preview
-        }
-
-        fn parse_response(_: Bytes) -> Result<(), OperationError> {
-            Ok(())
-        }
+    fn method(&self) -> Method {
+        Method::GET
     }
 
+    fn url(&self) -> String {
+        self.0.to_string()
+    }
+
+    fn version(&self) -> Version {
+        Version::Preview
+    }
+
+    fn parse_response(bytes: Bytes) -> Result<u32, serde_json::Error> {
+        serde_json::from_slice(&bytes)
+    }
+}
+
+#[test]
+fn request_fails_when_the_path_of_the_operation_has_no_leading_slash() {
     let base_url = BaseUrl::new("https://example.com").unwrap();
-    let error = http_request(&base_url, &WithoutSlash).unwrap_err();
+    let error = http_request(&base_url, &NumberAt(".evil.example/x")).unwrap_err();
 
     assert!(matches!(error, OperationError::InvalidUrl(_)));
+}
+
+#[test]
+fn request_fails_when_the_url_of_the_operation_is_not_a_uri() {
+    let base_url = BaseUrl::new("https://example.com").unwrap();
+    let error = http_request(&base_url, &NumberAt("/a b")).unwrap_err();
+
+    assert!(matches!(error, OperationError::BuildRequest(_)));
 }
 
 #[test]
@@ -147,12 +156,12 @@ fn request_fails_when_the_body_cannot_be_serialized() {
             Version::Preview
         }
 
-        fn request_body(&self) -> Result<Bytes, OperationError> {
+        fn request_body(&self) -> Result<Bytes, serde_json::Error> {
             let invalid_json = serde_json::from_str::<()>("x").unwrap_err();
-            Err(OperationError::SerializeBody(invalid_json))
+            Err(invalid_json)
         }
 
-        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+        fn parse_response(_: Bytes) -> Result<(), serde_json::Error> {
             Ok(())
         }
     }
@@ -257,4 +266,31 @@ async fn the_service_that_was_polled_ready_is_the_one_that_is_called() {
         .await;
 
     assert_eq!(result.unwrap(), "hello");
+}
+
+#[tokio::test]
+async fn a_response_that_cannot_be_parsed_is_a_deserialize_error() {
+    let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
+
+    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+        .layer(server)
+        .oneshot(NumberAt("/x"))
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, OperationError::Deserialize(_)));
+}
+
+#[tokio::test]
+async fn an_inner_service_that_is_not_ready_is_a_service_error() {
+    let error = OperationLayer::new(BaseUrl::new("https://example.com").unwrap())
+        .layer(NeverReady)
+        .oneshot(TestOperation::json())
+        .await
+        .unwrap_err();
+
+    let OperationError::Service(source) = error else {
+        panic!("expected a service error, got {error:?}");
+    };
+    assert_eq!(source.to_string(), "not ready");
 }

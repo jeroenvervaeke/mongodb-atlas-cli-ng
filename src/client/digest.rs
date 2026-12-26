@@ -241,7 +241,7 @@ mod tests {
         );
 
         let header =
-            compute_authorization_header(&mut challenge, &keys, &Method::GET, "/api/v2/test")
+            compute_authorization_header(&mut challenge, &keys, &Method::POST, "/api/v2/test")
                 .unwrap();
 
         let header = header.to_str().unwrap();
@@ -251,6 +251,40 @@ mod tests {
         assert_eq!(answer.realm, "test@example.org");
         assert_eq!(answer.nonce, "abc123");
         assert_eq!(answer.uri, "/api/v2/test");
-        assert!(!answer.response.is_empty());
+        assert_eq!(answer.response, expected_response(&answer));
+    }
+
+    /// The response hash of the private key and a POST, computed apart from
+    /// the code under test, with the client nonce `answer` was made with.
+    fn expected_response(answer: &digest_auth::AuthorizationHeader) -> String {
+        let mut context = AuthContext::new_with_method(
+            "my-public-key",
+            "my-private-key",
+            "/api/v2/test",
+            None::<&[u8]>,
+            HttpMethod::POST,
+        );
+        context.cnonce = answer.cnonce.clone().map(Cow::Owned);
+
+        digest_auth::parse(DIGEST_CHALLENGE)
+            .unwrap()
+            .respond(&context)
+            .unwrap()
+            .response
+    }
+
+    #[test]
+    fn the_authorization_header_is_sensitive() {
+        let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();
+        let keys = ApiKeys::new(
+            "my-public-key".parse().unwrap(),
+            "my-private-key".parse().unwrap(),
+        );
+
+        let header =
+            compute_authorization_header(&mut challenge, &keys, &Method::GET, "/api/v2/test")
+                .unwrap();
+
+        assert!(header.is_sensitive());
     }
 }

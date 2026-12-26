@@ -97,7 +97,7 @@ where
                 return Err(status_error(status, &body));
             }
 
-            O::parse_response(body)
+            O::parse_response(body).map_err(OperationError::Deserialize)
         })
     }
 }
@@ -108,7 +108,7 @@ fn http_request<O: Operation>(
     op: &O,
 ) -> Result<Request<Full<Bytes>>, OperationError> {
     let version = op.version();
-    let body = op.request_body()?;
+    let body = op.request_body().map_err(OperationError::SerializeBody)?;
 
     let mut builder = Request::builder()
         .method(op.method())

@@ -133,6 +133,24 @@ impl Service<Request<Full<Bytes>>> for NeedsReady {
     }
 }
 
+/// A service that cannot take a request, like a buffer whose worker is gone.
+#[derive(Clone)]
+pub(crate) struct NeverReady;
+
+impl Service<Request<Full<Bytes>>> for NeverReady {
+    type Response = Response<Full<Bytes>>;
+    type Error = TransportError;
+    type Future = std::future::Ready<Answer>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Err("not ready"))
+    }
+
+    fn call(&mut self, _req: Request<Full<Bytes>>) -> Self::Future {
+        std::future::ready(Err("called without being ready"))
+    }
+}
+
 pub(crate) fn response(status: StatusCode, body: impl Into<Bytes>) -> Response<Full<Bytes>> {
     Response::builder()
         .status(status)

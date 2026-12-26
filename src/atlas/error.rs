@@ -51,7 +51,7 @@ pub enum OperationError {
     Body(BoxError),
 
     #[error("response deserialization failed: {0}")]
-    Deserialize(#[from] serde_json::Error),
+    Deserialize(serde_json::Error),
 
     #[error("request body serialization failed: {0}")]
     SerializeBody(serde_json::Error),

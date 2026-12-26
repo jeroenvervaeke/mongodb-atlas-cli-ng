@@ -172,6 +172,11 @@ fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
     if rest.contains('}') {
         return Err(error("unmatched `}` in url template".to_string()));
     }
+    // `http::Uri` drops a fragment without an error, and with it the query
+    // that pagination appends behind it.
+    if value.contains('#') {
+        return Err(error("url must not contain a `#` fragment".to_string()));
+    }
     Ok(names)
 }
 
@@ -480,6 +485,11 @@ mod tests {
         VALID_ATTR,
         r#"#[url("api/x")] #[response(T)] struct R {}"#,
         "url must start with `/`"
+    )]
+    #[case::url_with_fragment(
+        VALID_ATTR,
+        r#"#[url("/x#y")] #[response(T)] struct R {}"#,
+        "url must not contain a `#` fragment"
     )]
     #[case::url_twice(
         VALID_ATTR,

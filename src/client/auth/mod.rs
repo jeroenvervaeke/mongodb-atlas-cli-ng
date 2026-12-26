@@ -53,11 +53,11 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 use tower::Layer;
-use url::Url;
 
+use crate::base_url::BaseUrl;
 use crate::config::{UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ApiKeys, ClientId, ProfileName, SecretStore, ServiceAccount, UserAccount};
+use crate::secrets::{ApiKeys, ClientId, ServiceAccount, UserAccount};
 
 use super::cached_token::CachedToken;
 
@@ -73,6 +73,11 @@ use service::Auth;
 pub use bearer_state::TokenPersistence;
 pub use from_config::FromConfigError;
 pub use service::Authentication;
+
+/// The device-flow endpoint that refreshes `UserAccountLegacy` tokens.
+const USER_ACCOUNT_LEGACY_TOKEN_PATH: &str = "/api/private/unauth/account/device/token";
+/// The endpoint that issues `ServiceAccount` tokens.
+const SERVICE_ACCOUNT_TOKEN_PATH: &str = "/api/oauth/token";
 
 /// A Tower [`Layer`] that adds authentication to HTTP requests.
 ///
@@ -123,17 +128,16 @@ impl AuthenticationLayer {
     ///   metadata is discovered when `session` has no fresh copy of it.
     /// * `client_id` - The OAuth2 client the tokens were issued to (see
     ///   [`AtlasCLIConfig::auth_code_client_id`](crate::config::AtlasCLIConfig::auth_code_client_id)).
-    /// * `secret_store` - Persists refreshed tokens across CLI invocations.
+    /// * `persistence` - Where refreshed tokens are kept for the next CLI
+    ///   invocation.
     /// * `session_store` - Persists the session of refreshed tokens.
-    /// * `profile_name` - CLI profile name (key for the secret store).
     pub fn user_account(
         account: UserAccount,
         session: UserAccountSession,
         issuer: HttpsUrl,
         client_id: ClientId,
-        secret_store: Box<dyn SecretStore>,
+        persistence: TokenPersistence,
         session_store: Box<dyn UserAccountSessionStore>,
-        profile_name: ProfileName,
     ) -> Self {
         let cached_token = CachedToken {
             access_token: account.access_token,
@@ -146,8 +150,7 @@ impl AuthenticationLayer {
                 tokens: UserTokens {
                     refresh_token: account.refresh_token,
                     client_id,
-                    secret_store,
-                    profile_name,
+                    persistence,
                 },
                 issuer,
                 metadata: session.auth_server_metadata.map(Box::new),
@@ -161,22 +164,22 @@ impl AuthenticationLayer {
     /// Uses OAuth2 Bearer tokens with refresh token support. The expiry of a
     /// device-flow access token is not known, so it is used until the server
     /// rejects it. The middleware then refreshes it by POSTing the refresh
-    /// token to the token endpoint via the inner Tower service.
+    /// token to the device-flow token endpoint via the inner Tower service.
     ///
     /// # Arguments
     ///
     /// * `account` - The tokens from the secret store.
-    /// * `token_endpoint` - URL of the device-flow token endpoint.
+    /// * `base_url` - The base URL the device-flow token endpoint is under
+    ///   (see [`AtlasCLIConfig::base_url`](crate::config::AtlasCLIConfig::base_url)).
     /// * `client_id` - The OAuth2 client the tokens were issued to (see
     ///   [`AtlasCLIConfig::cli_client_id`](crate::config::AtlasCLIConfig::cli_client_id)).
-    /// * `secret_store` - Persists refreshed tokens across CLI invocations.
-    /// * `profile_name` - CLI profile name (key for the secret store).
+    /// * `persistence` - Where refreshed tokens are kept for the next CLI
+    ///   invocation.
     pub fn user_account_legacy(
         account: UserAccount,
-        token_endpoint: Url,
+        base_url: &BaseUrl,
         client_id: ClientId,
-        secret_store: Box<dyn SecretStore>,
-        profile_name: ProfileName,
+        persistence: TokenPersistence,
     ) -> Self {
         Self::bearer(
             Some(CachedToken::new(account.access_token)),
@@ -184,10 +187,9 @@ impl AuthenticationLayer {
                 tokens: UserTokens {
                     refresh_token: account.refresh_token,
                     client_id,
-                    secret_store,
-                    profile_name,
+                    persistence,
                 },
-                token_endpoint,
+                token_endpoint: base_url.endpoint(USER_ACCOUNT_LEGACY_TOKEN_PATH),
             },
         )
     }
@@ -202,12 +204,13 @@ impl AuthenticationLayer {
     ///
     /// * `account` - The client credentials, with the token an earlier
     ///   process acquired, if any. That token is used until it expires.
-    /// * `token_endpoint` - URL to POST to when acquiring a token.
+    /// * `base_url` - The base URL the token endpoint is under (see
+    ///   [`AtlasCLIConfig::base_url`](crate::config::AtlasCLIConfig::base_url)).
     /// * `persistence` - Where an acquired token is kept for the next
     ///   process. Without it the token only lives as long as this layer.
     pub fn service_account(
         account: ServiceAccount,
-        token_endpoint: Url,
+        base_url: &BaseUrl,
         persistence: Option<TokenPersistence>,
     ) -> Self {
         Self::bearer(
@@ -215,7 +218,7 @@ impl AuthenticationLayer {
             BearerKind::ServiceAccount {
                 client_id: account.client_id,
                 client_secret: account.client_secret,
-                token_endpoint,
+                token_endpoint: base_url.endpoint(SERVICE_ACCOUNT_TOKEN_PATH),
                 persistence,
             },
         )

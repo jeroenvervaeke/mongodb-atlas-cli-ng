@@ -35,7 +35,8 @@ enum Property {
 }
 
 /// A property that is absent when it is cleared, and also when it does not
-/// parse or is not text at all. For what can be restored without it.
+/// parse or is not text at all. Only for a property a token refresh writes
+/// again, like the token expiry.
 pub(super) fn absent_if_unreadable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -86,18 +87,24 @@ const GO_TRUE: [&str; 11] = [
 enum Flag {
     Bool(bool),
     Text(String),
+    Other(de::IgnoredAny),
 }
 
 /// A yes/no property, read the way the Go Atlas CLI reads it: it never
-/// fails on a text, so that an environment like `=y` does not stop the
-/// config from loading.
+/// fails on a text, so that a variable like `MONGODB_ATLAS_SKIP_UPDATE_CHECK=y`
+/// does not stop the config from loading. A value that is neither a boolean
+/// nor text is ignored.
 pub(super) fn go_bool<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<bool>, D::Error> {
     Ok(
-        Option::<Flag>::deserialize(deserializer)?.map(|flag| match flag {
-            Flag::Bool(value) => value,
-            Flag::Text(text) => GO_TRUE.contains(&text.as_str()),
+        Option::<Flag>::deserialize(deserializer)?.and_then(|flag| match flag {
+            Flag::Bool(value) => Some(value),
+            Flag::Text(text) => Some(GO_TRUE.contains(&text.as_str())),
+            Flag::Other(_) => {
+                warn!("ignoring a yes/no property that is not a boolean or text");
+                None
+            }
         }),
     )
 }

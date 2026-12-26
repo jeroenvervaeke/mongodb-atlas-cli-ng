@@ -37,7 +37,7 @@ impl KeyringBackend for KeyringCrate {
         account: KeychainAccount,
     ) -> Result<Option<String>, SecretStoreError> {
         match entry(service, account)?.get_secret() {
-            Ok(bytes) => super::utf8(bytes).map(Some),
+            Ok(bytes) => super::backend::utf8(bytes).map(Some),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => Err(backend_error(e)),
         }

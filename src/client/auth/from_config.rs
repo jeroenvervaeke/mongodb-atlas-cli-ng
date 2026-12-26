@@ -6,11 +6,6 @@ use super::{AuthenticationLayer, TokenPersistence};
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSessionStore};
 use crate::secrets::{ProfileName, Secret, SecretStore, SecretStoreError};
 
-/// The device-flow endpoint that refreshes `UserAccountLegacy` tokens.
-const USER_ACCOUNT_LEGACY_TOKEN_PATH: &str = "/api/private/unauth/account/device/token";
-/// The endpoint that issues `ServiceAccount` tokens.
-const SERVICE_ACCOUNT_TOKEN_PATH: &str = "/api/oauth/token";
-
 /// Errors that can occur when constructing an [`AuthenticationLayer`]
 /// from an [`AtlasCLIConfig`].
 ///
@@ -107,7 +102,10 @@ impl AuthenticationLayer {
             .ok_or(FromConfigError::SecretNotFound)?;
 
         let base_url = config.base_url();
-        let profile_name = profile_name.clone();
+        let persistence = TokenPersistence {
+            secret_store,
+            profile_name: profile_name.clone(),
+        };
 
         match (auth_type, secret) {
             (AuthType::UserAccount, Secret::UserAccount(account)) => {
@@ -128,34 +126,24 @@ impl AuthenticationLayer {
                     session,
                     issuer,
                     config.auth_code_client_id(),
-                    secret_store,
+                    persistence,
                     session_store,
-                    profile_name,
                 ))
             }
             (AuthType::UserAccountLegacy, Secret::UserAccount(account)) => {
-                let token_endpoint = base_url.endpoint(USER_ACCOUNT_LEGACY_TOKEN_PATH);
                 debug!(
-                    token_endpoint = %token_endpoint,
+                    base_url = %base_url,
                     "loaded UserAccountLegacy credentials from secret store"
                 );
                 Ok(Self::user_account_legacy(
                     account,
-                    token_endpoint,
+                    &base_url,
                     config.cli_client_id(),
-                    secret_store,
-                    profile_name,
+                    persistence,
                 ))
             }
             (AuthType::ServiceAccount, Secret::ServiceAccount(account)) => {
-                Ok(Self::service_account(
-                    account,
-                    base_url.endpoint(SERVICE_ACCOUNT_TOKEN_PATH),
-                    Some(TokenPersistence {
-                        secret_store,
-                        profile_name,
-                    }),
-                ))
+                Ok(Self::service_account(account, &base_url, Some(persistence)))
             }
             (AuthType::ApiKeys, Secret::ApiKeys(keys)) => Ok(Self::api_keys(keys)),
             // Config says one auth type, but the stored secret is a different type.
@@ -224,8 +212,6 @@ mod tests {
         ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap()).into()
     }
 
-    /// The requests a layer built by `from_config` makes when its first
-    /// request is answered with a 401 and its second with a 404.
     /// The `client_id` in the form of a token request.
     fn client_id_of(request: &CapturedRequest) -> Option<String> {
         url::form_urlencoded::parse(&request.body)
@@ -233,6 +219,8 @@ mod tests {
             .map(|(_, value)| value.into_owned())
     }
 
+    /// The requests a layer built by `from_config` makes when its first
+    /// request is answered with a 401 and its second with a 404.
     async fn requests(config: &AtlasCLIConfig, secret: Secret) -> Vec<CapturedRequest> {
         let layer = from_config(config, Some(secret)).unwrap();
         let mock_svc = MockHttpService::new(vec![

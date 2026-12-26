@@ -25,8 +25,8 @@ use crate::secrets::{
 /// The scope the device flow asks for when it refreshes a token.
 const DEVICE_FLOW_SCOPE: &str = "openid profile offline_access";
 
-/// Where a service account keeps the token it acquired, so the next process
-/// can use it instead of asking for a new one.
+/// Where a refreshed or acquired token is kept, so the next process can use
+/// it instead of asking for a new one.
 pub struct TokenPersistence {
     /// The store the token is written to.
     pub secret_store: Box<dyn SecretStore>,
@@ -77,8 +77,7 @@ pub(super) struct UserTokens {
     /// The OAuth2 client the tokens were issued to.
     pub(super) client_id: ClientId,
     /// Keeps refreshed tokens for the next CLI invocation.
-    pub(super) secret_store: Box<dyn SecretStore>,
-    pub(super) profile_name: ProfileName,
+    pub(super) persistence: TokenPersistence,
 }
 
 /// A refreshed token could not be kept for the next CLI invocation.
@@ -100,8 +99,8 @@ impl UserTokens {
     }
 
     fn persist(&mut self, access_token: &AccessToken) -> Result<(), SecretStoreError> {
-        self.secret_store.set(
-            &self.profile_name,
+        self.persistence.secret_store.set(
+            &self.persistence.profile_name,
             UserAccount::new(access_token.clone(), self.refresh_token.clone()).into(),
         )
     }

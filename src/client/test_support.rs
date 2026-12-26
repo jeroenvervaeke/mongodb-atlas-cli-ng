@@ -104,8 +104,24 @@ pub(crate) async fn call_url(
     url: &str,
 ) -> Result<StatusCode, AuthError<TransportError>> {
     let request = Request::get(url).body(Full::new(Bytes::new())).unwrap();
+    call_request(layer, mock_svc, request).await
+}
+
+/// Sends `request` through `layer` on top of `mock_svc`.
+pub(crate) async fn call_request(
+    layer: &AuthenticationLayer,
+    mock_svc: &MockHttpService,
+    request: Request<Full<Bytes>>,
+) -> Result<StatusCode, AuthError<TransportError>> {
     let response = layer.layer(mock_svc.clone()).oneshot(request).await?;
     Ok(response.status())
+}
+
+/// A POST to [`API_URL`] with a JSON body.
+pub(crate) fn post_request() -> Request<Full<Bytes>> {
+    Request::post(API_URL)
+        .body(Full::new(Bytes::from_static(br#"{"name":"c0"}"#)))
+        .unwrap()
 }
 
 /// The value of the `Authorization` header of `request`.

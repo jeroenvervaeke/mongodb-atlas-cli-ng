@@ -123,6 +123,10 @@ async fn service_account_without_a_token_acquires_one_and_stores_it_in_the_confi
     assert_eq!(token_request.method(), Method::POST);
     assert_eq!(token_request.uri(), "/api/oauth/token");
     assert_eq!(token_request.body(), "grant_type=client_credentials");
+    assert_eq!(
+        token_request.headers()[USER_AGENT],
+        concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))
+    );
     let api_request = requests.try_recv().unwrap();
     assert_eq!(api_request.headers()[AUTHORIZATION], "Bearer new-token");
     match client.stored_secret(PROFILE_WITHOUT_TOKEN) {

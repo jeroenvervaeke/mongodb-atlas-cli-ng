@@ -18,7 +18,7 @@ use crate::transport::{HttpClient, http_client};
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
     #[error("failed to load config: {0}")]
-    Config(#[from] config::LoadCLIConfigError),
+    Config(#[from] config::LoadDefaultConfigError),
 
     #[error("failed to locate config file: {0}")]
     ConfigFilePath(#[from] crate::path::GetCLICfgFilePathError),
@@ -113,6 +113,9 @@ impl<S> AtlasClient<S> {
     {
         let svc = ServiceBuilder::new()
             .layer(OperationLayer::new(self.config.base_url()))
+            .layer(self.auth_layer.clone())
+            // Below the auth layer, so the token and discovery requests that
+            // layer makes itself name the client too.
             .layer(SetRequestHeaderLayer::overriding(
                 USER_AGENT,
                 HeaderValue::from_static(concat!(
@@ -120,7 +123,6 @@ impl<S> AtlasClient<S> {
                     env!("CARGO_PKG_VERSION")
                 )),
             ))
-            .layer(self.auth_layer.clone())
             .layer(DecompressionLayer::new())
             .service(self.http_client.clone());
 
@@ -139,7 +141,7 @@ mod tests {
 
     use super::*;
     use crate::atlas::Version;
-    use crate::secrets::ApiKeys;
+    use crate::secrets::{ApiKeys, ServiceAccount};
     use crate::test_http::{MockHttpService, response};
 
     struct GetText;
@@ -159,7 +161,7 @@ mod tests {
             Version::Preview
         }
 
-        fn parse_response(bytes: Bytes) -> Result<String, OperationError> {
+        fn parse_response(bytes: Bytes) -> Result<String, serde_json::Error> {
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         }
     }
@@ -187,22 +189,30 @@ mod tests {
         );
     }
 
+    /// A service account without a token asks for one first, so the auth
+    /// layer makes a request of its own before the API request.
     #[tokio::test]
     async fn every_request_names_the_client_in_its_user_agent() {
-        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
-        let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
+        let config = AtlasCLIConfig::default();
+        let account = ServiceAccount::new("id".parse().unwrap(), "secret".parse().unwrap());
+        let server = MockHttpService::new(vec![
+            response(StatusCode::OK, r#"{"access_token":"token"}"#),
+            response(StatusCode::OK, "hello"),
+        ]);
         let client = AtlasClient::with_service(
-            AtlasCLIConfig::default(),
-            AuthenticationLayer::api_keys(keys),
+            config.clone(),
+            AuthenticationLayer::service_account(account, &config.base_url(), None),
             server.clone(),
         );
 
         client.execute(GetText).await.unwrap();
 
-        let requests = server.take_captured_requests();
-        assert_eq!(
-            requests[0].headers[USER_AGENT],
-            concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))
-        );
+        let user_agents: Vec<_> = server
+            .take_captured_requests()
+            .into_iter()
+            .map(|request| request.headers[USER_AGENT].clone())
+            .collect();
+        let expected = concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"));
+        assert_eq!(user_agents, [expected, expected]);
     }
 }

@@ -1,0 +1,192 @@
+//! Loading the config of a profile: the file, layered under the environment.
+
+use std::path::Path;
+
+use config::{Config, Environment};
+
+use super::AtlasCLIConfig;
+use super::file::{ConfigFile, ProfileNotATable, ReadConfigFileError};
+use crate::path::GetCLICfgFilePathError;
+use crate::secrets::ProfileName;
+
+/// Why [`load_config_from_file`] failed.
+#[derive(thiserror::Error, Debug)]
+pub enum LoadCLIConfigError {
+    #[error(transparent)]
+    FailedToReadConfigFile(#[from] ReadConfigFileError),
+
+    #[error(transparent)]
+    InvalidProfile(#[from] ProfileNotATable),
+
+    /// A property has a value of the wrong type, or one that is not valid.
+    /// The source is boxed: the crate that reads the properties stays out of
+    /// the public API.
+    #[error("Failed to build config: {0}")]
+    FailedToBuildConfig(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Why [`load_config`] failed.
+#[derive(thiserror::Error, Debug)]
+pub enum LoadDefaultConfigError {
+    #[error("Failed to get config file path: {0}")]
+    ConfigFilePath(#[from] GetCLICfgFilePathError),
+
+    #[error(transparent)]
+    Load(#[from] LoadCLIConfigError),
+}
+
+/// Load the config from the default file and environment variables for a given profile
+pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadDefaultConfigError> {
+    // Get the default path to the config file
+    let config_file_path = crate::path::config_file()?;
+
+    // Load the config from the file
+    Ok(load_config_from_file(
+        config_file_path,
+        EnvironmentVariables::Load,
+        profile_name,
+    )?)
+}
+
+/// Whether the environment variables of the process are a layer of the
+/// config.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EnvironmentVariables {
+    /// `MCLI_*` and `MONGODB_ATLAS_*` win over the file.
+    Load,
+    /// Only the file counts.
+    Ignore,
+}
+
+/// Load the config for a given file and profile, optionally loading environment variables
+///
+/// A file of an older config version is converted to the latest version in
+/// memory. The file itself is left as it is.
+pub fn load_config_from_file(
+    config_file_path: impl AsRef<Path>,
+    environment_variables: EnvironmentVariables,
+    profile_name: &ProfileName,
+) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
+    let config_file = ConfigFile::read(config_file_path.as_ref())?;
+    let environment = match environment_variables {
+        EnvironmentVariables::Load => environment_sources(None),
+        EnvironmentVariables::Ignore => Vec::new(),
+    };
+
+    build(&config_file, profile_name, environment)
+}
+
+/// Layers the config the way the Go Atlas CLI does, from lowest to highest
+/// precedence:
+///
+/// 1. the global properties of the file
+/// 2. the properties of the profile
+/// 3. `environment`, in order
+fn build(
+    config_file: &ConfigFile,
+    profile_name: &ProfileName,
+    environment: Vec<Environment>,
+) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
+    let mut builder = Config::builder()
+        .add_source(config_file.global())
+        .add_source(config_file.profile(profile_name)?);
+    for source in environment {
+        builder = builder.add_source(source);
+    }
+
+    builder
+        .build()
+        .and_then(Config::try_deserialize)
+        .map_err(|e| LoadCLIConfigError::FailedToBuildConfig(e.into()))
+}
+
+/// The environment variables with the legacy prefix `MCLI_` and, above
+/// those, with the prefix `MONGODB_ATLAS_`. An empty variable counts as not
+/// set, as it does for the Go Atlas CLI.
+///
+/// `variables` stands in for the environment of the process, for tests.
+fn environment_sources(variables: Option<config::Map<String, String>>) -> Vec<Environment> {
+    ["MCLI", "MONGODB_ATLAS"]
+        .into_iter()
+        .map(|prefix| {
+            Environment::with_prefix(prefix)
+                .ignore_empty(true)
+                .source(variables.clone())
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use rstest::rstest;
+
+    use super::*;
+
+    const GLOBAL: &str = "689eeba6559f4608e426b00a";
+    const PROFILE: &str = "689eeba6559f4608e426b00b";
+    const MCLI: &str = "689eeba6559f4608e426b00c";
+    const MONGODB_ATLAS: &str = "689eeba6559f4608e426b00d";
+
+    /// The config of a file with `org_id` at both levels and `project_id`
+    /// only at the global one, under these environment variables.
+    fn built_under(variables: &[(&str, &str)]) -> AtlasCLIConfig {
+        let root = toml::from_str(&format!(
+            "org_id = '{GLOBAL}'\nproject_id = '{GLOBAL}'\n[default]\norg_id = '{PROFILE}'\n"
+        ))
+        .unwrap();
+        let config_file = ConfigFile::from_root(root).unwrap();
+        let variables: HashMap<_, _> = variables
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+
+        build(
+            &config_file,
+            &ProfileName::default(),
+            environment_sources(Some(variables)),
+        )
+        .unwrap()
+    }
+
+    #[rstest]
+    #[case::the_profile_wins_over_the_file(&[], PROFILE)]
+    #[case::mcli_wins_over_the_profile(&[("MCLI_ORG_ID", MCLI)], MCLI)]
+    #[case::mongodb_atlas_wins_over_mcli(
+        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+        MONGODB_ATLAS
+    )]
+    #[case::an_empty_variable_is_not_set(
+        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", "")],
+        MCLI
+    )]
+    fn the_highest_layer_that_sets_a_property_wins(
+        #[case] variables: &[(&str, &str)],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            built_under(variables).org_id,
+            Some(expected.parse().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_property_only_the_file_sets_is_kept_under_the_environment() {
+        let config = built_under(&[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)]);
+
+        assert_eq!(config.project_id, Some(GLOBAL.parse().unwrap()));
+    }
+
+    #[test]
+    fn an_empty_variable_of_an_enum_property_is_not_an_error() {
+        assert_eq!(built_under(&[("MONGODB_ATLAS_SERVICE", "")]).service, None);
+    }
+
+    #[test]
+    fn a_flag_in_the_environment_does_not_have_to_be_true_or_false() {
+        let config = built_under(&[("MONGODB_ATLAS_SKIP_UPDATE_CHECK", "y")]);
+
+        assert_eq!(config.skip_update_check, Some(true));
+    }
+}

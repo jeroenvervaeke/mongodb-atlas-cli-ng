@@ -8,19 +8,23 @@ use std::{fmt, str::FromStr};
 /// a NUL cannot be passed to a process or a keyring API.
 ///
 /// The name is kept in lowercase, as the Go Atlas CLI does: `-P Prod` and
-/// `-P prod` are the same profile there, stored as `[prod]`.
+/// `-P prod` are the same profile there, stored as `[prod]`. A dot is
+/// rejected, as the Go Atlas CLI does: it separates the profile from its
+/// properties there.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProfileName(String);
 
 /// A value that is not a [`ProfileName`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("invalid profile name {0:?}: must not be empty or contain line breaks or NUL characters")]
+#[error(
+    "invalid profile name {0:?}: must not be empty or contain dots, line breaks or NUL characters"
+)]
 pub struct InvalidProfileName(String);
 
 impl ProfileName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidProfileName> {
         let name = name.into();
-        if name.is_empty() || name.contains(['\n', '\r', '\0']) {
+        if name.is_empty() || name.contains(['\n', '\r', '\0', '.']) {
             return Err(InvalidProfileName(name));
         }
         Ok(Self(name.to_lowercase()))
@@ -81,7 +85,8 @@ mod tests {
     #[case("a\nb")]
     #[case("a\rb")]
     #[case("a\0b")]
-    fn rejects_empty_line_breaks_and_nul(#[case] name: &str) {
+    #[case("a.b")]
+    fn rejects_empty_dots_line_breaks_and_nul(#[case] name: &str) {
         assert_eq!(
             ProfileName::new(name),
             Err(InvalidProfileName(name.to_string()))

@@ -151,7 +151,6 @@ fn emit_parse_response_fn(response: &Response) -> TokenStream {
             quote! { bytes },
             quote! {
                 #private::serde_json::from_slice(&bytes)
-                    .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
             },
         ),
         Response::Gzip => (
@@ -163,7 +162,7 @@ fn emit_parse_response_fn(response: &Response) -> TokenStream {
     quote! {
         fn parse_response(
             #argument: #private::bytes::Bytes,
-        ) -> ::std::result::Result<Self::Response, ::mongodb_atlas_cli::atlas::OperationError>
+        ) -> ::std::result::Result<Self::Response, #private::serde_json::Error>
         {
             #result
         }
@@ -179,11 +178,10 @@ fn emit_request_body_fn(code: &ParsedInput) -> TokenStream {
     quote! {
         fn request_body(
             &self,
-        ) -> ::std::result::Result<#private::bytes::Bytes, ::mongodb_atlas_cli::atlas::OperationError>
+        ) -> ::std::result::Result<#private::bytes::Bytes, #private::serde_json::Error>
         {
             #private::serde_json::to_vec(&self.body)
                 .map(#private::bytes::Bytes::from)
-                .map_err(::mongodb_atlas_cli::atlas::OperationError::SerializeBody)
         }
     }
 }

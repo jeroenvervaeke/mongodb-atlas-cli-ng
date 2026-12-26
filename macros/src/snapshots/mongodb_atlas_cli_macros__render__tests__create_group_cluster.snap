@@ -43,20 +43,18 @@ mod __generated {
             bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
         ) -> ::std::result::Result<
             Self::Response,
-            ::mongodb_atlas_cli::atlas::OperationError,
+            ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
         > {
             ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
-                .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
         }
         fn request_body(
             &self,
         ) -> ::std::result::Result<
             ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
-            ::mongodb_atlas_cli::atlas::OperationError,
+            ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
         > {
             ::mongodb_atlas_cli::atlas::__private::serde_json::to_vec(&self.body)
                 .map(::mongodb_atlas_cli::atlas::__private::bytes::Bytes::from)
-                .map_err(::mongodb_atlas_cli::atlas::OperationError::SerializeBody)
         }
     }
 }

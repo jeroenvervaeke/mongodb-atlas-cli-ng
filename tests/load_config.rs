@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use mongodb_atlas_cli::config::{self, EnvironmentVariables};
 use mongodb_atlas_cli::secrets::ProfileName;
 use pretty_assertions::assert_eq;
@@ -6,9 +8,15 @@ use rstest::rstest;
 mod helper;
 use helper::{copy_of_fixture, file_with, fixture_path, profile_name};
 
+fn try_load(
+    path: impl AsRef<Path>,
+    profile: &ProfileName,
+) -> Result<config::AtlasCLIConfig, config::LoadCLIConfigError> {
+    config::load_config_from_file(path, EnvironmentVariables::Ignore, profile)
+}
+
 fn load(fixture: &str, profile: &ProfileName) -> config::AtlasCLIConfig {
-    config::load_config_from_file(fixture_path(fixture), EnvironmentVariables::Ignore, profile)
-        .expect("should be able to load config file")
+    try_load(fixture_path(fixture), profile).expect("should be able to load config file")
 }
 
 #[test]
@@ -206,12 +214,8 @@ fn loading_an_older_version_leaves_the_file_as_it_is() {
     let fixture = std::fs::read_to_string(fixture_path("07-version-1.toml")).unwrap();
     let file = copy_of_fixture("07-version-1.toml");
 
-    config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &profile_name("profile_with_user_account"),
-    )
-    .expect("should be able to load config file");
+    try_load(file.path(), &profile_name("profile_with_user_account"))
+        .expect("should be able to load config file");
 
     assert_eq!(fixture, std::fs::read_to_string(file.path()).unwrap());
 }
@@ -220,12 +224,8 @@ fn loading_an_older_version_leaves_the_file_as_it_is() {
 fn an_empty_file_is_an_empty_version_1_config() {
     let file = file_with("");
 
-    let actual = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    )
-    .expect("should be able to load config file");
+    let actual =
+        try_load(file.path(), &ProfileName::default()).expect("should be able to load config file");
 
     assert_eq!(config::AtlasCLIConfig::default(), actual);
 }
@@ -240,11 +240,7 @@ fn rejects_a_version_it_cannot_read(
     #[case] fixture: &str,
     #[case] expected: config::InvalidConfigVersion,
 ) {
-    let result = config::load_config_from_file(
-        fixture_path(fixture),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    );
+    let result = try_load(fixture_path(fixture), &ProfileName::default());
 
     assert!(matches!(
         result,
@@ -258,11 +254,7 @@ fn rejects_a_version_it_cannot_read(
 fn a_missing_file_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
 
-    let result = config::load_config_from_file(
-        dir.path().join("config.toml"),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    );
+    let result = try_load(dir.path().join("config.toml"), &ProfileName::default());
 
     assert!(matches!(
         result,
@@ -276,11 +268,7 @@ fn a_missing_file_is_an_error() {
 fn rejects_a_file_that_is_not_toml() {
     let file = file_with("version = ");
 
-    let result = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    );
+    let result = try_load(file.path(), &ProfileName::default());
 
     assert!(matches!(
         result,
@@ -294,11 +282,7 @@ fn rejects_a_file_that_is_not_toml() {
 fn rejects_a_profile_that_is_not_a_table() {
     let file = file_with("default = 'cloud'");
 
-    let result = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    );
+    let result = try_load(file.path(), &ProfileName::default());
 
     assert!(matches!(
         result,
@@ -313,12 +297,8 @@ fn a_secret_the_go_cli_moved_to_the_keyring_is_not_a_config_value() {
         "version = 3\n[default]\nauth_type = 'service_account'\n[default.client_id]\n[default.client_secret]\n",
     );
 
-    let actual = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    )
-    .expect("should be able to load config file");
+    let actual =
+        try_load(file.path(), &ProfileName::default()).expect("should be able to load config file");
 
     assert_eq!(None, actual.client_id);
     assert_eq!(Some(config::AuthType::ServiceAccount), actual.auth_type);
@@ -330,12 +310,8 @@ fn a_profile_property_wins_over_a_global_one() {
         "org_id = '689eeba6559f4608e426b000'\n[default]\norg_id = '689eebca5ebb720663a2d123'\n",
     );
 
-    let actual = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    )
-    .expect("should be able to load config file");
+    let actual =
+        try_load(file.path(), &ProfileName::default()).expect("should be able to load config file");
 
     assert_eq!(
         Some("689eebca5ebb720663a2d123".parse().unwrap()),
@@ -347,11 +323,7 @@ fn a_profile_property_wins_over_a_global_one() {
 fn rejects_an_ops_manager_url_that_is_not_http() {
     let file = file_with("[default]\nops_manager_url = 'ftp://x'\n");
 
-    let result = config::load_config_from_file(
-        file.path(),
-        EnvironmentVariables::Ignore,
-        &ProfileName::default(),
-    );
+    let result = try_load(file.path(), &ProfileName::default());
 
     assert!(matches!(
         result,

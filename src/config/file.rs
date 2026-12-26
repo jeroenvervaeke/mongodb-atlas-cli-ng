@@ -166,6 +166,26 @@ mod tests {
             .map(|value| value.into_string().unwrap())
     }
 
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn a_missing_file_is_a_read_error() {
+        let directory = tempfile::tempdir().unwrap();
+
+        let result = ConfigFile::read(&directory.path().join("config.toml"));
+
+        assert!(matches!(result, Err(ReadConfigFileError::ReadFile(..))));
+    }
+
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn a_file_that_is_not_toml_is_an_invalid_toml_error() {
+        let file = crate::test_files::file_with("version = ");
+
+        let result = ConfigFile::read(file.path());
+
+        assert!(matches!(result, Err(ReadConfigFileError::InvalidToml(_))));
+    }
+
     #[test]
     fn a_profile_is_converted_from_the_version_of_its_file() {
         let profile = "[default]\nauth_type = 'user_account'";

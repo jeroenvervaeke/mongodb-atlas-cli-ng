@@ -1,7 +1,7 @@
 //! The part that runs `/usr/bin/security`, which only exists on macOS.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 use super::encoding::encode_password;
 use super::{build_add_command, is_not_found, parse_find_output, unavailable};
@@ -43,30 +43,12 @@ impl KeyringBackend for SecurityCli {
         account: KeychainAccount,
         value: &str,
     ) -> Result<(), SecretStoreError> {
-        // Interactive mode keeps the secret out of argv (and thus out of `ps`).
         let command = build_add_command(service, account, &encode_password(value))?;
-        let mut child = Command::new(SECURITY_BIN)
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(io_error)?;
-        let Some(mut stdin) = child.stdin.take() else {
-            return Err(SecretStoreError::KeyStoreUnavailable {
-                reason: format!("{SECURITY_BIN} did not expose a stdin pipe"),
-            });
-        };
-        // Always reap the child, even when the write fails (EPIPE when `security`
-        // exits early): otherwise it lingers as a zombie and its stderr, which is
-        // the only explanation of what went wrong, is lost.
-        let write_result = stdin.write_all(command.as_bytes());
-        drop(stdin);
-        let output = child.wait_with_output().map_err(io_error)?;
+        let output = run_interactive(&command)?;
         if !output.status.success() {
             return Err(unavailable(&output));
         }
-        write_result.map_err(io_error)
+        Ok(())
     }
 
     fn delete(
@@ -90,6 +72,34 @@ impl KeyringBackend for SecurityCli {
             Err(unavailable(&output))
         }
     }
+}
+
+/// Runs `command` through `security -i`, which keeps it out of argv (and thus
+/// out of `ps`). A failed exit status is reported in the output: a write that
+/// failed is only an error when `security` itself did not fail.
+fn run_interactive(command: &str) -> Result<Output, SecretStoreError> {
+    let mut child = Command::new(SECURITY_BIN)
+        .arg("-i")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(io_error)?;
+    let Some(mut stdin) = child.stdin.take() else {
+        return Err(SecretStoreError::KeyStoreUnavailable {
+            reason: format!("{SECURITY_BIN} did not expose a stdin pipe"),
+        });
+    };
+    // Always reap the child, even when the write fails (EPIPE when `security`
+    // exits early): otherwise it lingers as a zombie and its stderr, which is
+    // the only explanation of what went wrong, is lost.
+    let write_result = stdin.write_all(command.as_bytes());
+    drop(stdin);
+    let output = child.wait_with_output().map_err(io_error)?;
+    if output.status.success() {
+        write_result.map_err(io_error)?;
+    }
+    Ok(output)
 }
 
 fn io_error(e: std::io::Error) -> SecretStoreError {
@@ -140,19 +150,9 @@ mod tests {
     /// `set` relies on `security -i` exiting non-zero when a command fails.
     #[test]
     fn test_interactive_mode_propagates_command_failure() {
-        let mut child = Command::new(SECURITY_BIN)
-            .arg("-i")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin
-            .write_all(b"delete-generic-password -s atlascli_test-missing -a nope\n")
-            .unwrap();
-        drop(stdin);
-        let output = child.wait_with_output().unwrap();
+        let output =
+            run_interactive("delete-generic-password -s atlascli_test-missing -a nope\n").unwrap();
+
         assert!(!output.status.success());
         assert!(is_not_found(&output));
     }

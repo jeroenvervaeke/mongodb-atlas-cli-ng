@@ -1,22 +1,19 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 
-use config::{Config, Environment};
-
-use file::ConfigFile;
 use serde::Deserialize;
 use serde::de::IntoDeserializer;
 
 use crate::{
     base_url::BaseUrl,
     https_url::HttpsUrl,
-    path::GetCLICfgFilePathError,
-    secrets::{ClientId, ProfileName, SecretKind},
+    secrets::{ClientId, SecretKind},
 };
 
 pub mod auth_server;
 mod file;
 mod id;
+mod load;
 mod migrate;
 mod output;
 mod property;
@@ -25,6 +22,10 @@ mod version;
 
 pub use file::{ProfileNotATable, ReadConfigFileError};
 pub use id::{InvalidId, OrgId, ProjectId};
+pub use load::{
+    EnvironmentVariables, LoadCLIConfigError, LoadDefaultConfigError, load_config,
+    load_config_from_file,
+};
 pub use output::{InvalidOutputFormat, OutputFormat};
 pub use version::InvalidConfigVersion;
 
@@ -37,25 +38,6 @@ pub use session::{
 /// The public OAuth2 client the Atlas CLI is registered as at the
 /// Authorization Server. It is the same in every environment.
 const AUTH_CODE_CLIENT_ID: &str = "https://mongodb.com/products/tools/atlas-cli";
-
-/// Why [`load_config`] or [`load_config_from_file`] failed.
-#[derive(thiserror::Error, Debug)]
-pub enum LoadCLIConfigError {
-    #[error("Failed to get config file path: {0}")]
-    FailedToGetConfigFilePath(#[from] GetCLICfgFilePathError),
-
-    #[error(transparent)]
-    FailedToReadConfigFile(#[from] ReadConfigFileError),
-
-    #[error(transparent)]
-    InvalidProfile(#[from] ProfileNotATable),
-
-    /// A property has a value of the wrong type, or one that is not valid.
-    /// The source is boxed: the crate that reads the properties stays out of
-    /// the public API.
-    #[error("Failed to build config: {0}")]
-    FailedToBuildConfig(#[source] Box<dyn std::error::Error + Send + Sync>),
-}
 
 /// The settings of one profile: the global properties of the config file,
 /// the properties of the profile and the environment variables, each
@@ -263,95 +245,12 @@ impl Service {
     }
 }
 
-/// Load the config from the default file and environment variables for a given profile
-pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
-    // Get the default path to the config file
-    let config_file_path = crate::path::config_file()?;
-
-    // Load the config from the file
-    load_config_from_file(config_file_path, EnvironmentVariables::Load, profile_name)
-}
-
-/// Whether the environment variables of the process are a layer of the
-/// config.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EnvironmentVariables {
-    /// `MCLI_*` and `MONGODB_ATLAS_*` win over the file.
-    Load,
-    /// Only the file counts.
-    Ignore,
-}
-
-/// Load the config for a given file and profile, optionally loading environment variables
-///
-/// A file of an older config version is converted to the latest version in
-/// memory. The file itself is left as it is.
-pub fn load_config_from_file(
-    config_file_path: impl AsRef<Path>,
-    environment_variables: EnvironmentVariables,
-    profile_name: &ProfileName,
-) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
-    let config_file = ConfigFile::read(config_file_path.as_ref())?;
-    let environment = match environment_variables {
-        EnvironmentVariables::Load => environment_sources(None),
-        EnvironmentVariables::Ignore => Vec::new(),
-    };
-
-    build(&config_file, profile_name, environment)
-}
-
-/// Layers the config the way the Go Atlas CLI does, from lowest to highest
-/// precedence:
-///
-/// 1. the global properties of the file
-/// 2. the properties of the profile
-/// 3. `environment`, in order
-fn build(
-    config_file: &ConfigFile,
-    profile_name: &ProfileName,
-    environment: Vec<Environment>,
-) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
-    let mut builder = Config::builder()
-        .add_source(config_file.global())
-        .add_source(config_file.profile(profile_name)?);
-    for source in environment {
-        builder = builder.add_source(source);
-    }
-
-    builder
-        .build()
-        .and_then(Config::try_deserialize)
-        .map_err(|e| LoadCLIConfigError::FailedToBuildConfig(e.into()))
-}
-
-/// The environment variables with the legacy prefix `MCLI_` and, above
-/// those, with the prefix `MONGODB_ATLAS_`. An empty variable counts as not
-/// set, as it does for the Go Atlas CLI.
-///
-/// `variables` stands in for the environment of the process, for tests.
-fn environment_sources(variables: Option<config::Map<String, String>>) -> Vec<Environment> {
-    ["MCLI", "MONGODB_ATLAS"]
-        .into_iter()
-        .map(|prefix| {
-            Environment::with_prefix(prefix)
-                .ignore_empty(true)
-                .source(variables.clone())
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
 
     use rstest::rstest;
 
     use super::*;
-
-    const GLOBAL: &str = "689eeba6559f4608e426b00a";
-    const PROFILE: &str = "689eeba6559f4608e426b00b";
-    const MCLI: &str = "689eeba6559f4608e426b00c";
-    const MONGODB_ATLAS: &str = "689eeba6559f4608e426b00d";
 
     fn config(toml: &str) -> Result<AtlasCLIConfig, toml::de::Error> {
         toml::from_str(toml)
@@ -401,11 +300,33 @@ mod tests {
         assert_eq!(config.telemetry_enabled, Some(expected));
     }
 
-    #[test]
-    fn a_flag_in_the_environment_does_not_have_to_be_true_or_false() {
-        let config = built_under(&[("MONGODB_ATLAS_SKIP_UPDATE_CHECK", "y")]);
+    #[rstest]
+    #[case("1")]
+    #[case("0.5")]
+    fn a_flag_that_is_neither_a_boolean_nor_text_is_ignored(#[case] value: &str) {
+        let config = config(&format!("telemetry_enabled = {value}")).unwrap();
 
-        assert_eq!(config.skip_update_check, Some(true));
+        assert_eq!(config.telemetry_enabled, None);
+    }
+
+    #[rstest]
+    #[case("user_account", AuthType::UserAccount)]
+    #[case("user_account_legacy", AuthType::UserAccountLegacy)]
+    #[case("api_keys", AuthType::ApiKeys)]
+    #[case("service_account", AuthType::ServiceAccount)]
+    fn reads_every_auth_type_by_its_name(#[case] name: &str, #[case] expected: AuthType) {
+        let config = config(&format!("auth_type = '{name}'")).unwrap();
+
+        assert_eq!(config.auth_type, Some(expected));
+    }
+
+    #[rstest]
+    #[case("cloud", Service::Cloud)]
+    #[case("cloudgov", Service::CloudGov)]
+    fn reads_every_service_by_its_name(#[case] name: &str, #[case] expected: Service) {
+        let config = config(&format!("service = '{name}'")).unwrap();
+
+        assert_eq!(config.service, Some(expected));
     }
 
     #[test]
@@ -423,60 +344,6 @@ mod tests {
     #[case("project_id = '689eebca5ebb720663a2d12'")]
     fn rejects_an_id_that_is_not_24_hexadecimal_digits(#[case] toml: &str) {
         assert!(config(toml).is_err());
-    }
-
-    /// The config of a file with `org_id` at both levels and `project_id`
-    /// only at the global one, under these environment variables.
-    fn built_under(variables: &[(&str, &str)]) -> AtlasCLIConfig {
-        let root = toml::from_str(&format!(
-            "org_id = '{GLOBAL}'\nproject_id = '{GLOBAL}'\n[default]\norg_id = '{PROFILE}'\n"
-        ))
-        .unwrap();
-        let config_file = ConfigFile::from_root(root).unwrap();
-        let variables: HashMap<_, _> = variables
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect();
-
-        build(
-            &config_file,
-            &ProfileName::default(),
-            environment_sources(Some(variables)),
-        )
-        .unwrap()
-    }
-
-    #[rstest]
-    #[case::the_profile_wins_over_the_file(&[], PROFILE)]
-    #[case::mcli_wins_over_the_profile(&[("MCLI_ORG_ID", MCLI)], MCLI)]
-    #[case::mongodb_atlas_wins_over_mcli(
-        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
-        MONGODB_ATLAS
-    )]
-    #[case::an_empty_variable_is_not_set(
-        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", "")],
-        MCLI
-    )]
-    fn the_highest_layer_that_sets_a_property_wins(
-        #[case] variables: &[(&str, &str)],
-        #[case] expected: &str,
-    ) {
-        assert_eq!(
-            built_under(variables).org_id,
-            Some(expected.parse().unwrap())
-        );
-    }
-
-    #[test]
-    fn a_property_only_the_file_sets_is_kept_under_the_environment() {
-        let config = built_under(&[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)]);
-
-        assert_eq!(config.project_id, Some(GLOBAL.parse().unwrap()));
-    }
-
-    #[test]
-    fn an_empty_variable_of_an_enum_property_is_not_an_error() {
-        assert_eq!(built_under(&[("MONGODB_ATLAS_SERVICE", "")]).service, None);
     }
 
     #[rstest]

@@ -8,9 +8,7 @@ use http::Method;
 use serde::Deserialize;
 
 use mongodb_atlas_cli::atlas::paginated::PaginationRequest;
-use mongodb_atlas_cli::atlas::{
-    Operation, OperationError, PathParameter, ResponseType, Version, operation,
-};
+use mongodb_atlas_cli::atlas::{Operation, PathParameter, ResponseType, Version, operation};
 
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Cluster {
@@ -191,10 +189,10 @@ fn json_response_is_deserialized() {
 }
 
 #[test]
-fn json_response_of_another_shape_is_a_deserialize_error() {
-    let result = CreateClusterOperation::parse_response(Bytes::from_static(b"{}"));
+fn json_response_of_another_shape_is_an_error() {
+    let error = CreateClusterOperation::parse_response(Bytes::from_static(b"{}")).unwrap_err();
 
-    assert!(matches!(result, Err(OperationError::Deserialize(_))));
+    assert!(error.is_data());
 }
 
 #[test]
