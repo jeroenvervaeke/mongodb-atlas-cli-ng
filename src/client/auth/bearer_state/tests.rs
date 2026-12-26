@@ -1,5 +1,5 @@
 use super::*;
-use crate::client::test_support::{issuer, stored_tokens, token_endpoint};
+use crate::client::test_support::{issuer, persistence, stored_tokens, token_endpoint};
 use crate::config::session::MockUserAccountSessionStore;
 use crate::secrets::MockSecretStore;
 
@@ -7,10 +7,7 @@ fn user_tokens() -> UserTokens {
     UserTokens {
         refresh_token: stored_tokens().refresh_token,
         client_id: "test-client-id".parse().unwrap(),
-        persistence: TokenPersistence {
-            secret_store: Box::new(MockSecretStore::new()),
-            profile_name: ProfileName::default(),
-        },
+        persistence: persistence(MockSecretStore::new()),
     }
 }
 
@@ -126,10 +123,7 @@ fn tokens_that_could_not_be_stored_are_written_later_with_the_expiry_they_were_r
         None,
         BearerKind::UserAccount {
             tokens: UserTokens {
-                persistence: TokenPersistence {
-                    secret_store: Box::new(secret_store),
-                    profile_name: ProfileName::default(),
-                },
+                persistence: persistence(secret_store),
                 ..user_tokens()
             },
             issuer: issuer(),

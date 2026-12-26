@@ -309,13 +309,20 @@ fn a_global_property_wins_over_the_one_of_a_profile() {
 
 /// The test runs itself again in a child process that has the variable:
 /// changing the environment of a process with several threads is unsafe.
-/// `MCLI_` wins over any `MONGODB_ATLAS_` variable the developer has set.
+/// `MCLI_` wins over any `MONGODB_ATLAS_` variable the developer has set. A
+/// variable that is not text must not stop the load.
 #[test]
 fn environment_variables_are_a_layer_only_when_asked_for() {
     const VARIABLE: &str = "MCLI_ORG_ID";
     const ORG_ID: &str = "689eebca5ebb720663a2d123";
     if std::env::var(VARIABLE).as_deref() != Ok(ORG_ID) {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        #[cfg(unix)]
+        child.env(
+            "NOT_TEXT",
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"),
+        );
+        let child = child
             .args([
                 "--exact",
                 "environment_variables_are_a_layer_only_when_asked_for",

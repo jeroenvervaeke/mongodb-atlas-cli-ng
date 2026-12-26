@@ -211,6 +211,8 @@ fn temp_path(target: &Path) -> PathBuf {
 }
 
 fn write_temp_file(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
+    // One that a crash left behind can be read-only.
+    remove_temp_file(temp_path);
     let mut file = permissions::create(temp_path, target)?;
     file.write_all(content.as_bytes())?;
     file.sync_all()
@@ -251,29 +253,24 @@ mod permissions {
     use std::{
         fs::{self, File, OpenOptions},
         io::{self, ErrorKind},
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
+        os::unix::fs::OpenOptionsExt,
         path::Path,
     };
 
     /// The file can hold credentials: only its owner may read a new one.
     const NEW_FILE_MODE: u32 = 0o600;
 
-    /// Creates `path` with the permissions of `target`, or for its owner
-    /// only when `target` does not exist.
+    /// Creates `path`, which must not exist yet, with the permissions of
+    /// `target`, or for its owner only when `target` does not exist.
     pub(super) fn create(path: &Path, target: &Path) -> io::Result<File> {
         let file = OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(NEW_FILE_MODE)
             .open(path)?;
         match fs::metadata(target) {
             Ok(metadata) => file.set_permissions(metadata.permissions())?,
-            // The mode of `open` only counts when it creates the file: a
-            // temp file that was left behind keeps the permissions it had.
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                file.set_permissions(fs::Permissions::from_mode(NEW_FILE_MODE))?
-            }
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
         Ok(file)
@@ -725,6 +722,24 @@ mod tests {
 
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// A temp file has the permissions of its target.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_temp_file_that_was_left_behind_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        for file in [&path, &temp_path(&path)] {
+            fs::write(file, "version = 2").unwrap();
+            fs::set_permissions(file, fs::Permissions::from_mode(0o400)).unwrap();
+        }
+
+        write(&path, &table("version = 3")).unwrap();
+
+        assert_eq!(read(&path).unwrap(), Some(table("version = 3")));
     }
 
     #[test]

@@ -5,7 +5,8 @@ use url::Url;
 
 use crate::url_rules::{has_no_credentials, shown};
 
-/// The URL every API request and token endpoint starts with.
+/// The URL every API request starts with, and every token endpoint but that of
+/// `UserAccount`, which its Authorization Server names.
 ///
 /// An absolute `http://` or `https://` URL with a host, and without a
 /// username, password, query or fragment. Credentials are refused because
@@ -39,7 +40,6 @@ impl BaseUrl {
         match Url::parse(&raw) {
             Ok(mut parsed)
                 if matches!(parsed.scheme(), "http" | "https")
-                    && parsed.has_host()
                     && parsed.query().is_none()
                     && parsed.fragment().is_none()
                     && has_no_credentials(&parsed) =>

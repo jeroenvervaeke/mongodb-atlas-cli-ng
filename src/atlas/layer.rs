@@ -28,7 +28,7 @@ impl OperationLayer {
     }
 }
 
-impl<S: Clone> Layer<S> for OperationLayer {
+impl<S> Layer<S> for OperationLayer {
     type Service = OperationService<S>;
 
     fn layer(&self, inner: S) -> Self::Service {

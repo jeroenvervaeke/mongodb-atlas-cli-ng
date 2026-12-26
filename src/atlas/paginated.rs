@@ -1,3 +1,4 @@
+use std::fmt;
 use std::num::NonZeroU32;
 
 use serde::Deserialize;
@@ -8,14 +9,38 @@ use url::Url;
 /// Maps to the server-side `pageNum`, `itemsPerPage`, and `includeCount`
 /// query parameters. All fields are optional — omitted fields use the
 /// server defaults (pageNum=1, itemsPerPage=100, includeCount=true). Pages
-/// are counted from 1, and a page holds at least one item. For most endpoints
-/// the API documents a maximum of 500 items per page; that is not checked
-/// here, because it does not hold for all of them.
+/// are counted from 1.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PaginationRequest {
     pub page_num: Option<NonZeroU32>,
-    pub items_per_page: Option<NonZeroU32>,
+    pub items_per_page: Option<ItemsPerPage>,
     pub include_count: Option<bool>,
+}
+
+/// How many items a page holds: 1 to 500, the range the Atlas Admin API
+/// documents for nearly all of its list endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ItemsPerPage(u32);
+
+/// A number that is not an [`ItemsPerPage`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("invalid number of items per page {0}: must be 1 to 500")]
+pub struct InvalidItemsPerPage(u32);
+
+impl ItemsPerPage {
+    pub fn new(items: u32) -> Result<Self, InvalidItemsPerPage> {
+        if (1..=500).contains(&items) {
+            Ok(Self(items))
+        } else {
+            Err(InvalidItemsPerPage(items))
+        }
+    }
+}
+
+impl fmt::Display for ItemsPerPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 impl PaginationRequest {
@@ -103,7 +128,7 @@ mod tests {
     ) -> PaginationRequest {
         PaginationRequest {
             page_num: page_num.map(|n| NonZeroU32::new(n).unwrap()),
-            items_per_page: items_per_page.map(|n| NonZeroU32::new(n).unwrap()),
+            items_per_page: items_per_page.map(|n| ItemsPerPage::new(n).unwrap()),
             include_count,
         }
     }
@@ -128,6 +153,23 @@ mod tests {
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
         assert_eq!(query, expected);
+    }
+
+    #[rstest]
+    #[case(1)]
+    #[case(500)]
+    fn a_page_holds_1_to_500_items(#[case] items: u32) {
+        assert_eq!(
+            ItemsPerPage::new(items).unwrap().to_string(),
+            items.to_string()
+        );
+    }
+
+    #[rstest]
+    #[case(0)]
+    #[case(501)]
+    fn rejects_any_other_number_of_items(#[case] items: u32) {
+        assert_eq!(ItemsPerPage::new(items), Err(InvalidItemsPerPage(items)));
     }
 
     fn response(body: &str) -> PaginatedResponse<String> {

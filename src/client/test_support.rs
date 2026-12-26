@@ -8,10 +8,12 @@ use tower::{Layer, ServiceExt};
 use url::Url;
 
 use crate::client::AuthenticationLayer;
+use crate::client::auth::TokenPersistence;
 use crate::client::error::AuthError;
 use crate::config::UserAccountSession;
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::https_url::Issuer;
+use crate::profile_name::ProfileName;
 use crate::secrets::{ApiKeys, MockSecretStore, Secret, ServiceAccount, UserAccount};
 use crate::test_http::{CapturedRequest, MockHttpService, TransportError, response};
 
@@ -33,6 +35,14 @@ pub(crate) fn token_endpoint_response(
         json["expires_in"] = serde_json::json!(expires_in);
     }
     response(StatusCode::OK, json.to_string())
+}
+
+/// Writes the tokens of the default profile to `secret_store`.
+pub(crate) fn persistence(secret_store: MockSecretStore) -> TokenPersistence {
+    TokenPersistence {
+        secret_store: Box::new(secret_store),
+        profile_name: ProfileName::default(),
+    }
 }
 
 pub(crate) fn token_endpoint() -> Url {

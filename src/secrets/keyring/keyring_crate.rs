@@ -112,10 +112,11 @@ fn is_reachable(probe: Result<Vec<u8>, keyring::Error>) -> bool {
 }
 
 /// The error of writing a secret of `actual` bytes. Windows limits the size of
-/// a secret.
+/// a secret. The sizes tell that it was the secret that is too long: the name
+/// in the error is only text for people.
 fn write_error(e: keyring::Error, actual: usize) -> SecretStoreError {
     match e {
-        keyring::Error::TooLong(attribute, max) if attribute == "secret" => {
+        keyring::Error::TooLong(_, max) if actual > max as usize => {
             SecretStoreError::SecretTooLarge {
                 actual,
                 max: max as usize,
@@ -301,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn test_windows_target_name_matches_go_keyring_cred_name() {
+    fn windows_target_name_matches_go_keyring_cred_name() {
         assert_eq!(
             windows_target_name(
                 &KeychainService::for_profile(&ProfileName::default()),
@@ -328,7 +329,7 @@ mod tests {
 
     #[test]
     fn a_secret_over_the_platform_limit_is_too_large() {
-        let error = write_error(keyring::Error::TooLong("secret".to_string(), 2560), 3000);
+        let error = write_error(keyring::Error::TooLong("anything".to_string(), 2560), 3000);
 
         assert!(matches!(
             error,
@@ -336,6 +337,16 @@ mod tests {
                 actual: 3000,
                 max: 2560
             }
+        ));
+    }
+
+    #[test]
+    fn another_attribute_over_its_limit_is_not_a_secret_that_is_too_large() {
+        let error = write_error(keyring::Error::TooLong("target".to_string(), 32_767), 3000);
+
+        assert!(matches!(
+            error,
+            SecretStoreError::KeyStoreUnavailable { .. }
         ));
     }
 

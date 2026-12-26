@@ -48,13 +48,7 @@ impl HttpsUrl {
             return Err(InvalidHttpsUrl(shown(raw)));
         }
         match Url::parse(&raw) {
-            Ok(parsed)
-                if parsed.scheme() == "https"
-                    && parsed.has_host()
-                    && has_no_credentials(&parsed) =>
-            {
-                Ok(Self { raw, parsed })
-            }
+            Ok(parsed) if has_no_credentials(&parsed) => Ok(Self { raw, parsed }),
             _ => Err(InvalidHttpsUrl(shown(raw))),
         }
     }

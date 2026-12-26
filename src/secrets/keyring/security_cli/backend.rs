@@ -117,7 +117,7 @@ mod tests {
     /// Runs against the real login keychain; pins the whole `security` interop
     /// contract (find/add/update/delete, exit codes, not-found detection).
     #[test]
-    fn test_round_trip_against_real_keychain() {
+    fn round_trip_against_real_keychain() {
         use crate::profile_name::ProfileName;
         let profile =
             ProfileName::new(format!("test-security-cli-{}", std::process::id())).unwrap();
@@ -151,7 +151,7 @@ mod tests {
 
     /// `set` relies on `security -i` exiting non-zero when a command fails.
     #[test]
-    fn test_interactive_mode_propagates_command_failure() {
+    fn interactive_mode_propagates_command_failure() {
         let output =
             run_interactive("delete-generic-password -s atlascli_test-missing -a nope\n").unwrap();
 

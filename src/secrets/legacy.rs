@@ -51,35 +51,43 @@ impl SecretStore for LegacySecretStore {
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
+        // The lock needs a directory that can be written, so it is only taken
+        // when there is something to delete.
+        if without_secrets(toml_file::read(&self.path)?, profile_name).is_none() {
+            return Ok(());
+        }
         toml_file::update(&self.path, |config| {
-            let Some(mut config) = config else {
-                return Ok(None);
-            };
-            let Some(Value::Table(profile)) = config.get_mut(profile_name.as_str()) else {
-                return Ok(None);
-            };
-            // Only the secrets: the rest of the profile is not ours to delete.
-            // `client_id` is a secret next to a `client_secret`; without one,
-            // or next to a cleared one, it is the client id override of a
-            // device-flow login.
-            let is_service_account = match string_of(profile, SecretKey::ClientSecret) {
-                Ok(stored) => stored.is_some_and(|secret| !secret.is_empty()),
-                // Not text: still a stored value.
-                Err(_) => true,
-            };
-            let mut held_a_secret = false;
-            for key in SecretKey::ALL {
-                if *key == SecretKey::ClientId && !is_service_account {
-                    continue;
-                }
-                held_a_secret |= profile.remove(key.as_str()).is_some();
-            }
-            // Saving re-serialises the whole file and drops its comments and
-            // formatting, so only save when this profile held a secret.
-            Ok::<_, SecretStoreError>(held_a_secret.then_some(config))
+            Ok::<_, SecretStoreError>(without_secrets(config, profile_name))
         })?;
         Ok(())
     }
+}
+
+/// The config file without the secrets of the profile. `None` when it holds
+/// none: saving re-serialises the whole file and drops its comments and
+/// formatting, so that is only done when it removes a secret.
+fn without_secrets(config: Option<Table>, profile_name: &ProfileName) -> Option<Table> {
+    let mut config = config?;
+    let Some(Value::Table(profile)) = config.get_mut(profile_name.as_str()) else {
+        return None;
+    };
+    // Only the secrets: the rest of the profile is not ours to delete.
+    // `client_id` is a secret next to a `client_secret`; without one,
+    // or next to a cleared one, it is the client id override of a
+    // device-flow login.
+    let is_service_account = match string_of(profile, SecretKey::ClientSecret) {
+        Ok(stored) => stored.is_some_and(|secret| !secret.is_empty()),
+        // Not text: still a stored value.
+        Err(_) => true,
+    };
+    let mut held_a_secret = false;
+    for key in SecretKey::ALL {
+        if *key == SecretKey::ClientId && !is_service_account {
+            continue;
+        }
+        held_a_secret |= profile.remove(key.as_str()).is_some();
+    }
+    held_a_secret.then_some(config)
 }
 
 /// The string stored under `key`. An empty table is how the Go Atlas CLI

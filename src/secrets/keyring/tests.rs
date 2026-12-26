@@ -1,7 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use mockall::predicate::always;
-
 use super::*;
 use crate::secrets::secret::{test_service_account, test_service_account_token};
 use crate::secrets::{ApiKeys, UserAccount};
@@ -141,7 +139,6 @@ fn set_stores_every_value_under_its_key() {
     let mut backend = MockKeyringBackend::new();
     backend
         .expect_set()
-        .with(always(), always(), always())
         .times(3)
         .returning(|service, account, value| {
             let expected = match account.as_str() {

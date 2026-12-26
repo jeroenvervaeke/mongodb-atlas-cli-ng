@@ -16,13 +16,12 @@ use crate::client::auth_server::DiscoveryError;
 use crate::client::oauth::{OAuthError, TokenErrorCode};
 use crate::client::test_support::{
     API_URL, ISSUER, authorization, call_api, call_request, expired, fresh_metadata, issuer,
-    metadata_document, post_request, store_expecting_tokens, stored_tokens,
+    metadata_document, persistence, post_request, store_expecting_tokens, stored_tokens,
     token_endpoint_response,
 };
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::session::MockUserAccountSessionStore;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession};
-use crate::profile_name::ProfileName;
 use crate::secrets::{
     MockSecretStore, Secret, SecretStoreError, ServiceAccount, ServiceAccountToken, UnixTimestamp,
 };
@@ -34,13 +33,6 @@ const SERVICE_ACCOUNT_TOKEN_ENDPOINT: &str = "https://example.com/api/oauth/toke
 
 fn base_url() -> BaseUrl {
     BaseUrl::new("https://example.com").unwrap()
-}
-
-fn persistence(secret_store: MockSecretStore) -> TokenPersistence {
-    TokenPersistence {
-        secret_store: Box::new(secret_store),
-        profile_name: ProfileName::default(),
-    }
 }
 
 fn legacy_layer(secret_store: MockSecretStore) -> AuthenticationLayer {

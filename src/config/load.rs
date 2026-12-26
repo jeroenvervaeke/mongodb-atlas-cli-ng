@@ -235,10 +235,6 @@ mod tests {
         &[("MCLIENT", "x"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         GLOBAL
     )]
-    #[case::of_two_spellings_the_upper_case_one_is_read(
-        &[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS), ("mongodb_atlas_org_id", MCLI)],
-        MONGODB_ATLAS
-    )]
     #[case::an_empty_variable_is_not_set(&[("MONGODB_ATLAS_ORG_ID", "")], GLOBAL)]
     fn the_highest_layer_that_sets_a_property_wins(
         #[case] variables: &[(&str, &str)],
@@ -248,6 +244,19 @@ mod tests {
             built_under(variables).org_id,
             Some(expected.parse().unwrap())
         );
+    }
+
+    /// The order of the variables is random, so one try could pass by luck.
+    #[test]
+    fn of_two_spellings_the_upper_case_one_is_read() {
+        for _ in 0..64 {
+            let config = built_under(&[
+                ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS),
+                ("mongodb_atlas_org_id", MCLI),
+            ]);
+
+            assert_eq!(config.org_id, Some(MONGODB_ATLAS.parse().unwrap()));
+        }
     }
 
     #[test]

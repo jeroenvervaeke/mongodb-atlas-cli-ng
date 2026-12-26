@@ -147,13 +147,13 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_find_output_returns_the_decoded_password() {
+    fn parse_find_output_returns_the_decoded_password() {
         let parsed = parse_find_output(&output(0, "go-keyring-base64:YWJj\n", "")).unwrap();
         assert_eq!(parsed, Some("abc".to_string()));
     }
 
     #[test]
-    fn test_parse_find_output_rejects_a_password_that_cannot_be_decoded() {
+    fn parse_find_output_rejects_a_password_that_cannot_be_decoded() {
         let err = parse_find_output(&output(0, "go-keyring-base64:!!!\n", "")).unwrap_err();
         assert!(matches!(
             err,
@@ -162,14 +162,14 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_find_output_returns_none_when_item_missing() {
+    fn parse_find_output_returns_none_when_item_missing() {
         let stderr = "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.\n";
         let parsed = parse_find_output(&output(44, "", stderr)).unwrap();
         assert_eq!(parsed, None);
     }
 
     #[test]
-    fn test_parse_find_output_returns_error_on_other_failure() {
+    fn parse_find_output_returns_error_on_other_failure() {
         let err =
             parse_find_output(&output(51, "", "User interaction is not allowed.")).unwrap_err();
         assert!(
@@ -178,14 +178,14 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_find_output_returns_empty_string_when_stdout_is_blank() {
+    fn parse_find_output_returns_empty_string_when_stdout_is_blank() {
         // Downstream an empty value is no secret; this pins the contract it relies on.
         let parsed = parse_find_output(&output(0, "\n", "")).unwrap();
         assert_eq!(parsed, Some(String::new()));
     }
 
     #[test]
-    fn test_parse_find_output_rejects_invalid_utf8() {
+    fn parse_find_output_rejects_invalid_utf8() {
         let raw = Output {
             status: exit_status(0),
             stdout: vec![0xff, 0xfe, b'\n'],
@@ -198,14 +198,14 @@ mod tests {
     }
 
     #[test]
-    fn test_is_not_found_goes_by_the_exit_code_not_the_message() {
+    fn is_not_found_goes_by_the_exit_code_not_the_message() {
         assert!(is_not_found(&output(44, "", "")));
         assert!(!is_not_found(&output(0, "", "could not be found")));
         assert!(!is_not_found(&output(51, "", "could not be found")));
     }
 
     #[test]
-    fn test_build_add_command_stores_the_value_as_go_keyring_encodes_it() {
+    fn build_add_command_stores_the_value_as_go_keyring_encodes_it() {
         let cmd = build_add_command(
             &service("default"),
             KeychainAccount::for_test("access_token"),
@@ -219,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn test_build_add_command_quotes_unsafe_tokens() {
+    fn build_add_command_quotes_unsafe_tokens() {
         let cmd = build_add_command(
             &service("my profile"),
             KeychainAccount::for_test("an account"),
@@ -235,7 +235,7 @@ mod tests {
     /// A line break in a value would end the command and start another one,
     /// if it were sent as it is.
     #[test]
-    fn test_build_add_command_keeps_a_line_break_of_the_value_out_of_the_command() {
+    fn build_add_command_keeps_a_line_break_of_the_value_out_of_the_command() {
         let cmd = add_command("v\ndelete-generic-password -s x").unwrap();
 
         assert_eq!(cmd.matches('\n').count(), 1);
@@ -245,7 +245,7 @@ mod tests {
     #[rstest::rstest]
     #[case::quote("it's")]
     #[case::backslash("a\\b")]
-    fn test_build_add_command_refuses_a_profile_it_cannot_quote_for_certain(#[case] profile: &str) {
+    fn build_add_command_refuses_a_profile_it_cannot_quote_for_certain(#[case] profile: &str) {
         let err =
             build_add_command(&service(profile), KeychainAccount::for_test("a"), "v").unwrap_err();
 
@@ -255,13 +255,13 @@ mod tests {
     }
 
     #[test]
-    fn test_build_add_command_accepts_command_at_exact_limit() {
+    fn build_add_command_accepts_command_at_exact_limit() {
         let cmd = add_command(&"x".repeat(LONGEST_VALUE)).unwrap();
         assert_eq!(cmd.len(), MAX_COMMAND_LEN);
     }
 
     #[test]
-    fn test_build_add_command_rejects_command_over_limit() {
+    fn build_add_command_rejects_command_over_limit() {
         let err = add_command(&"x".repeat(LONGEST_VALUE + 1)).unwrap_err();
         assert!(matches!(
             err,
@@ -277,7 +277,7 @@ mod tests {
         * 3;
 
     #[test]
-    fn test_quote_leaves_entire_safe_charset_unquoted() {
+    fn quote_leaves_entire_safe_charset_unquoted() {
         let safe = "abcXYZ019_@%+=:,./-";
         assert_eq!(quote(safe).unwrap(), safe);
     }
@@ -287,7 +287,7 @@ mod tests {
     #[case("!lead", "'!lead'")]
     #[case("trail!", "'trail!'")]
     #[case("é", "'é'")]
-    fn test_quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
+    fn quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(quote(input).unwrap(), expected);
     }
 
@@ -297,7 +297,7 @@ mod tests {
     #[case::line_feed("a\nb")]
     #[case::carriage_return("a\rb")]
     #[case::nul("a\0b")]
-    fn test_quote_refuses_what_would_end_the_command(#[case] input: &str) {
+    fn quote_refuses_what_would_end_the_command(#[case] input: &str) {
         assert!(quote(input).is_err());
     }
 }

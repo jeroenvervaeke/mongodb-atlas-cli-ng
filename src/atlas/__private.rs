@@ -29,7 +29,7 @@ mod tests {
     }
 
     /// This panic is what turns `version = "2023-02-30"` into a compile
-    /// error: the macro itself only checks the shape of the date.
+    /// error: the macro itself does not check how many days the month has.
     #[test]
     #[should_panic(expected = "not a calendar date")]
     fn a_date_that_does_not_exist_panics() {

@@ -4,7 +4,7 @@ use super::*;
 use crate::secrets::{ApiKeys, ServiceAccount, ServiceAccountToken, UnixTimestamp, UserAccount};
 use crate::test_files::{content, file_with, io_error, profile_name, serialize_error};
 
-/// A config file with a profile for every kind of secret.
+/// A config file with a profile for every auth type.
 const FIXTURE: &str = "\
 version = 3
 
@@ -112,9 +112,13 @@ fn delete_keeps_a_client_id_that_is_not_a_service_account_credential(#[case] cli
     );
 }
 
-#[test]
-fn delete_removes_the_client_id_of_a_service_account() {
-    let file = file_with("[default]\norg_id = 'org'\nclient_id = 'id'\nclient_secret = 'secret'\n");
+#[rstest]
+#[case::text("'secret'")]
+#[case::not_text("1")]
+fn delete_removes_the_client_id_of_a_service_account(#[case] client_secret: &str) {
+    let file = file_with(&format!(
+        "[default]\norg_id = 'org'\nclient_id = 'id'\nclient_secret = {client_secret}\n"
+    ));
 
     LegacySecretStore::new(file.path())
         .delete(&profile_name("default"))
@@ -136,6 +140,20 @@ fn delete_without_a_config_file_does_nothing() {
         .expect("a missing file is not an error");
 
     assert!(!path.exists());
+}
+
+/// As in a directory that cannot be written: a directory in the place of the
+/// lock file fails the lock for every user, also for root.
+#[test]
+fn delete_without_secrets_in_the_file_needs_no_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, "[default]\norg_id = 'org'\n").unwrap();
+    std::fs::create_dir(dir.path().join("config.toml.lock")).unwrap();
+
+    LegacySecretStore::new(path)
+        .delete(&profile_name("default"))
+        .expect("there is nothing to delete");
 }
 
 #[test]
