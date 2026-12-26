@@ -10,6 +10,9 @@ use super::{
 pub enum Secret {
     ApiKeys(ApiKeys),
     ServiceAccount(ServiceAccount),
+    /// The access token a service account acquired, kept apart from its
+    /// credentials so that storing a token never rewrites those.
+    ServiceAccountToken(ServiceAccountToken),
     UserAccount(UserAccount),
 }
 
@@ -18,6 +21,7 @@ pub enum Secret {
 pub enum SecretKind {
     ApiKeys,
     ServiceAccount,
+    ServiceAccountToken,
     /// The tokens of both user account auth types.
     UserAccount,
 }
@@ -44,14 +48,11 @@ impl From<ApiKeys> for Secret {
     }
 }
 
-/// The client credentials of a `service_account` profile, with the access token they last acquired.
+/// The client credentials of a `service_account` profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceAccount {
     pub client_id: ClientId,
     pub client_secret: ClientSecret,
-    /// The token an earlier process acquired. The auth middleware uses it
-    /// until it expires, instead of asking the token endpoint for one first.
-    pub cached_token: Option<CachedAccessToken>,
 }
 
 impl ServiceAccount {
@@ -59,7 +60,6 @@ impl ServiceAccount {
         Self {
             client_id,
             client_secret,
-            cached_token: None,
         }
     }
 }
@@ -70,12 +70,27 @@ impl From<ServiceAccount> for Secret {
     }
 }
 
-/// An access token a service account acquired earlier.
+/// An access token a service account acquired earlier. The auth middleware
+/// uses it until it expires, instead of asking the token endpoint for one
+/// first.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CachedAccessToken {
+pub struct ServiceAccountToken {
+    /// The client the token was issued to.
+    ///
+    /// The token is stored next to the credentials, and something that does
+    /// not know about it can replace those: the Go Atlas CLI, or an edit by
+    /// hand. A token of another client must not be used: the requests would
+    /// run as the previous service account.
+    pub issued_to: ClientId,
     pub token: AccessToken,
     /// When the token expires. `None` if no expiry is known.
     pub expires_at: Option<UnixTimestamp>,
+}
+
+impl From<ServiceAccountToken> for Secret {
+    fn from(token: ServiceAccountToken) -> Self {
+        Secret::ServiceAccountToken(token)
+    }
 }
 
 /// The tokens of a `user_account` or `user_account_legacy` login. Both auth
@@ -108,6 +123,7 @@ impl Secret {
         match self {
             Secret::ApiKeys(_) => SecretKind::ApiKeys,
             Secret::ServiceAccount(_) => SecretKind::ServiceAccount,
+            Secret::ServiceAccountToken(_) => SecretKind::ServiceAccountToken,
             Secret::UserAccount(_) => SecretKind::UserAccount,
         }
     }
@@ -124,27 +140,28 @@ impl Secret {
                 (SecretKey::PublicApiKey, set(keys.public_api_key.as_str())),
                 (SecretKey::PrivateApiKey, set(keys.private_api_key.expose())),
             ],
-            Secret::ServiceAccount(account) => {
-                let token = account.cached_token.as_ref();
-                vec![
-                    (SecretKey::ClientId, set(account.client_id.as_str())),
-                    (SecretKey::ClientSecret, set(account.client_secret.expose())),
-                    (
-                        SecretKey::ServiceAccountAccessToken,
-                        token.map(|token| token.token.expose().to_string()),
-                    ),
-                    (
-                        SecretKey::ServiceAccountTokenExpiresAt,
-                        token
-                            .and_then(|token| token.expires_at)
-                            .map(|expires_at| expires_at.to_string()),
-                    ),
-                    (
-                        SecretKey::ServiceAccountTokenClientId,
-                        token.map(|_| account.client_id.to_string()),
-                    ),
-                ]
-            }
+            // New credentials clear the token of the old ones.
+            Secret::ServiceAccount(account) => vec![
+                (SecretKey::ClientId, set(account.client_id.as_str())),
+                (SecretKey::ClientSecret, set(account.client_secret.expose())),
+                (SecretKey::ServiceAccountAccessToken, None),
+                (SecretKey::ServiceAccountTokenExpiresAt, None),
+                (SecretKey::ServiceAccountTokenClientId, None),
+            ],
+            Secret::ServiceAccountToken(token) => vec![
+                (
+                    SecretKey::ServiceAccountAccessToken,
+                    set(token.token.expose()),
+                ),
+                (
+                    SecretKey::ServiceAccountTokenExpiresAt,
+                    token.expires_at.map(|expires_at| expires_at.to_string()),
+                ),
+                (
+                    SecretKey::ServiceAccountTokenClientId,
+                    set(token.issued_to.as_str()),
+                ),
+            ],
             // The refresh token first: a store that writes value by value and
             // stops halfway then holds the new refresh token, which gets a new
             // access token, and not a new access token next to a refresh
@@ -179,11 +196,20 @@ impl Secret {
                 let Some(client_secret) = stored(&mut get, SecretKey::ClientSecret)? else {
                     return Ok(None);
                 };
-                let cached_token = cached_token_of(&client_id, &mut get)?;
-                Secret::ServiceAccount(ServiceAccount {
-                    client_id,
-                    client_secret,
-                    cached_token,
+                ServiceAccount::new(client_id, client_secret).into()
+            }
+            SecretKind::ServiceAccountToken => {
+                let Some(issued_to) = stored(&mut get, SecretKey::ServiceAccountTokenClientId)?
+                else {
+                    return Ok(None);
+                };
+                let Some(token) = stored(&mut get, SecretKey::ServiceAccountAccessToken)? else {
+                    return Ok(None);
+                };
+                Secret::ServiceAccountToken(ServiceAccountToken {
+                    issued_to,
+                    token,
+                    expires_at: stored(&mut get, SecretKey::ServiceAccountTokenExpiresAt)?,
                 })
             }
             SecretKind::UserAccount => {
@@ -198,30 +224,6 @@ impl Secret {
         };
         Ok(Some(secret))
     }
-}
-
-/// The stored access token of the service account `client_id`.
-///
-/// The token is stored next to the credentials, and something that does not
-/// know about it can replace those: the Go Atlas CLI, or an edit by hand. So
-/// a token only counts when it was stored for this client id. Without that
-/// check the requests would run as the previous service account.
-fn cached_token_of(
-    client_id: &ClientId,
-    get: &mut impl FnMut(SecretKey) -> Result<Option<String>, SecretStoreError>,
-) -> Result<Option<CachedAccessToken>, SecretStoreError> {
-    let issued_to: Option<ClientId> = stored(get, SecretKey::ServiceAccountTokenClientId)?;
-    if issued_to.as_ref() != Some(client_id) {
-        return Ok(None);
-    }
-    let Some(token) = stored(get, SecretKey::ServiceAccountAccessToken)? else {
-        return Ok(None);
-    };
-
-    Ok(Some(CachedAccessToken {
-        token,
-        expires_at: stored(get, SecretKey::ServiceAccountTokenExpiresAt)?,
-    }))
 }
 
 /// The value stored under `key`, parsed. An empty value is how the Go Atlas
@@ -249,10 +251,17 @@ where
 
 /// The service account the tests of `Secret` and of the keyring store use.
 #[cfg(test)]
-pub(crate) fn test_service_account(cached_token: Option<CachedAccessToken>) -> Secret {
-    Secret::ServiceAccount(ServiceAccount {
-        cached_token,
-        ..ServiceAccount::new("CLIENT".parse().unwrap(), "S3CR3T".parse().unwrap())
+pub(crate) fn test_service_account() -> Secret {
+    ServiceAccount::new("CLIENT".parse().unwrap(), "S3CR3T".parse().unwrap()).into()
+}
+
+/// A token of [`test_service_account`].
+#[cfg(test)]
+pub(crate) fn test_service_account_token(expires_at: Option<u64>) -> Secret {
+    Secret::ServiceAccountToken(ServiceAccountToken {
+        issued_to: "CLIENT".parse().unwrap(),
+        token: "T0K3N".parse().unwrap(),
+        expires_at: expires_at.map(|secs| UnixTimestamp::new(secs).unwrap()),
     })
 }
 
@@ -272,13 +281,6 @@ mod tests {
         UserAccount::new("T0K3N".parse().unwrap(), "R3FR3SH".parse().unwrap()).into()
     }
 
-    fn cached_token(expires_at: Option<u64>) -> Option<CachedAccessToken> {
-        Some(CachedAccessToken {
-            token: "T0K3N".parse().unwrap(),
-            expires_at: expires_at.map(|secs| UnixTimestamp::new(secs).unwrap()),
-        })
-    }
-
     fn read(kind: SecretKind, stored: &[(&str, &str)]) -> Result<Option<Secret>, SecretStoreError> {
         let stored: HashMap<_, _> = stored.iter().copied().collect();
         Secret::from_entries(kind, |key| {
@@ -289,7 +291,8 @@ mod tests {
     #[rstest]
     #[case(api_keys(), SecretKind::ApiKeys)]
     #[case(user_account(), SecretKind::UserAccount)]
-    #[case(test_service_account(None), SecretKind::ServiceAccount)]
+    #[case(test_service_account(), SecretKind::ServiceAccount)]
+    #[case(test_service_account_token(None), SecretKind::ServiceAccountToken)]
     fn each_secret_is_of_its_own_kind(#[case] secret: Secret, #[case] expected: SecretKind) {
         assert_eq!(secret.kind(), expected);
     }
@@ -297,9 +300,9 @@ mod tests {
     #[rstest]
     #[case(api_keys())]
     #[case(user_account())]
-    #[case(test_service_account(None))]
-    #[case(test_service_account(cached_token(None)))]
-    #[case(test_service_account(cached_token(Some(1_700_000_000))))]
+    #[case(test_service_account())]
+    #[case(test_service_account_token(None))]
+    #[case(test_service_account_token(Some(1_700_000_000)))]
     fn a_secret_is_read_back_from_its_entries(#[case] secret: Secret) {
         let entries = secret.entries();
 
@@ -319,6 +322,14 @@ mod tests {
     #[case::cleared(SecretKind::ApiKeys, &[("public_api_key", "a"), ("private_api_key", "")])]
     #[case::other_kind(SecretKind::UserAccount, &[("client_id", "a"), ("client_secret", "b")])]
     #[case::only_a_token(SecretKind::ServiceAccount, &[("service_account_access_token", "a")])]
+    #[case::a_token_of_an_unknown_client(
+        SecretKind::ServiceAccountToken,
+        &[("service_account_access_token", "a")]
+    )]
+    #[case::an_expiry_without_a_token(
+        SecretKind::ServiceAccountToken,
+        &[("service_account_token_client_id", "CLIENT"), ("service_account_token_expires_at", "1700000000")]
+    )]
     fn there_is_no_secret_without_all_its_required_values(
         #[case] kind: SecretKind,
         #[case] stored: &[(&str, &str)],
@@ -326,35 +337,43 @@ mod tests {
         assert_eq!(read(kind, stored).unwrap(), None);
     }
 
+    /// The token of the credentials that were replaced must not outlive them.
     #[test]
-    fn an_expiry_without_a_token_is_not_a_cached_token() {
-        let stored = [
-            ("client_id", "CLIENT"),
-            ("client_secret", "S3CR3T"),
-            ("service_account_token_expires_at", "1700000000"),
-        ];
+    fn the_entries_of_service_account_credentials_clear_a_stored_token() {
+        let cleared: Vec<_> = test_service_account()
+            .entries()
+            .into_iter()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.as_str())
+            .collect();
 
-        let read = read(SecretKind::ServiceAccount, &stored);
-
-        assert_eq!(read.unwrap(), Some(test_service_account(None)));
+        assert_eq!(
+            cleared,
+            [
+                "service_account_access_token",
+                "service_account_token_expires_at",
+                "service_account_token_client_id",
+            ]
+        );
     }
 
-    #[rstest]
-    #[case::of_another_client(Some("OTHER"))]
-    #[case::of_an_unknown_client(None)]
-    fn a_token_that_was_not_stored_for_this_client_id_is_not_a_cached_token(
-        #[case] issued_to: Option<&str>,
-    ) {
-        let mut stored = vec![
-            ("client_id", "CLIENT"),
-            ("client_secret", "S3CR3T"),
-            ("service_account_access_token", "token-of-another-client"),
-        ];
-        stored.extend(issued_to.map(|client_id| ("service_account_token_client_id", client_id)));
+    /// Storing a token must not rewrite the credentials next to it.
+    #[test]
+    fn the_entries_of_a_service_account_token_leave_the_credentials_alone() {
+        let keys: Vec<_> = test_service_account_token(None)
+            .entries()
+            .into_iter()
+            .map(|(key, _)| key.as_str())
+            .collect();
 
-        let read = read(SecretKind::ServiceAccount, &stored);
-
-        assert_eq!(read.unwrap(), Some(test_service_account(None)));
+        assert_eq!(
+            keys,
+            [
+                "service_account_access_token",
+                "service_account_token_expires_at",
+                "service_account_token_client_id",
+            ]
+        );
     }
 
     #[rstest]
@@ -362,14 +381,12 @@ mod tests {
     #[case::out_of_range("18446744073709551615")]
     fn an_unreadable_expiry_is_invalid_data(#[case] expires_at: &str) {
         let stored = [
-            ("client_id", "CLIENT"),
-            ("client_secret", "S3CR3T"),
             ("service_account_access_token", "T0K3N"),
             ("service_account_token_expires_at", expires_at),
             ("service_account_token_client_id", "CLIENT"),
         ];
 
-        let error = read(SecretKind::ServiceAccount, &stored).unwrap_err();
+        let error = read(SecretKind::ServiceAccountToken, &stored).unwrap_err();
 
         assert!(
             matches!(&error, SecretStoreError::InvalidKeyStoreFormat { reason }
@@ -407,7 +424,8 @@ mod tests {
     #[test]
     fn debug_output_redacts_secrets() {
         let secrets = [
-            test_service_account(cached_token(Some(1))),
+            test_service_account(),
+            test_service_account_token(Some(1)),
             api_keys(),
             user_account(),
         ];

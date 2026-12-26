@@ -28,3 +28,4 @@ mod test_files;
 mod test_http;
 mod toml_file;
 mod transport;
+mod url_rules;

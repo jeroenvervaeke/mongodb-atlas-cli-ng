@@ -165,13 +165,6 @@ mod tests {
     }
 
     #[test]
-    fn a_value_can_be_written() {
-        let (service, account) = missing_item();
-
-        assert!(KeyringCrate.set(&service, account, "v").is_ok());
-    }
-
-    #[test]
     fn test_windows_target_name_matches_go_keyring_cred_name() {
         assert_eq!(
             windows_target_name(

@@ -74,8 +74,8 @@ fn saved_session_is_read_back_by_load_config() {
         ..before.user_account_session.clone()
     };
 
-    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
-        .save(&refreshed)
+    ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name(PROFILE), &refreshed)
         .expect("should be able to save the session");
 
     let expected = AtlasCLIConfig {
@@ -95,8 +95,8 @@ fn the_token_expiry_is_saved_in_utc_without_fractions() {
         ..UserAccountSession::default()
     };
 
-    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
-        .save(&session)
+    ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name(PROFILE), &session)
         .expect("should be able to save the session");
 
     let saved: toml::Table = content(&config_file).parse().unwrap();
@@ -110,8 +110,8 @@ fn the_token_expiry_is_saved_in_utc_without_fractions() {
 fn saving_an_empty_session_removes_it_from_the_profile() {
     let config_file = file_with(FIXTURE);
 
-    ConfigFileSessionStore::new(config_file.path(), profile_name(PROFILE))
-        .save(&UserAccountSession::default())
+    ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name(PROFILE), &UserAccountSession::default())
         .expect("should be able to save the session");
 
     assert_eq!(
@@ -128,8 +128,8 @@ fn saving_creates_a_profile_that_is_not_in_the_file() {
     // A whole session: the expiry, the issuer and the metadata.
     let session = load(&config_file).user_account_session;
 
-    ConfigFileSessionStore::new(config_file.path(), profile_name("new_profile"))
-        .save(&session)
+    ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name("new_profile"), &session)
         .expect("should be able to save the session");
 
     let loaded = load_config_from_file(
@@ -146,8 +146,8 @@ fn saving_to_a_profile_that_is_not_a_table_fails_and_leaves_the_file_as_it_is() 
     let original = "default = 'cloud'\n";
     let config_file = file_with(original);
 
-    let result = ConfigFileSessionStore::new(config_file.path(), profile_name("default"))
-        .save(&UserAccountSession::default());
+    let result = ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name("default"), &UserAccountSession::default());
 
     assert!(matches!(
         result,
@@ -161,8 +161,8 @@ fn saving_without_a_config_file_fails_and_creates_none() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
 
-    let result = ConfigFileSessionStore::new(&path, profile_name(PROFILE))
-        .save(&UserAccountSession::default());
+    let result = ConfigFileSessionStore::new(&path)
+        .save(&profile_name(PROFILE), &UserAccountSession::default());
 
     assert!(matches!(
         result,
@@ -176,8 +176,8 @@ fn saving_to_a_config_file_that_is_not_toml_fails_and_leaves_the_file_as_it_is()
     let original = "version = ";
     let config_file = file_with(original);
 
-    let result = ConfigFileSessionStore::new(config_file.path(), profile_name("default"))
-        .save(&UserAccountSession::default());
+    let result = ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name("default"), &UserAccountSession::default());
 
     assert!(matches!(
         result,

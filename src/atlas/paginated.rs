@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
 use serde::Deserialize;
+use url::Url;
 
 /// Query parameters for Atlas paginated list endpoints.
 ///
@@ -50,7 +51,7 @@ pub struct PaginatedResponse<T> {
 #[derive(Debug, Deserialize)]
 pub struct Link {
     pub rel: LinkRelation,
-    pub href: String,
+    pub href: Url,
 }
 
 /// What a [`Link`] points to, relative to the page it is on.
@@ -66,20 +67,20 @@ pub enum LinkRelation {
 
 impl<T> PaginatedResponse<T> {
     /// The URL of the next page. `None` on the last page.
-    pub fn next_link(&self) -> Option<&str> {
+    pub fn next_link(&self) -> Option<&Url> {
         self.link(LinkRelation::Next)
     }
 
     /// The URL of the previous page. `None` on the first page.
-    pub fn previous_link(&self) -> Option<&str> {
+    pub fn previous_link(&self) -> Option<&Url> {
         self.link(LinkRelation::Previous)
     }
 
-    fn link(&self, relation: LinkRelation) -> Option<&str> {
+    fn link(&self, relation: LinkRelation) -> Option<&Url> {
         self.links
             .iter()
             .find(|link| link.rel == relation)
-            .map(|link| link.href.as_str())
+            .map(|link| &link.href)
     }
 
     /// Whether there is a page after this one.
@@ -141,7 +142,7 @@ mod tests {
         assert_eq!(response.results, ["a", "b"]);
         assert_eq!(response.total_count, Some(7));
         assert_eq!(response.links[0].rel, LinkRelation::Current);
-        assert_eq!(response.links[0].href, "https://example.com/page1");
+        assert_eq!(response.links[0].href.as_str(), "https://example.com/page1");
     }
 
     #[test]
@@ -167,7 +168,7 @@ mod tests {
     #[case(MIDDLE_PAGE, Some("https://example.com/page3"))]
     #[case(LAST_PAGE, None)]
     fn next_link_is_the_link_to_the_next_page(#[case] body: &str, #[case] expected: Option<&str>) {
-        assert_eq!(response(body).next_link(), expected);
+        assert_eq!(response(body).next_link().map(Url::as_str), expected);
     }
 
     #[rstest]
@@ -177,7 +178,7 @@ mod tests {
         #[case] body: &str,
         #[case] expected: Option<&str>,
     ) {
-        assert_eq!(response(body).previous_link(), expected);
+        assert_eq!(response(body).previous_link().map(Url::as_str), expected);
     }
 
     #[rstest]

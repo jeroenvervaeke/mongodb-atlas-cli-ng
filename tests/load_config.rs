@@ -74,12 +74,6 @@ fn user_account_profile_config() {
 #[test]
 fn all_options_config_profile_with_user_account() {
     let expected = config::AtlasCLIConfig {
-        local_deployment_image: Some(
-            "my-registry.internal:5000/atlas-cli-local:latest".to_string(),
-        ),
-        mongosh_path: Some("/home/user/mdb-tools/mongosh".into()),
-        telemetry_enabled: Some(true),
-        skip_update_check: Some(true),
         auth_type: Some(config::AuthType::UserAccount),
         org_id: Some("689eeba6559f4608e426b000".parse().unwrap()),
         project_id: Some("689eebca5ebb720663a2d123".parse().unwrap()),
@@ -89,7 +83,7 @@ fn all_options_config_profile_with_user_account() {
         client_id: Some("custom-client".parse().unwrap()),
         auth_server_url: Some("https://authorize.example.com".parse().unwrap()),
         auth_client_id: Some("custom-auth-client".parse().unwrap()),
-        user_account_session: config::UserAccountSession::default(),
+        ..global_properties()
     };
 
     let actual = load(

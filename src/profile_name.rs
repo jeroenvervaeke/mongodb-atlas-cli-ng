@@ -30,7 +30,7 @@ pub(crate) const CONFIG_VERSION_PROPERTY: &str = "version";
 impl ProfileName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidProfileName> {
         let name = name.into();
-        let lowercase = name.to_lowercase();
+        let lowercase = go_lowercase(&name);
         if name.is_empty()
             || name.contains(['\n', '\r', '\0', '.'])
             || lowercase == CONFIG_VERSION_PROPERTY
@@ -43,6 +43,16 @@ impl ProfileName {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// `text` in lowercase the way Go's `strings.ToLower` writes it: character
+/// by character. `str::to_lowercase` also looks at the place of a character
+/// in its word (a final `Σ` becomes `ς`), which would name another profile
+/// than the Go Atlas CLI does.
+pub(crate) fn go_lowercase(text: &str) -> String {
+    text.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
 }
 
 /// The profile the Atlas CLI uses when none is named.
@@ -85,9 +95,13 @@ mod tests {
         assert_eq!(ProfileName::new(name).unwrap().as_str(), name);
     }
 
-    #[test]
-    fn a_name_is_kept_in_lowercase() {
-        assert_eq!(ProfileName::new("Prod").unwrap().as_str(), "prod");
+    /// The last case is where `str::to_lowercase` differs from Go: it
+    /// would end the name in `ς`.
+    #[rstest]
+    #[case("Prod", "prod")]
+    #[case("ΟΔΟΣ", "οδοσ")]
+    fn a_name_is_kept_in_lowercase_as_go_writes_it(#[case] name: &str, #[case] expected: &str) {
+        assert_eq!(ProfileName::new(name).unwrap().as_str(), expected);
     }
 
     #[rstest]

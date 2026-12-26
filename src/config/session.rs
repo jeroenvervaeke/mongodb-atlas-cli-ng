@@ -40,11 +40,20 @@ pub struct UserAccountSession {
     pub auth_server_metadata: Option<CachedAuthServerMetadata>,
 }
 
-/// Persists the [`UserAccountSession`] of one profile.
+/// Persists the [`UserAccountSession`] of a profile.
 #[cfg_attr(test, mockall::automock)]
 pub trait UserAccountSessionStore: Send + Sync {
-    /// Replaces the stored session. Absent values are removed.
-    fn save(&mut self, session: &UserAccountSession) -> Result<(), SaveUserAccountSessionError>;
+    /// Replaces the stored session of the profile. Absent values are
+    /// removed.
+    ///
+    /// The profile is passed per call, as for a
+    /// [`SecretStore`](crate::secrets::SecretStore): the tokens and their
+    /// session then cannot end up in two different profiles.
+    fn save(
+        &mut self,
+        profile_name: &ProfileName,
+        session: &UserAccountSession,
+    ) -> Result<(), SaveUserAccountSessionError>;
 }
 
 /// Why a session could not be saved, in terms every store can use.
@@ -60,34 +69,29 @@ pub enum SaveUserAccountSessionError {
     Serialization { reason: String },
 }
 
-/// The session store for `profile_name` in the default config file.
-pub fn get_session_store(
-    profile_name: &ProfileName,
-) -> Result<Box<dyn UserAccountSessionStore>, GetCLICfgFilePathError> {
-    Ok(Box::new(ConfigFileSessionStore::new(
-        config_file()?,
-        profile_name.clone(),
-    )))
+/// The session store in the default config file.
+pub fn get_session_store() -> Result<Box<dyn UserAccountSessionStore>, GetCLICfgFilePathError> {
+    Ok(Box::new(ConfigFileSessionStore::new(config_file()?)))
 }
 
-/// Stores the session in the table of one profile of a config file.
+/// Stores a session in the table of its profile in a config file.
 #[derive(Clone, Debug)]
 pub struct ConfigFileSessionStore {
     path: PathBuf,
-    profile_name: ProfileName,
 }
 
 impl ConfigFileSessionStore {
-    pub fn new(path: impl Into<PathBuf>, profile_name: ProfileName) -> Self {
-        Self {
-            path: path.into(),
-            profile_name,
-        }
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
     }
 }
 
 impl UserAccountSessionStore for ConfigFileSessionStore {
-    fn save(&mut self, session: &UserAccountSession) -> Result<(), SaveUserAccountSessionError> {
+    fn save(
+        &mut self,
+        profile_name: &ProfileName,
+        session: &UserAccountSession,
+    ) -> Result<(), SaveUserAccountSessionError> {
         let auth_server_metadata = session
             .auth_server_metadata
             .as_ref()
@@ -101,10 +105,9 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
             let mut config = config.ok_or_else(|| SaveUserAccountSessionError::Unavailable {
                 reason: format!("config file {} does not exist", self.path.display()),
             })?;
-            let Some(profile) = toml_file::table_mut(&mut config, self.profile_name.as_str())
-            else {
+            let Some(profile) = toml_file::table_mut(&mut config, profile_name.as_str()) else {
                 return Err(SaveUserAccountSessionError::InvalidFormat {
-                    reason: format!("Profile {} is not a table", self.profile_name),
+                    reason: format!("Profile {profile_name} is not a table"),
                 });
             };
 

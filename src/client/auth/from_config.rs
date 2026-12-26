@@ -5,7 +5,7 @@ use tracing::debug;
 use super::{AuthenticationLayer, TokenPersistence};
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSessionStore};
 use crate::profile_name::ProfileName;
-use crate::secrets::{Secret, SecretStore, SecretStoreError};
+use crate::secrets::{Secret, SecretKind, SecretStore, SecretStoreError};
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`]
 /// from an [`AtlasCLIConfig`].
@@ -82,7 +82,7 @@ impl AuthenticationLayer {
     /// let profile = ProfileName::default();
     /// let config = config::load_config(&profile).unwrap();
     /// let secret_store = get_secret_store().unwrap();
-    /// let session_store = config::get_session_store(&profile).unwrap();
+    /// let session_store = config::get_session_store().unwrap();
     ///
     /// let auth_layer = AuthenticationLayer::from_config(
     ///     &config,
@@ -131,7 +131,19 @@ impl AuthenticationLayer {
                 ))
             }
             (AuthType::ServiceAccount, Secret::ServiceAccount(account)) => {
-                Ok(Self::service_account(account, &base_url, Some(persistence)))
+                let cached_token = match persistence
+                    .secret_store
+                    .get(profile_name, SecretKind::ServiceAccountToken)?
+                {
+                    Some(Secret::ServiceAccountToken(token)) => Some(token),
+                    _ => None,
+                };
+                Ok(Self::service_account(
+                    account,
+                    cached_token,
+                    &base_url,
+                    Some(persistence),
+                ))
             }
             (AuthType::ApiKeys, Secret::ApiKeys(keys)) => Ok(Self::api_keys(keys)),
             // Config says one auth type, but the stored secret is a different type.
@@ -153,7 +165,7 @@ mod tests {
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::Issuer;
-    use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, ServiceAccount};
+    use crate::secrets::{ApiKeys, MockSecretStore, ServiceAccount, ServiceAccountToken};
     use crate::test_http::{
         CapturedRequest, MockHttpService, ok_response, response, unauthorized_response,
     };
@@ -229,8 +241,7 @@ mod tests {
         store
             .expect_set()
             .withf(|profile, secret| {
-                profile == "other"
-                    && matches!(secret, Secret::ServiceAccount(account) if account.cached_token.is_some())
+                profile == "other" && matches!(secret, Secret::ServiceAccountToken(_))
             })
             .times(1)
             .returning(|_, _| Ok(()));
@@ -293,16 +304,50 @@ mod tests {
 
     #[test]
     fn reads_the_kind_of_secret_of_the_auth_type() {
+        let layer = from_config(
+            &config_with(AuthType::ServiceAccount),
+            service_account_store(None),
+        );
+
+        assert!(layer.is_ok());
+    }
+
+    /// A store that holds the service account and `token`, each under its
+    /// own kind, and nothing else.
+    fn service_account_store(token: Option<ServiceAccountToken>) -> MockSecretStore {
         let mut store = MockSecretStore::new();
         store
             .expect_get()
             .withf(|_, kind| *kind == SecretKind::ServiceAccount)
             .times(1)
             .returning(|_, _| Ok(Some(service_account())));
+        store
+            .expect_get()
+            .withf(|_, kind| *kind == SecretKind::ServiceAccountToken)
+            .times(1)
+            .returning(move |_, _| Ok(token.clone().map(Secret::from)));
+        store
+    }
 
-        let layer = from_config(&config_with(AuthType::ServiceAccount), store);
+    #[tokio::test]
+    async fn a_stored_token_of_the_service_account_is_used_without_a_token_request() {
+        let token = ServiceAccountToken {
+            issued_to: "my-client-id".parse().unwrap(),
+            token: "stored-token".parse().unwrap(),
+            expires_at: None,
+        };
+        let layer = from_config(
+            &config_with(AuthType::ServiceAccount),
+            service_account_store(Some(token)),
+        )
+        .unwrap();
+        let mock_svc = MockHttpService::new(vec![ok_response()]);
 
-        assert!(layer.is_ok());
+        call_api(&layer, &mock_svc).await.unwrap();
+
+        let requests = mock_svc.take_captured_requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(authorization(&requests[0]), "Bearer stored-token");
     }
 
     #[tokio::test]

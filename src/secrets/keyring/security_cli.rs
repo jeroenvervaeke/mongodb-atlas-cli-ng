@@ -57,21 +57,11 @@ fn build_add_command(
     account: KeychainAccount,
     value: &str,
 ) -> Result<String, SecretStoreError> {
-    // `quote` follows go-keyring, which quotes as a shell does. Whether the
-    // tokenizer of `security -i` reads an escaped quote or a backslash the
-    // same way is not certain, and reading it differently would write to the
-    // service of another profile. A profile name is the only part that can
-    // hold one: the account is a fixed name and the value is base64.
-    if service.as_str().contains(['\'', '\\']) {
-        return Err(SecretStoreError::KeyStoreUnavailable {
-            reason: "the macOS keychain cannot hold a profile whose name contains a quote or a backslash".to_string(),
-        });
-    }
     let command = format!(
         "add-generic-password -U -s {} -a {} -w {}\n",
-        quote(service.as_str()),
-        quote(account.as_str()),
-        quote(&encode_password(value))
+        quote(service.as_str())?,
+        quote(account.as_str())?,
+        quote(&encode_password(value))?
     );
     if command.len() > MAX_COMMAND_LEN {
         return Err(SecretStoreError::SecretTooLarge {
@@ -82,16 +72,24 @@ fn build_add_command(
     Ok(command)
 }
 
-/// Quote a token for `security -i`; mirrors go-keyring's shellescape.Quote.
-fn quote(s: &str) -> String {
-    if s.is_empty() {
-        return "''".to_string();
+/// Quotes a token for `security -i`, as go-keyring's shellescape.Quote does.
+///
+/// A quote or a backslash is refused. go-keyring escapes them as a shell
+/// does, but whether the tokenizer of `security -i` reads that the same way
+/// is not certain, and reading it differently would write to the service of
+/// another profile. Only a profile name can hold one: the account is a fixed
+/// name and the value is base64.
+fn quote(s: &str) -> Result<String, SecretStoreError> {
+    if s.contains(['\'', '\\']) {
+        return Err(SecretStoreError::KeyStoreUnavailable {
+            reason: "the macOS keychain cannot hold a profile whose name contains a quote or a backslash".to_string(),
+        });
     }
     let is_safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
     if s.chars().all(is_safe) {
-        return s.to_string();
+        return Ok(s.to_string());
     }
-    format!("'{}'", s.replace('\'', "'\"'\"'"))
+    Ok(format!("'{s}'"))
 }
 
 fn is_not_found(output: &Output) -> bool {
@@ -272,14 +270,9 @@ mod tests {
         * 3;
 
     #[test]
-    fn test_quote_empty_string() {
-        assert_eq!(quote(""), "''");
-    }
-
-    #[test]
     fn test_quote_leaves_entire_safe_charset_unquoted() {
         let safe = "abcXYZ019_@%+=:,./-";
-        assert_eq!(quote(safe), safe);
+        assert_eq!(quote(safe).unwrap(), safe);
     }
 
     #[rstest::rstest]
@@ -289,11 +282,16 @@ mod tests {
     #[case("a\nb", "'a\nb'")]
     #[case("é", "'é'")]
     fn test_quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
-        assert_eq!(quote(input), expected);
+        assert_eq!(quote(input).unwrap(), expected);
     }
 
-    #[test]
-    fn test_quote_escapes_single_quotes_like_go_keyring() {
-        assert_eq!(quote("it's"), "'it'\"'\"'s'");
+    #[rstest::rstest]
+    #[case::quote("it's")]
+    #[case::backslash("a\\b")]
+    fn test_quote_refuses_a_quote_or_a_backslash(#[case] input: &str) {
+        assert!(matches!(
+            quote(input),
+            Err(SecretStoreError::KeyStoreUnavailable { .. })
+        ));
     }
 }

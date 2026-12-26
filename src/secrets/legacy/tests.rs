@@ -1,7 +1,7 @@
 use rstest::rstest;
 
 use super::*;
-use crate::secrets::{ApiKeys, CachedAccessToken, ServiceAccount, UnixTimestamp, UserAccount};
+use crate::secrets::{ApiKeys, ServiceAccount, ServiceAccountToken, UnixTimestamp, UserAccount};
 use crate::test_files::{content, file_with};
 
 /// A config file with a profile for every kind of secret.
@@ -333,27 +333,46 @@ fn set_rejects_a_profile_that_is_not_a_table() {
 }
 
 #[test]
-fn set_stores_the_cached_token_of_a_service_account_with_its_expiry() {
+fn set_stores_the_token_of_a_service_account_with_its_expiry() {
     let name = profile_name("profile_with_service_account");
     let file = file_with(FIXTURE);
     let mut legacy_store = LegacySecretStore::new(file.path());
-    let with_token = ServiceAccount {
-        cached_token: Some(CachedAccessToken {
-            token: "token".parse().unwrap(),
-            expires_at: Some(UnixTimestamp::new(1_700_000_000).unwrap()),
-        }),
-        ..service_account("id", "secret")
-    };
+    let token = service_account_token();
 
-    legacy_store.set(&name, with_token.clone().into()).unwrap();
+    legacy_store.set(&name, token.clone().into()).unwrap();
+
+    let stored = legacy_store.get(&name, SecretKind::ServiceAccountToken);
+    assert_eq!(Some(Secret::ServiceAccountToken(token)), stored.unwrap());
+}
+
+/// The credentials in the file may be newer than the ones the token was
+/// acquired with, so a token is stored without writing them.
+#[test]
+fn set_of_a_service_account_token_leaves_the_credentials_as_they_are() {
+    let name = profile_name("profile_with_service_account");
+    let file = file_with(FIXTURE);
+    let mut legacy_store = LegacySecretStore::new(file.path());
+    let credentials = legacy_store.get(&name, SecretKind::ServiceAccount).unwrap();
+
+    legacy_store
+        .set(&name, service_account_token().into())
+        .unwrap();
 
     let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
-    assert_eq!(Some(Secret::ServiceAccount(with_token)), stored.unwrap());
+    assert_eq!(credentials, stored.unwrap());
+}
+
+fn service_account_token() -> ServiceAccountToken {
+    ServiceAccountToken {
+        issued_to: "id".parse().unwrap(),
+        token: "token".parse().unwrap(),
+        expires_at: Some(UnixTimestamp::new(1_700_000_000).unwrap()),
+    }
 }
 
 /// A token that stays behind would be used for the next credentials.
 #[test]
-fn set_without_a_cached_token_removes_the_stored_one() {
+fn set_of_service_account_credentials_removes_the_stored_token() {
     let name = profile_name("p");
     let file = file_with(
         "[p]\nclient_id = 'id'\nclient_secret = 'secret'\n\

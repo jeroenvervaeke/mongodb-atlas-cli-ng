@@ -89,7 +89,7 @@ impl AtlasClient {
             config,
             profile,
             secrets::secret_store_at(path.clone()),
-            Box::new(ConfigFileSessionStore::new(path, profile.clone())),
+            Box::new(ConfigFileSessionStore::new(path)),
         )
     }
 
@@ -247,7 +247,7 @@ mod tests {
         ]);
         let client = AtlasClient::with_service(
             config.clone(),
-            AuthenticationLayer::service_account(account, &config.base_url(), None),
+            AuthenticationLayer::service_account(account, None, &config.base_url(), None),
             server.clone(),
         );
 
@@ -269,7 +269,7 @@ mod tests {
         let refused = response(StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#);
         let client = AtlasClient::with_service(
             config.clone(),
-            AuthenticationLayer::service_account(account, &config.base_url(), None),
+            AuthenticationLayer::service_account(account, None, &config.base_url(), None),
             MockHttpService::new(vec![refused]),
         );
 

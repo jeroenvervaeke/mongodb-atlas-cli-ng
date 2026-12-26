@@ -22,7 +22,7 @@ pub use credentials::{
 };
 pub use error::SecretStoreError;
 pub(crate) use key::SecretKey;
-pub use secret::{ApiKeys, CachedAccessToken, Secret, SecretKind, ServiceAccount, UserAccount};
+pub use secret::{ApiKeys, Secret, SecretKind, ServiceAccount, ServiceAccountToken, UserAccount};
 #[cfg(test)]
 pub use store::MockSecretStore;
 pub use store::SecretStore;
@@ -76,6 +76,40 @@ mod tests {
         backend.expect_is_available().return_const(reachable);
         backend.expect_get().returning(|_, _| Ok(None));
         backend
+    }
+
+    /// A reachable keyring that holds these API keys and nothing else.
+    fn keyring_with_api_keys(public: &'static str, private: &'static str) -> MockKeyringBackend {
+        let mut backend = MockKeyringBackend::new();
+        backend.expect_is_available().return_const(true);
+        backend
+            .expect_get()
+            .returning(move |_, account| match account.as_str() {
+                "public_api_key" => Ok(Some(public.to_string())),
+                "private_api_key" => Ok(Some(private.to_string())),
+                _ => Ok(None),
+            });
+        backend
+    }
+
+    #[test]
+    fn credentials_in_a_reachable_keyring_win_over_the_config_file() {
+        let file = file_with(
+            "[default]\npublic_api_key = 'file-public'\nprivate_api_key = 'file-private'\n",
+        );
+        let keyring = keyring_with_api_keys("keyring-public", "keyring-private");
+
+        let secret = secret_store_with(keyring, file.path().to_path_buf())
+            .get(&ProfileName::default(), SecretKind::ApiKeys)
+            .unwrap();
+
+        assert_eq!(
+            secret,
+            Some(Secret::ApiKeys(ApiKeys::new(
+                "keyring-public".parse().unwrap(),
+                "keyring-private".parse().unwrap()
+            )))
+        );
     }
 
     #[rstest]

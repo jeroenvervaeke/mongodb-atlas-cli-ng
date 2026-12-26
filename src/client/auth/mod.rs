@@ -59,7 +59,9 @@ use url::Url;
 use crate::base_url::BaseUrl;
 use crate::config::{UserAccountSession, UserAccountSessionStore};
 use crate::https_url::Issuer;
-use crate::secrets::{ApiKeys, AuthCodeClientId, DeviceFlowClientId, ServiceAccount, UserAccount};
+use crate::secrets::{
+    ApiKeys, AuthCodeClientId, DeviceFlowClientId, ServiceAccount, ServiceAccountToken, UserAccount,
+};
 
 use super::cached_token::CachedToken;
 
@@ -221,19 +223,24 @@ impl AuthenticationLayer {
     ///
     /// # Arguments
     ///
-    /// * `account` - The client credentials, with the token an earlier
-    ///   process acquired, if any. That token is used until it expires.
+    /// * `account` - The client credentials.
+    /// * `cached_token` - The token an earlier process acquired, if any. It
+    ///   is used until it expires, but only when it was issued to the client
+    ///   of `account`: the credentials may have been replaced since.
     /// * `base_url` - The base URL the token endpoint is under (see
     ///   [`AtlasCLIConfig::base_url`](crate::config::AtlasCLIConfig::base_url)).
     /// * `persistence` - Where an acquired token is kept for the next
     ///   process. Without it the token only lives as long as this layer.
     pub fn service_account(
         account: ServiceAccount,
+        cached_token: Option<ServiceAccountToken>,
         base_url: &BaseUrl,
         persistence: Option<TokenPersistence>,
     ) -> Self {
         Self::bearer(
-            account.cached_token.map(CachedToken::from),
+            cached_token
+                .filter(|token| token.issued_to == account.client_id)
+                .map(CachedToken::from),
             BearerKind::ServiceAccount {
                 client_id: account.client_id,
                 client_secret: account.client_secret,

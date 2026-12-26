@@ -58,7 +58,12 @@ fn typed_builder_attrs() -> TokenStream {
 
 /// Emit the operation struct, forwarding the derive attributes from the original struct.
 /// `TypedBuilder` is always added so callers get a builder for free.
-fn emit_operation_struct(code: &ParsedInput, derive_attrs: TokenStream) -> TokenStream {
+///
+/// It is as visible as the annotated struct `original`: a crate that keeps
+/// its request types to itself must not export their operations.
+fn emit_operation_struct(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
+    let derive_attrs = extract_derive_attrs(&original.attrs);
+    let vis = &original.vis;
     let name = &code.operation_name;
     let builder_attrs = typed_builder_attrs();
     let url_parameters = code.url_params.as_ref().map(|url_params| {
@@ -75,7 +80,7 @@ fn emit_operation_struct(code: &ParsedInput, derive_attrs: TokenStream) -> Token
     quote! {
         #derive_attrs
         #builder_attrs
-        pub struct #name {
+        #vis struct #name {
             #url_parameters
             #pagination
             #body
@@ -83,14 +88,15 @@ fn emit_operation_struct(code: &ParsedInput, derive_attrs: TokenStream) -> Token
     }
 }
 
-fn emit_url_params_struct(url_params: &UrlParams) -> TokenStream {
+/// The struct of the URL parameters, as visible as the annotated struct.
+fn emit_url_params_struct(url_params: &UrlParams, vis: &syn::Visibility) -> TokenStream {
     let name = &url_params.struct_name;
     let names = &url_params.names;
     let builder_attrs = typed_builder_attrs();
     quote! {
         #[derive(Debug, Clone, PartialEq, Eq, Hash)]
         #builder_attrs
-        pub struct #name {
+        #vis struct #name {
             #(pub #names: ::mongodb_atlas_cli::atlas::PathParameter),*
         }
     }
@@ -264,8 +270,11 @@ fn emit_original_struct(code: &ParsedInput, original: &syn::ItemStruct) -> Token
 /// struct (if any), the operation struct and its `Operation` impl.
 pub fn render(code: &ParsedInput, original: &syn::ItemStruct) -> TokenStream {
     let original_struct = emit_original_struct(code, original);
-    let url_params_struct = code.url_params.as_ref().map(emit_url_params_struct);
-    let operation_struct = emit_operation_struct(code, extract_derive_attrs(&original.attrs));
+    let url_params_struct = code
+        .url_params
+        .as_ref()
+        .map(|url_params| emit_url_params_struct(url_params, &original.vis));
+    let operation_struct = emit_operation_struct(code, original);
     let operation_impl = emit_operation_impl(code);
 
     quote! {
@@ -308,7 +317,7 @@ mod tests {
         r#"method = GET, version = "2024-08-05""#,
         r#"#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
            #[response(ClusterDescription20240805)]
-           struct GetGroupClusterRequest {}"#
+           pub struct GetGroupClusterRequest {}"#
     )]
     #[case::list_group_clusters(
         "list_group_clusters",
@@ -336,7 +345,7 @@ mod tests {
         r#"method = POST, version = "2024-10-23""#,
         r#"#[url("/api/atlas/v2/groups/{group_id}/clusters")]
            #[response(ClusterDescription20240805)]
-           struct CreateGroupClusterRequest {}"#
+           pub(crate) struct CreateGroupClusterRequest {}"#
     )]
     #[case::download_group_cluster_log(
         "download_group_cluster_log",

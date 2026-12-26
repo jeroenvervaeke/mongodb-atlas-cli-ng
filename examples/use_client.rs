@@ -74,7 +74,7 @@ async fn main() {
 
     // The session store keeps the non-secret part of a `user_account` login
     // (token expiry, authorization server) in the profile of the config file.
-    let session_store = config::get_session_store(profile).unwrap_or_else(|e| {
+    let session_store = config::get_session_store().unwrap_or_else(|e| {
         eprintln!("Failed to locate config file: {e}");
         std::process::exit(1);
     });

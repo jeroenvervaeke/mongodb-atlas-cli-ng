@@ -76,8 +76,9 @@ impl KeyringBackend for SecurityCli {
 }
 
 /// Runs `command` through `security -i`, which keeps it out of argv (and thus
-/// out of `ps`). A failed exit status is reported in the output: a write that
-/// failed is only an error when `security` itself did not fail.
+/// out of `ps`). A failed exit status is returned in the `Output`, not as an
+/// error. A failed write to its stdin is only an error when `security` still
+/// exited with success: otherwise its exit status and stderr say more.
 fn run_interactive(command: &str) -> Result<Output, SecretStoreError> {
     let mut child = Command::new(SECURITY_BIN)
         .arg("-i")

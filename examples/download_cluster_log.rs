@@ -15,7 +15,7 @@
 //!   --output cluster.log.gz
 //! ```
 //!
-//! The group (project) ID is read from the active Atlas CLI profile when
+//! The group (project) ID is read from the `default` Atlas CLI profile when
 //! `--group-id` is omitted.
 
 use std::path::PathBuf;
@@ -57,7 +57,7 @@ impl LogName {
 #[derive(Parser, Debug)]
 #[command(about = "Download a compressed log file from an Atlas cluster host")]
 struct Args {
-    /// Atlas project (group) ID. Defaults to the project_id in the active profile.
+    /// Atlas project (group) ID. Defaults to the project_id in the `default` profile.
     #[arg(long)]
     group_id: Option<ProjectId>,
 
@@ -84,7 +84,7 @@ async fn main() -> Result<()> {
         .group_id
         .as_ref()
         .or(client.config().project_id.as_ref())
-        .context("no group_id: pass --group-id or set project_id in the active profile")?;
+        .context("no group_id: pass --group-id or set project_id in the `default` profile")?;
     let log_name = args.log_name.api_name();
 
     let op = DownloadGroupClusterLogOperation::builder()

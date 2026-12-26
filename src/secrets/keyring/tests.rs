@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex};
 use mockall::predicate::always;
 
 use super::*;
-use crate::secrets::{ApiKeys, CachedAccessToken, UserAccount, secret::test_service_account};
+use crate::secrets::secret::{test_service_account, test_service_account_token};
+use crate::secrets::{ApiKeys, UserAccount};
 
 const SERVICE: &str = "atlascli_default";
 
@@ -89,7 +90,7 @@ fn set_clears_the_stale_token_before_it_writes_the_new_credentials() {
     let (backend, calls) = recording_backend();
 
     store(backend)
-        .set(&ProfileName::default(), test_service_account(None))
+        .set(&ProfileName::default(), test_service_account())
         .unwrap();
 
     assert_eq!(
@@ -127,7 +128,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
         .times(1)
         .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
 
-    let result = store(backend).set(&ProfileName::default(), test_service_account(None));
+    let result = store(backend).set(&ProfileName::default(), test_service_account());
 
     assert!(matches!(
         result,
@@ -141,11 +142,9 @@ fn set_stores_every_value_under_its_key() {
     backend
         .expect_set()
         .with(always(), always(), always())
-        .times(5)
+        .times(3)
         .returning(|service, account, value| {
             let expected = match account.as_str() {
-                "client_id" => "CLIENT",
-                "client_secret" => "S3CR3T",
                 "service_account_access_token" => "T0K3N",
                 "service_account_token_expires_at" => "1700000000",
                 "service_account_token_client_id" => "CLIENT",
@@ -155,10 +154,7 @@ fn set_stores_every_value_under_its_key() {
             assert_eq!(value, expected);
             Ok(())
         });
-    let secret = test_service_account(Some(CachedAccessToken {
-        token: "T0K3N".parse().unwrap(),
-        expires_at: Some("1700000000".parse().unwrap()),
-    }));
+    let secret = test_service_account_token(Some(1_700_000_000));
 
     store(backend).set(&ProfileName::default(), secret).unwrap();
 }

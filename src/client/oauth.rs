@@ -199,8 +199,6 @@ where
     ResBody: Body,
     ResBody::Error: Into<BoxError>,
 {
-    debug!(endpoint = %request.endpoint, "POSTing to token endpoint");
-
     let mut builder = Request::post(request.endpoint.as_str())
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded");
     if let Some(authorization) = request.authorization {

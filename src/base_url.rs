@@ -3,6 +3,8 @@ use std::{fmt, str::FromStr};
 use serde::Deserialize;
 use url::Url;
 
+use crate::url_rules::{has_no_credentials, shown};
+
 /// The URL every API request and token endpoint starts with.
 ///
 /// An absolute `http://` or `https://` URL with a host, and without a
@@ -29,20 +31,6 @@ pub struct InvalidBaseUrl(String);
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error("invalid path {0:?}: must not have a `.` or `..` segment, a `\\`, a tab or a line break")]
 pub struct InvalidEndpointPath(String);
-
-/// How a rejected URL is shown in an error message. One with an `@` may hold
-/// a password, which must stay out of messages and logs, so it is not shown.
-pub(crate) fn shown(rejected: String) -> String {
-    if rejected.contains('@') {
-        return "<not shown: it may hold a password>".to_string();
-    }
-    rejected
-}
-
-/// Whether the URL has no username and no password.
-pub(crate) fn has_no_credentials(url: &Url) -> bool {
-    url.username().is_empty() && url.password().is_none()
-}
 
 impl BaseUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidBaseUrl> {

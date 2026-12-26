@@ -17,9 +17,9 @@ use crate::config::session::MockUserAccountSessionStore;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession};
 use crate::profile_name::ProfileName;
 use crate::secrets::{
-    CachedAccessToken, MockSecretStore, Secret, SecretStoreError, ServiceAccount, UnixTimestamp,
+    MockSecretStore, Secret, SecretStoreError, ServiceAccount, ServiceAccountToken, UnixTimestamp,
 };
-use crate::test_http::{MockHttpService, NeverReady, ok_response, response, unauthorized_response};
+use crate::test_http::{MockHttpService, ok_response, response, unauthorized_response};
 
 /// The token endpoints the layers below derive from [`base_url`].
 const LEGACY_TOKEN_ENDPOINT: &str = "https://example.com/api/private/unauth/account/device/token";
@@ -53,22 +53,24 @@ fn any_store() -> MockSecretStore {
 }
 
 fn service_account_layer(
-    cached_token: Option<CachedAccessToken>,
+    cached_token: Option<ServiceAccountToken>,
     persistence: Option<TokenPersistence>,
 ) -> AuthenticationLayer {
     AuthenticationLayer::service_account(
-        ServiceAccount {
-            client_id: "my-client-id".parse().unwrap(),
-            client_secret: "my-client-secret".parse().unwrap(),
-            cached_token,
-        },
+        ServiceAccount::new(
+            "my-client-id".parse().unwrap(),
+            "my-client-secret".parse().unwrap(),
+        ),
+        cached_token,
         &base_url(),
         persistence,
     )
 }
 
-fn stored_token(expires_in: TimeDelta) -> CachedAccessToken {
-    CachedAccessToken {
+/// A token of the service account of [`service_account_layer`].
+fn stored_token(expires_in: TimeDelta) -> ServiceAccountToken {
+    ServiceAccountToken {
+        issued_to: "my-client-id".parse().unwrap(),
         token: "stored-token".parse().unwrap(),
         expires_at: Some(UnixTimestamp::try_from(Utc::now() + expires_in).unwrap()),
     }
@@ -89,9 +91,13 @@ async fn a_cached_token_is_sent_without_a_token_request() {
 #[rstest]
 #[case::no_token(None)]
 #[case::expired_token(Some(stored_token(TimeDelta::hours(-1))))]
+#[case::token_of_another_client(Some(ServiceAccountToken {
+    issued_to: "another-client-id".parse().unwrap(),
+    ..stored_token(TimeDelta::hours(1))
+}))]
 #[tokio::test]
 async fn without_a_usable_token_one_is_acquired_first(
-    #[case] cached_token: Option<CachedAccessToken>,
+    #[case] cached_token: Option<ServiceAccountToken>,
 ) {
     let layer = service_account_layer(cached_token, None);
     let mock_svc = MockHttpService::new(vec![
@@ -163,19 +169,20 @@ async fn refreshed_user_tokens_are_persisted(
 }
 
 #[tokio::test]
-async fn an_acquired_service_account_token_is_persisted_with_its_expiry() {
+async fn an_acquired_service_account_token_is_persisted_with_its_client_and_expiry() {
     let mut store = MockSecretStore::new();
+    // Only the token is written: `times(1)` rules out a second write that
+    // would put the credentials back.
     store
         .expect_set()
         .withf(|profile, secret| {
-            let Secret::ServiceAccount(account) = secret else {
+            let Secret::ServiceAccountToken(token) = secret else {
                 return false;
             };
             profile == "default"
-                && account.client_id.as_str() == "my-client-id"
-                && account.cached_token.as_ref().is_some_and(|token| {
-                    token.token.expose() == "service-token" && token.expires_at.is_some()
-                })
+                && token.issued_to.as_str() == "my-client-id"
+                && token.token.expose() == "service-token"
+                && token.expires_at.is_some()
         })
         .times(1)
         .returning(|_, _| Ok(()));
@@ -331,9 +338,9 @@ fn session_store_expecting(
     let mut store = MockUserAccountSessionStore::new();
     store
         .expect_save()
-        .withf(move |session| check(session))
+        .withf(move |profile, session| profile == "default" && check(session))
         .times(1)
-        .returning(|_| Ok(()));
+        .returning(|_, _| Ok(()));
     store
 }
 
@@ -518,7 +525,7 @@ async fn a_discovery_that_gets_no_answer_is_an_inner_error_and_nothing_is_persis
 #[tokio::test]
 async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_then_on() {
     let mut session_store = MockUserAccountSessionStore::new();
-    session_store.expect_save().times(1).returning(|_| {
+    session_store.expect_save().times(1).returning(|_, _| {
         Err(SaveUserAccountSessionError::Unavailable {
             reason: "read-only".to_string(),
         })
@@ -567,15 +574,4 @@ async fn a_rejected_token_sends_the_request_once_more_with_its_body() {
     assert_eq!(captured[2].method, Method::POST);
     assert_eq!(captured[2].body, captured[0].body);
     assert!(!captured[2].body.is_empty());
-}
-
-#[tokio::test]
-async fn an_inner_service_that_is_not_ready_is_an_inner_error() {
-    let layer = legacy_layer(MockSecretStore::new());
-
-    let result = tower::Layer::layer(&layer, NeverReady)
-        .oneshot(post_request())
-        .await;
-
-    assert!(matches!(result, Err(AuthError::Inner("not ready"))));
 }

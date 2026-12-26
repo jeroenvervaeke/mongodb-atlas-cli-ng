@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::base_url::{has_no_credentials, shown};
+use crate::url_rules::{has_no_credentials, shown};
 
 /// An absolute `https://` URL, without a username or password: it is logged
 /// and printed as it is.
@@ -21,16 +21,27 @@ pub struct HttpsUrl {
 /// A value that is not an [`HttpsUrl`].
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
-    "invalid URL {0:?}: must be an absolute https URL without a username, password, spaces or control characters"
+    "invalid URL {0:?}: must start with `https://` and have no username, password, backslash, spaces or control characters"
 )]
 pub struct InvalidHttpsUrl(String);
+
+/// What an [`HttpsUrl`] starts with, in any case.
+const SCHEME: &str = "https://";
 
 impl HttpsUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidHttpsUrl> {
         let raw = url.into();
-        // `Url::parse` drops or rewrites these, and the spelling that was
-        // passed in has to be the URL that was parsed.
-        if raw.bytes().any(|b| b == b' ' || b.is_ascii_control()) {
+        // The spelling that was passed in has to be the URL that was parsed,
+        // and `Url::parse` rewrites these: it drops spaces and control
+        // characters, reads a backslash as a slash and adds the slashes that
+        // are missing after the scheme.
+        let is_rewritten = raw
+            .bytes()
+            .any(|b| b == b' ' || b == b'\\' || b.is_ascii_control())
+            || !raw
+                .get(..SCHEME.len())
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME));
+        if is_rewritten {
             return Err(InvalidHttpsUrl(shown(raw)));
         }
         match Url::parse(&raw) {
@@ -190,6 +201,9 @@ mod tests {
     #[case("https://example.com/a b")]
     #[case("https://user:pw@example.com")]
     #[case("https://user@example.com")]
+    #[case("https:\\\\example.com")]
+    #[case("https://example.com\\a")]
+    #[case("https:example.com")]
     fn rejects_everything_else(#[case] url: &str) {
         assert!(HttpsUrl::new(url).is_err());
     }

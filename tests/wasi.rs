@@ -18,10 +18,10 @@ use http::{Method, Request, StatusCode};
 use mongodb_atlas_cli::atlas::client::AtlasClient;
 use mongodb_atlas_cli::atlas::operation;
 use mongodb_atlas_cli::base_url::BaseUrl;
-use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
+use mongodb_atlas_cli::config::{get_session_store, load_config};
 use mongodb_atlas_cli::path;
 use mongodb_atlas_cli::profile_name::ProfileName;
-use mongodb_atlas_cli::secrets::get_secret_store;
+use mongodb_atlas_cli::secrets::{SecretKind, get_secret_store};
 use serde::Deserialize;
 use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
 use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
@@ -115,7 +115,7 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
             || {
                 get_secret_store()
                     .unwrap()
-                    .get(&profile, AuthType::ServiceAccount.into())
+                    .get(&profile, SecretKind::ServiceAccountToken)
                     .unwrap()
             },
         )
@@ -168,7 +168,7 @@ fn client_for(profile: &str, base_url: &str) -> AtlasClient {
         config,
         &profile,
         get_secret_store().unwrap(),
-        get_session_store(&profile).unwrap(),
+        get_session_store().unwrap(),
     )
     .unwrap()
 }

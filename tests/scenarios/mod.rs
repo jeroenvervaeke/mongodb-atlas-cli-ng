@@ -98,8 +98,8 @@ pub async fn atlas_error_response_is_an_atlas_error(
     }
 }
 
-/// `client` is for a service account without a token. `stored` reads what
-/// its profile holds afterwards: each target has its own store.
+/// `client` is for a service account without a token. `stored` reads the
+/// token its profile holds afterwards: each target has its own store.
 pub async fn service_account_without_a_token_acquires_one(
     client: &AtlasClient,
     answer: impl FnOnce(Vec<Answer>) -> Requests,
@@ -126,12 +126,12 @@ pub async fn service_account_without_a_token_acquires_one(
     let api_request = requests.try_recv().unwrap();
     assert_eq!(api_request.headers()[AUTHORIZATION], "Bearer new-token");
     match stored() {
-        Some(Secret::ServiceAccount(account)) => {
-            let token = account.cached_token.expect("the token is persisted");
+        Some(Secret::ServiceAccountToken(token)) => {
             assert_eq!(token.token.expose(), "new-token");
+            assert_eq!(token.issued_to.as_str(), "client-id");
             assert!(token.expires_at.is_some());
         }
-        other => panic!("expected a service account, got {other:?}"),
+        other => panic!("expected a service account token, got {other:?}"),
     }
 }
 

@@ -9,6 +9,8 @@ use std::{
 use toml::{Table, Value};
 use tracing::warn;
 
+use crate::profile_name::go_lowercase;
+
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum ReadTomlFileError {
     #[error("failed to read {0}: {1}")]
@@ -27,8 +29,9 @@ pub(crate) enum WriteTomlFileError {
 
 /// `None` when the file does not exist.
 ///
-/// The names of the profiles and of their properties are read in lowercase:
-/// the Go Atlas CLI ignores their case, so `[Prod]` is the profile `prod`.
+/// The names of the global properties, of the profiles and of the properties
+/// of a profile are read in lowercase: the Go Atlas CLI ignores their case,
+/// so `[Prod]` is the profile `prod`.
 pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
     let content = match fs::read_to_string(path) {
         Ok(content) => content,
@@ -41,8 +44,8 @@ pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
     Ok(Some(
         root.into_iter()
             .map(|(key, value)| match value {
-                Value::Table(profile) => (key.to_lowercase(), Value::Table(lowercase(profile))),
-                value => (key.to_lowercase(), value),
+                Value::Table(profile) => (go_lowercase(&key), Value::Table(lowercase(profile))),
+                value => (go_lowercase(&key), value),
             })
             .collect(),
     ))
@@ -53,7 +56,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
 fn lowercase(table: Table) -> Table {
     table
         .into_iter()
-        .map(|(key, value)| (key.to_lowercase(), value))
+        .map(|(key, value)| (go_lowercase(&key), value))
         .collect()
 }
 
@@ -305,6 +308,13 @@ mod tests {
 
     fn table(content: &str) -> Table {
         toml::from_str(content).unwrap()
+    }
+
+    /// A relative file name has the empty path as its parent, which is the
+    /// current directory and not one to create.
+    #[test]
+    fn a_file_name_without_a_directory_has_no_missing_directory() {
+        assert_eq!(missing_directory(Path::new("config.toml")), None);
     }
 
     #[test]

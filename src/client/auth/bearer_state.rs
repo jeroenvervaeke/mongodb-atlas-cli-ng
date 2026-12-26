@@ -17,8 +17,7 @@ use crate::config::{SaveUserAccountSessionError, UserAccountSession, UserAccount
 use crate::https_url::Issuer;
 use crate::profile_name::ProfileName;
 use crate::secrets::{
-    AccessToken, ClientId, ClientSecret, RefreshToken, SecretStore, SecretStoreError,
-    ServiceAccount, UserAccount,
+    AccessToken, ClientId, ClientSecret, RefreshToken, SecretStore, SecretStoreError, UserAccount,
 };
 
 /// The scope the device flow asks for when it refreshes a token.
@@ -217,30 +216,30 @@ impl BearerState {
                 tokens.persist(&response.access_token)?;
                 // The expiry is how the next CLI invocation, and the Go Atlas
                 // CLI, know whether the access token is still usable.
-                session_store.save(&UserAccountSession {
+                let session = UserAccountSession {
                     token_expiry: response.expiry(now),
                     auth_server_issuer: Some(issuer.clone()),
                     auth_server_metadata: metadata.as_deref().cloned(),
-                })?;
+                };
+                session_store.save(&tokens.persistence.profile_name, &session)?;
             }
             BearerKind::UserAccountLegacy { tokens, .. } => {
                 tokens.persist(&response.access_token)?;
             }
             BearerKind::ServiceAccount {
                 client_id,
-                client_secret,
                 persistence: Some(persistence),
                 ..
             } => {
-                let stored = persistence.secret_store.set(
-                    &persistence.profile_name,
-                    ServiceAccount {
-                        client_id: client_id.clone(),
-                        client_secret: client_secret.clone(),
-                        cached_token: CachedToken::from_response(response, now).to_stored(),
-                    }
-                    .into(),
-                );
+                // Only the token: the credentials in the store may have been
+                // replaced since they were read, and must not be put back.
+                let Some(token) = CachedToken::from_response(response, now).to_stored(client_id)
+                else {
+                    return Ok(());
+                };
+                let stored = persistence
+                    .secret_store
+                    .set(&persistence.profile_name, token.into());
                 // Not an error: the stored token is only a cache. Unlike a
                 // rotated refresh token, nothing is lost without it.
                 if let Err(error) = stored {

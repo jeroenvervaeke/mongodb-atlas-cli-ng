@@ -45,12 +45,11 @@ use std::str::Utf8Error;
 use http::header::{InvalidHeaderValue, WWW_AUTHENTICATE};
 use http::{HeaderValue, Method, Response, StatusCode};
 
+use tower::BoxError;
+
 use crate::secrets::ApiKeys;
 
 const DIGEST_SCHEME: &[u8] = b"digest";
-
-/// A source error of this module's dependency, kept out of the public API.
-type Source = Box<dyn std::error::Error + Send + Sync>;
 
 /// What can go wrong when answering a Digest challenge.
 #[derive(Debug, thiserror::Error)]
@@ -61,12 +60,12 @@ pub enum DigestError {
 
     /// The Digest challenge of the server could not be parsed.
     #[error("the Digest challenge is invalid: {0}")]
-    InvalidChallenge(#[source] Source),
+    InvalidChallenge(#[source] BoxError),
 
     /// The response to the challenge could not be computed, for example
     /// because the server asks for an algorithm that is not supported.
     #[error("failed to compute the Digest response: {0}")]
-    ComputeResponse(#[source] Source),
+    ComputeResponse(#[source] BoxError),
 
     /// The computed response cannot be sent in an `Authorization` header.
     #[error("the Digest response contains characters that are invalid in a header: {0}")]

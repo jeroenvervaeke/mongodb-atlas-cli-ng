@@ -90,6 +90,11 @@ pub struct AtlasCLIConfig {
     /// flow). Dev/staging environments use a different client ID than
     /// production. When set, this takes priority over the
     /// hardcoded per-service defaults.
+    ///
+    /// The Go Atlas CLI uses the same key for the client ID of a service
+    /// account, so a `service_account` profile that keeps its credentials in
+    /// the config file has that ID here. Only read this field for a
+    /// `user_account_legacy` login.
     #[serde(default, deserialize_with = "absent_if_empty")]
     pub client_id: Option<DeviceFlowClientId>,
 

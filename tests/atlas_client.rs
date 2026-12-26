@@ -90,7 +90,7 @@ async fn service_account_without_a_token_acquires_one_and_stores_it_in_the_confi
     scenarios::service_account_without_a_token_acquires_one(
         &client.atlas,
         |answers| atlas.answer(answers),
-        || client.stored_secret(PROFILE_WITHOUT_TOKEN),
+        || client.stored_token(PROFILE_WITHOUT_TOKEN),
     )
     .await;
 }
@@ -143,7 +143,7 @@ async fn user_account_refresh_stores_the_new_tokens_and_the_session_in_the_confi
         &config,
         &profile,
         Box::new(LegacySecretStore::new(path)),
-        Box::new(ConfigFileSessionStore::new(path, profile.clone())),
+        Box::new(ConfigFileSessionStore::new(path)),
     )
     .unwrap();
     let client = AtlasClient::with_service(
@@ -225,19 +225,16 @@ impl TestClient {
             config,
             &profile,
             Box::new(LegacySecretStore::new(config_file.path())),
-            Box::new(ConfigFileSessionStore::new(
-                config_file.path(),
-                profile.clone(),
-            )),
+            Box::new(ConfigFileSessionStore::new(config_file.path())),
         )
         .unwrap();
 
         Self { atlas, config_file }
     }
 
-    fn stored_secret(&self, profile: &str) -> Option<Secret> {
+    fn stored_token(&self, profile: &str) -> Option<Secret> {
         LegacySecretStore::new(self.config_file.path())
-            .get(&profile_name(profile), SecretKind::ServiceAccount)
+            .get(&profile_name(profile), SecretKind::ServiceAccountToken)
             .unwrap()
     }
 }

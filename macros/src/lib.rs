@@ -22,7 +22,8 @@ use syn::parse_macro_input;
 ///
 /// For `struct FooRequest` it generates `FooOperation` (a `Request` suffix
 /// is dropped), which implements `Operation` and is built with
-/// `FooOperation::builder()`. It has these fields, each only when it applies:
+/// `FooOperation::builder()`. The generated structs are as visible as
+/// `FooRequest`. `FooOperation` has these fields, each only when it applies:
 /// - `url_parameters: FooOperationUrlParams` — when the URL has a `{param}`
 /// - `pagination: PaginationRequest` — for `#[response(paginated, Type)]`;
 ///   the builder defaults it

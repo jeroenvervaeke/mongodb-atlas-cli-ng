@@ -6,17 +6,17 @@ mod __generated {
     #[derive(::mongodb_atlas_cli::atlas::__private::serde::Serialize)]
     #[serde(crate = "::mongodb_atlas_cli::atlas::__private::serde")]
     #[derive(Debug, Clone, PartialEq, Eq)]
-    struct CreateGroupClusterRequest {}
+    pub(crate) struct CreateGroupClusterRequest {}
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct CreateGroupClusterOperationUrlParams {
+    pub(crate) struct CreateGroupClusterOperationUrlParams {
         pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct CreateGroupClusterOperation {
+    pub(crate) struct CreateGroupClusterOperation {
         pub url_parameters: CreateGroupClusterOperationUrlParams,
         pub body: CreateGroupClusterRequest,
     }

@@ -8,7 +8,7 @@ mod __generated {
     #[derive(Debug)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct ListGroupsOperation {
+    struct ListGroupsOperation {
         #[builder(default)]
         pub pagination: ::mongodb_atlas_cli::atlas::paginated::PaginationRequest,
     }

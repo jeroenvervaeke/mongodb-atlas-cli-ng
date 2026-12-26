@@ -9,7 +9,6 @@ use http::{
 };
 use http_body::Body;
 use tower::{BoxError, Service, ServiceExt};
-use tracing::debug;
 use url::Url;
 
 use crate::body;
@@ -77,7 +76,6 @@ where
     ResBody::Error: Into<BoxError>,
 {
     let url = discovery_url(issuer);
-    debug!(url = %url, "discovering authorization server");
 
     let request = Request::get(url.as_str())
         .header(ACCEPT, "application/json")

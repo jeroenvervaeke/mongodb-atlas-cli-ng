@@ -128,6 +128,13 @@ impl fmt::Debug for Properties {
     }
 }
 
+/// Whether the `config` crate reads the name of a property as a path into
+/// another property (`a.b`, `a[0]`). Such a name would change or break that
+/// other property, so it is left out.
+pub(super) fn is_path(name: &str) -> bool {
+    name.contains(['.', '['])
+}
+
 impl Source for Properties {
     fn clone_into_box(&self) -> Box<dyn Source + Send + Sync> {
         Box::new(self.clone())
@@ -138,9 +145,7 @@ impl Source for Properties {
             .table
             .iter()
             .filter_map(|(key, value)| {
-                // The `config` crate reads such a name as a path into another
-                // property, so it would change or break that one.
-                if key.contains(['.', '[']) {
+                if is_path(key) {
                     return None;
                 }
                 let kind = match value {

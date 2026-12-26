@@ -6,7 +6,7 @@ use std::path::Path;
 use config::{Config, Environment};
 
 use super::AtlasCLIConfig;
-use super::file::{ConfigFile, ProfileNotATable, ReadConfigFileError};
+use super::file::{ConfigFile, ProfileNotATable, ReadConfigFileError, is_path};
 use crate::path::GetCLICfgFilePathError;
 use crate::profile_name::ProfileName;
 
@@ -112,23 +112,31 @@ const LEGACY_PREFIX: &str = "MCLI";
 /// `MONGODB_ATLAS_*`, unless a variable whose name starts with `MCLI` is
 /// set. Then only `MCLI_*` is read. An empty variable counts as not set.
 ///
+/// A variable whose name the `config` crate would read as a path into
+/// another property is left out, as in the config file.
+///
 /// `variables` stands in for the environment of the process, for tests.
 fn environment_source(variables: Option<config::Map<String, String>>) -> Environment {
-    let has_legacy_variables = match &variables {
-        Some(variables) => variables.keys().any(|name| name.starts_with(LEGACY_PREFIX)),
-        None => {
-            std::env::vars_os().any(|(name, _)| name.to_string_lossy().starts_with(LEGACY_PREFIX))
-        }
-    };
+    let mut variables = variables.unwrap_or_else(process_environment);
+    let has_legacy_variables = variables.keys().any(|name| name.starts_with(LEGACY_PREFIX));
     let prefix = if has_legacy_variables {
         LEGACY_PREFIX
     } else {
         PREFIX
     };
+    variables.retain(|name, _| !is_path(name));
 
     Environment::with_prefix(prefix)
         .ignore_empty(true)
-        .source(variables)
+        .source(Some(variables))
+}
+
+/// The variables of the process whose name and value are text. The `config`
+/// crate cannot read any other.
+fn process_environment() -> config::Map<String, String> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -178,6 +186,16 @@ mod tests {
             result,
             Err(LoadCLIConfigError::FailedToBuildConfig(_))
         ));
+    }
+
+    /// The `config` crate would read such a name as a path into `service`.
+    #[rstest]
+    #[case::dot("MONGODB_ATLAS_SERVICE.X")]
+    #[case::bracket("MONGODB_ATLAS_SERVICE[0]")]
+    fn a_variable_whose_name_is_a_path_is_left_out(#[case] name: &str) {
+        let config = try_built_under(&[(name, "1")]).unwrap();
+
+        assert_eq!(config.service, Some(Service::CloudGov));
     }
 
     #[rstest]

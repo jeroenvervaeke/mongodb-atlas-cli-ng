@@ -10,14 +10,14 @@ mod __generated {
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct UpdateGroupClusterOperationUrlParams {
+    struct UpdateGroupClusterOperationUrlParams {
         pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
         pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct UpdateGroupClusterOperation {
+    struct UpdateGroupClusterOperation {
         pub url_parameters: UpdateGroupClusterOperationUrlParams,
         pub body: UpdateGroupClusterRequest,
     }

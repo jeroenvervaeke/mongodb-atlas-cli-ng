@@ -3,7 +3,7 @@
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::oauth::OAuthTokenResponse;
-use crate::secrets::{AccessToken, CachedAccessToken, UnixTimestamp};
+use crate::secrets::{AccessToken, ClientId, ServiceAccountToken, UnixTimestamp};
 
 /// How long before its expiry a token stops being used, to allow for clock
 /// skew and for the time a request is on its way.
@@ -46,25 +46,27 @@ impl CachedToken {
             .is_some_and(|expiry| expiry.signed_duration_since(now) <= TOKEN_EXPIRY_BUFFER)
     }
 
-    /// The form the token has in a secret store.
+    /// The form the token of the service account `issued_to` has in a
+    /// secret store.
     ///
     /// `None` when its expiry is before the Unix epoch, which a secret store
     /// cannot hold: that token expired long ago, so there is nothing to keep.
-    pub(crate) fn to_stored(&self) -> Option<CachedAccessToken> {
+    pub(crate) fn to_stored(&self, issued_to: &ClientId) -> Option<ServiceAccountToken> {
         let expires_at = self
             .expires_at
             .map(UnixTimestamp::try_from)
             .transpose()
             .ok()?;
-        Some(CachedAccessToken {
+        Some(ServiceAccountToken {
+            issued_to: issued_to.clone(),
             token: self.access_token.clone(),
             expires_at,
         })
     }
 }
 
-impl From<CachedAccessToken> for CachedToken {
-    fn from(stored: CachedAccessToken) -> Self {
+impl From<ServiceAccountToken> for CachedToken {
+    fn from(stored: ServiceAccountToken) -> Self {
         CachedToken {
             access_token: stored.token,
             expires_at: stored.expires_at.map(DateTime::from),
@@ -80,6 +82,10 @@ mod tests {
 
     fn at(time: &str) -> DateTime<Utc> {
         time.parse().unwrap()
+    }
+
+    fn client_id() -> ClientId {
+        "client".parse().unwrap()
     }
 
     fn access_token() -> AccessToken {
@@ -136,7 +142,7 @@ mod tests {
     fn the_stored_form_keeps_the_expiry_to_the_second() {
         let token = expiring(at("2023-11-14T22:13:20.500Z"));
 
-        let stored = token.to_stored().unwrap();
+        let stored = token.to_stored(&client_id()).unwrap();
 
         assert_eq!(
             stored.expires_at,
@@ -150,11 +156,12 @@ mod tests {
 
     #[test]
     fn a_token_without_expiry_is_stored_without_one() {
-        let stored = CachedToken::new(access_token()).to_stored();
+        let stored = CachedToken::new(access_token()).to_stored(&client_id());
 
         assert_eq!(
             stored,
-            Some(CachedAccessToken {
+            Some(ServiceAccountToken {
+                issued_to: client_id(),
                 token: access_token(),
                 expires_at: None
             })
@@ -165,6 +172,6 @@ mod tests {
     fn a_token_that_expired_before_the_unix_epoch_has_no_stored_form() {
         let token = expiring(at("1969-12-31T23:59:59Z"));
 
-        assert_eq!(token.to_stored(), None);
+        assert_eq!(token.to_stored(&client_id()), None);
     }
 }

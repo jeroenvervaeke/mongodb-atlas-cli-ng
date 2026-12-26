@@ -40,7 +40,9 @@ derive = ["dep:mongodb-atlas-cli-macros", "dep:typed-builder"]
 wasi = ["dep:wasip3"]
 
 [dependencies]
-mongodb-atlas-cli-macros = { path = "macros", version = "0.4.0", optional = true }
+# Pinned: the code the macro generates uses `atlas::__private`, which changes
+# without a breaking release. Both crates are released at the same version.
+mongodb-atlas-cli-macros = { path = "macros", version = "=0.4.0", optional = true }
 base64 = "0.23.1"
 bytes = "1.11.1"
 # No file formats: the config file is read with the `toml` crate. Only the
@@ -58,7 +60,7 @@ tokio = { version = "1", features = ["sync"] }
 toml = { version = "1.1.2", features = ["preserve_order"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1"
-url = "2.5.8"
+url = { version = "2.5.8", features = ["serde"] }
 typed-builder = { version = "0.23.2", optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
 

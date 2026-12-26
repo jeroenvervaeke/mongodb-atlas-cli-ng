@@ -5,7 +5,7 @@ expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
 mod __generated {
     #[allow(dead_code)]
     #[derive(Debug, Clone, PartialEq, Eq)]
-    struct GetGroupClusterRequest {}
+    pub struct GetGroupClusterRequest {}
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
     #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
