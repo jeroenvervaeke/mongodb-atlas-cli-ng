@@ -8,7 +8,9 @@ use url::Url;
 /// Maps to the server-side `pageNum`, `itemsPerPage`, and `includeCount`
 /// query parameters. All fields are optional — omitted fields use the
 /// server defaults (pageNum=1, itemsPerPage=100, includeCount=true). Pages
-/// are counted from 1, and a page holds at least one item.
+/// are counted from 1, and a page holds at least one item. For most endpoints
+/// the API documents a maximum of 500 items per page; that is not checked
+/// here, because it does not hold for all of them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct PaginationRequest {
     pub page_num: Option<NonZeroU32>,

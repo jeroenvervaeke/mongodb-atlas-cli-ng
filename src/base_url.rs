@@ -67,23 +67,20 @@ impl BaseUrl {
     /// tab or a line break is refused too: the `url` crate drops those, which
     /// would address another resource than the one that is written.
     pub fn endpoint(&self, path: &str) -> Result<Url, InvalidEndpointPath> {
+        // A URL reads `%2e` as a dot.
+        let has_dot_segment = path.split('/').any(|segment| {
+            let segment = segment.to_ascii_lowercase().replace("%2e", ".");
+            matches!(segment.as_str(), "." | "..")
+        });
+        if has_dot_segment || path.contains(['\\', '\t', '\n', '\r']) {
+            return Err(InvalidEndpointPath(path.to_string()));
+        }
+
         let mut endpoint = self.parsed.clone();
         let base_path = endpoint.path().trim_end_matches('/');
         let joined = format!("{base_path}/{}", path.trim_start_matches('/'));
         endpoint.set_path(&joined);
-
-        // The `url` crate reads a `\` as a `/` and drops a tab or a line
-        // break. Resolving a dot segment drops segments, or at the end of
-        // the path leaves an empty one behind.
-        let segments = endpoint.path_segments().map_or(0, Iterator::count);
-        let is_unchanged = !path.contains(['\\', '\t', '\n', '\r'])
-            && segments == joined.split('/').skip(1).count()
-            && endpoint.path().ends_with('/') == joined.ends_with('/');
-        if is_unchanged {
-            Ok(endpoint)
-        } else {
-            Err(InvalidEndpointPath(path.to_string()))
-        }
+        Ok(endpoint)
     }
 }
 

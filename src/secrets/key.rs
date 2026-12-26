@@ -5,8 +5,9 @@ macro_rules! secret_keys {
         /// The per-profile entries a [`Secret`](super::Secret) is split into
         /// when stored.
         ///
-        /// The names double as keyring account names and legacy TOML keys,
-        /// shared with the Go Atlas CLI, so they must not change.
+        /// The names double as keyring account names and legacy TOML keys, so
+        /// they must not change: the Go Atlas CLI shares them, except for the
+        /// `service_account_*` ones, which only this crate stores.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(crate) enum SecretKey {
             $($variant),+

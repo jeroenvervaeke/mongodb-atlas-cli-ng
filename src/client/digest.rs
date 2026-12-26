@@ -92,7 +92,8 @@ pub(crate) fn authorization<B>(
 ///
 /// `Ok(None)` when the response is not a 401 or offers no Digest challenge.
 /// A server can offer several schemes, each in its own `WWW-Authenticate`
-/// header, and scheme names are case-insensitive (RFC 9110 §11.1).
+/// header. Several in one header are not split: only the scheme the header
+/// starts with counts. Scheme names are case-insensitive (RFC 9110 §11.1).
 fn extract_digest_challenge<B>(
     response: &Response<B>,
 ) -> Result<Option<WwwAuthenticateHeader>, DigestError> {

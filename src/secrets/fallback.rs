@@ -11,8 +11,8 @@ use crate::profile_name::ProfileName;
 /// kind, `set` then replaces it there too; otherwise `fallback` is not
 /// written. A copy in `fallback` that cannot be read as that kind counts as
 /// one to replace: otherwise it would stop every write. `primary` goes
-/// first: when its write fails nothing has changed, and when the write to
-/// `fallback` fails `get` still reads the new secret.
+/// first: when its write fails `fallback` is not touched, and when the write
+/// to `fallback` fails `get` still reads the new secret.
 /// `delete` deletes from `fallback` first, then from `primary`: when the
 /// delete from `fallback` fails, `primary` still holds the secret, instead
 /// of `get` reading back the copy that was left in `fallback`.

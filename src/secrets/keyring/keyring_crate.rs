@@ -51,7 +51,7 @@ impl KeyringBackend for KeyringCrate {
     ) -> Result<(), SecretStoreError> {
         entry(service, account)?
             .set_secret(value.as_bytes())
-            .map_err(backend_error)
+            .map_err(|e| write_error(e, value.len()))
     }
 
     fn delete(
@@ -111,6 +111,20 @@ fn is_reachable(probe: Result<Vec<u8>, keyring::Error>) -> bool {
     )
 }
 
+/// The error of writing a secret of `actual` bytes. Windows limits the size of
+/// a secret.
+fn write_error(e: keyring::Error, actual: usize) -> SecretStoreError {
+    match e {
+        keyring::Error::TooLong(attribute, max) if attribute == "secret" => {
+            SecretStoreError::SecretTooLarge {
+                actual,
+                max: max as usize,
+            }
+        }
+        e => backend_error(e),
+    }
+}
+
 fn backend_error(e: keyring::Error) -> SecretStoreError {
     match e {
         // Duplicate items are a store-content problem the user can fix (e.g. in
@@ -129,18 +143,140 @@ fn backend_error(e: keyring::Error) -> SecretStoreError {
 
 #[cfg(test)]
 mod tests {
+    use std::any::Any;
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex};
+
+    use keyring::credential::{Credential, CredentialApi, CredentialBuilderApi};
+
     use super::*;
     use crate::profile_name::ProfileName;
     use crate::secrets::SecretKey;
 
-    /// An item of the mock keyring of the `keyring` crate. That keyring is
-    /// empty and keeps nothing, so the item is never there.
-    fn missing_item() -> (KeychainService, KeychainAccount) {
-        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+    /// The service whose items a [`MemoryKeyring`] cannot reach.
+    const LOCKED_SERVICE: &str = "atlascli_locked";
+
+    type Items = Arc<Mutex<HashMap<(String, String), Vec<u8>>>>;
+
+    /// A keyring that keeps its items in memory, by service and user. The
+    /// mock of the `keyring` crate keeps nothing.
+    #[derive(Clone, Default)]
+    struct MemoryKeyring(Items);
+
+    impl CredentialBuilderApi for MemoryKeyring {
+        fn build(
+            &self,
+            _target: Option<&str>,
+            service: &str,
+            user: &str,
+        ) -> keyring::Result<Box<Credential>> {
+            Ok(Box::new(MemoryItem {
+                items: self.0.clone(),
+                key: (service.to_string(), user.to_string()),
+            }))
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    struct MemoryItem {
+        items: Items,
+        key: (String, String),
+    }
+
+    impl CredentialApi for MemoryItem {
+        fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+            let mut items = self.items.lock().unwrap();
+            items.insert(self.key.clone(), secret.to_vec());
+            Ok(())
+        }
+
+        fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+            if self.key.0 == LOCKED_SERVICE {
+                return Err(keyring::Error::NoStorageAccess("locked".into()));
+            }
+            let items = self.items.lock().unwrap();
+            items.get(&self.key).cloned().ok_or(keyring::Error::NoEntry)
+        }
+
+        fn delete_credential(&self) -> keyring::Result<()> {
+            let mut items = self.items.lock().unwrap();
+            items
+                .remove(&self.key)
+                .map(drop)
+                .ok_or(keyring::Error::NoEntry)
+        }
+
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    /// Installs the one keyring of all tests and returns its items. The
+    /// `keyring` crate has one default keyring for the whole process, so each
+    /// test uses a profile of its own.
+    fn memory_keyring() -> &'static Items {
+        static KEYRING: LazyLock<MemoryKeyring> = LazyLock::new(MemoryKeyring::default);
+        keyring::set_default_credential_builder(Box::new(KEYRING.clone()));
+        &KEYRING.0
+    }
+
+    /// The access token of `profile`.
+    fn item(profile: &str) -> (KeychainService, KeychainAccount) {
         (
-            KeychainService::for_profile(&ProfileName::default()),
+            KeychainService::for_profile(&profile.parse().unwrap()),
             KeychainAccount::from(SecretKey::AccessToken),
         )
+    }
+
+    /// An item that is not in the keyring.
+    fn missing_item() -> (KeychainService, KeychainAccount) {
+        memory_keyring();
+        item("missing")
+    }
+
+    #[test]
+    fn a_value_is_stored_as_utf8_under_the_names_go_keyring_uses() {
+        let items = memory_keyring();
+        let (service, account) = item("stored");
+
+        KeyringCrate.set(&service, account, "é").unwrap();
+
+        let key = ("atlascli_stored".to_string(), "access_token".to_string());
+        let stored = items.lock().unwrap().get(&key).cloned();
+        assert_eq!(stored.as_deref(), Some("é".as_bytes()));
+    }
+
+    #[test]
+    fn a_stored_value_is_read_back() {
+        memory_keyring();
+        let (service, account) = item("read");
+        KeyringCrate.set(&service, account, "é").unwrap();
+
+        let value = KeyringCrate.get(&service, account).unwrap();
+
+        assert_eq!(value.as_deref(), Some("é"));
+    }
+
+    #[test]
+    fn a_deleted_value_is_gone() {
+        memory_keyring();
+        let (service, account) = item("deleted");
+        KeyringCrate.set(&service, account, "é").unwrap();
+
+        KeyringCrate.delete(&service, account).unwrap();
+
+        assert!(matches!(KeyringCrate.get(&service, account), Ok(None)));
+    }
+
+    #[test]
+    fn the_keyring_is_not_available_when_it_cannot_be_reached() {
+        memory_keyring();
+        let (service, account) = item("locked");
+
+        assert!(!KeyringCrate.is_available(&service, account));
     }
 
     #[test]
@@ -188,6 +324,19 @@ mod tests {
         #[case] expected: bool,
     ) {
         assert_eq!(is_reachable(probe), expected);
+    }
+
+    #[test]
+    fn a_secret_over_the_platform_limit_is_too_large() {
+        let error = write_error(keyring::Error::TooLong("secret".to_string(), 2560), 3000);
+
+        assert!(matches!(
+            error,
+            SecretStoreError::SecretTooLarge {
+                actual: 3000,
+                max: 2560
+            }
+        ));
     }
 
     #[rstest::rstest]

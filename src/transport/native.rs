@@ -98,15 +98,18 @@ mod tests {
     use http_body_util::BodyExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
     use tower::ServiceExt;
 
     use super::*;
 
-    /// A request to a local server that answers every connection with
-    /// `answer` and then goes silent, with the connection open.
+    /// A request to a local server that answers its first connection with
+    /// `answer` and then goes silent, with the connection open. It accepts no
+    /// other connection. The receiver tells when the request has arrived.
     async fn request_to_a_server_that_goes_silent_after(
         answer: &'static str,
-    ) -> Request<Full<Bytes>> {
+    ) -> (Request<Full<Bytes>>, oneshot::Receiver<()>) {
+        let (arrived, has_arrived) = oneshot::channel();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -114,13 +117,15 @@ mod tests {
             let mut request = [0; 1024];
             let read = connection.read(&mut request).await.unwrap();
             assert!(read > 0, "the client sends its request first");
+            arrived.send(()).unwrap();
             connection.write_all(answer.as_bytes()).await.unwrap();
             std::future::pending::<()>().await;
         });
 
-        Request::get(format!("http://{address}/"))
+        let request = Request::get(format!("http://{address}/"))
             .body(Full::default())
-            .unwrap()
+            .unwrap();
+        (request, has_arrived)
     }
 
     /// Without it, a client that lost its timeout would hang the test run
@@ -131,25 +136,56 @@ mod tests {
             .expect("the client gives up on its own")
     }
 
-    // The clock is paused: the timeout passes without waiting for it.
-    #[tokio::test(start_paused = true)]
+    // The clock is paused, so the timeout passes without waiting for it. Only
+    // once the network part is done: a paused clock does not wait for sockets.
+    #[tokio::test]
     async fn a_server_that_never_answers_is_a_transport_error() {
-        let request = request_to_a_server_that_goes_silent_after("").await;
+        let (request, has_arrived) = request_to_a_server_that_goes_silent_after("").await;
+
+        let paused = tokio::spawn(async {
+            has_arrived.await.unwrap();
+            tokio::time::pause();
+        });
 
         let result = within_twice_the_timeout(http_client().unwrap().oneshot(request)).await;
 
+        assert!(paused.is_finished(), "the request arrives first");
         assert!(matches!(result, Err(TransportError(_))));
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_response_body_that_stalls_is_an_error() {
         let head_and_a_part = "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab";
-        let request = request_to_a_server_that_goes_silent_after(head_and_a_part).await;
+        let (request, _has_arrived) =
+            request_to_a_server_that_goes_silent_after(head_and_a_part).await;
         let response = http_client().unwrap().oneshot(request).await.unwrap();
+        tokio::time::pause();
 
         let body = within_twice_the_timeout(response.into_body().collect()).await;
 
         assert!(body.is_err());
+    }
+
+    /// The Atlas API is only reachable over https.
+    #[tokio::test]
+    async fn an_https_request_starts_a_tls_handshake() {
+        const TLS_HANDSHAKE_RECORD: u8 = 0x16;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let request = Request::get(format!("https://{address}/"))
+            .body(Full::default())
+            .unwrap();
+        let first_byte = async {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            connection.read_u8().await.unwrap()
+        };
+
+        tokio::select! {
+            first_byte = first_byte => assert_eq!(first_byte, TLS_HANDSHAKE_RECORD),
+            result = http_client().unwrap().oneshot(request) => {
+                panic!("the client did not connect: {:?}", result.err())
+            }
+        }
     }
 
     #[test]

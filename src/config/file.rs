@@ -170,6 +170,8 @@ impl Source for Properties {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     fn parse(content: &str) -> ConfigFile {
@@ -283,16 +285,18 @@ mod tests {
         assert_eq!(properties.keys().collect::<Vec<_>>(), ["org_id"]);
     }
 
-    #[test]
-    fn a_global_auth_type_of_an_older_version_is_in_the_latest_format() {
-        let file = parse("version = 2\nauth_type = 'user_account'");
+    #[rstest]
+    #[case(2, "user_account_legacy")]
+    #[case(3, "user_account")]
+    fn a_global_auth_type_is_converted_from_the_version_of_its_file(
+        #[case] version: u8,
+        #[case] expected: &str,
+    ) {
+        let file = parse(&format!("version = {version}\nauth_type = 'user_account'"));
 
         let global = file.global().collect().unwrap();
 
-        assert_eq!(
-            global["auth_type"].clone().into_string().unwrap(),
-            "user_account_legacy"
-        );
+        assert_eq!(global["auth_type"].clone().into_string().unwrap(), expected);
     }
 
     #[test]

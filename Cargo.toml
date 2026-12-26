@@ -110,6 +110,7 @@ hex = "0.4.3"
 # `full` has features that do not compile on wasm: only `sync`, `macros`,
 # `io-util`, `rt` and `time` do.
 [target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
+tower = { version = "0.5.3", features = ["limit"] }
 tempfile = "3.27.0"
 tokio = { version = "1", features = ["full", "test-util"] }
 

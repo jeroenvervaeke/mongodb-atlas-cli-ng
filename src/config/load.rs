@@ -111,7 +111,8 @@ const LEGACY_PREFIX: &str = "MCLI";
 
 /// The environment variables of one prefix, as the Go Atlas CLI reads them:
 /// `MONGODB_ATLAS_*`, unless a variable whose name starts with `MCLI` is
-/// set. Then only `MCLI_*` is read. An empty variable counts as not set.
+/// set. Then only `MCLI_*` is read. An empty variable sets no property, but an
+/// empty `MCLI` one still switches the prefix.
 ///
 /// A variable whose name the `config` crate would read as a path into
 /// another property is left out, as in the config file. Of two names that

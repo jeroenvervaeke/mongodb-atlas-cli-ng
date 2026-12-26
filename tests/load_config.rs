@@ -307,6 +307,42 @@ fn a_global_property_wins_over_the_one_of_a_profile() {
     );
 }
 
+/// The test runs itself again in a child process that has the variable:
+/// changing the environment of a process with several threads is unsafe.
+/// `MCLI_` wins over any `MONGODB_ATLAS_` variable the developer has set.
+#[test]
+fn environment_variables_are_a_layer_only_when_asked_for() {
+    const VARIABLE: &str = "MCLI_ORG_ID";
+    const ORG_ID: &str = "689eebca5ebb720663a2d123";
+    if std::env::var(VARIABLE).as_deref() != Ok(ORG_ID) {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "environment_variables_are_a_layer_only_when_asked_for",
+            ])
+            .env(VARIABLE, ORG_ID)
+            .status()
+            .unwrap();
+        assert!(child.success());
+        return;
+    }
+    let org_id = |variables| {
+        let path = fixture_path("02-user-account.toml");
+        config::load_config_from_file(path, variables, &profile_name("profile_1"))
+            .unwrap()
+            .org_id
+    };
+
+    assert_eq!(
+        org_id(EnvironmentVariables::Load),
+        Some(ORG_ID.parse().unwrap())
+    );
+    assert_eq!(
+        org_id(EnvironmentVariables::Ignore),
+        Some("689eeba6559f4608e426b000".parse().unwrap())
+    );
+}
+
 #[test]
 fn rejects_an_ops_manager_url_that_is_not_http() {
     let file = file_with("[default]\nops_manager_url = 'ftp://x'\n");

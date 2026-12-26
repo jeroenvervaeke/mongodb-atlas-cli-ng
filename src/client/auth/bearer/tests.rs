@@ -1,6 +1,13 @@
+#[cfg(not(target_os = "wasi"))]
+use std::time::Duration;
+
 use chrono::TimeDelta;
 use http::Method;
 use rstest::rstest;
+#[cfg(not(target_os = "wasi"))]
+use tower::Layer;
+#[cfg(not(target_os = "wasi"))]
+use tower::limit::ConcurrencyLimit;
 
 use super::super::{AuthenticationLayer, TokenPersistence};
 use super::*;
@@ -253,6 +260,35 @@ async fn requests_rejected_at_the_same_time_share_one_refresh() {
         .filter(|request| request.uri == LEGACY_TOKEN_ENDPOINT)
         .count();
     assert_eq!(token_requests, 1);
+}
+
+/// A request that waits for the token of another one must not keep the only
+/// free place at the server: the token request needs it. The clock is paused,
+/// so a deadlock fails at once.
+#[cfg(not(target_os = "wasi"))]
+#[tokio::test(start_paused = true)]
+async fn a_refresh_is_not_blocked_by_requests_that_wait_for_it() {
+    let mock_svc = MockHttpService::new(vec![
+        unauthorized_response(),
+        unauthorized_response(),
+        token_endpoint_response("fresh", Some("rotated"), None),
+        ok_response(),
+        ok_response(),
+    ]);
+    let service = legacy_layer(any_store()).layer(ConcurrencyLimit::new(mock_svc, 1));
+
+    let requests = async {
+        tokio::join!(
+            service.clone().oneshot(post_request()),
+            service.clone().oneshot(post_request())
+        )
+    };
+    let (first, second) = tokio::time::timeout(Duration::from_secs(60), requests)
+        .await
+        .expect("no request waits forever");
+
+    assert_eq!(first.unwrap().status(), StatusCode::OK);
+    assert_eq!(second.unwrap().status(), StatusCode::OK);
 }
 
 #[tokio::test]

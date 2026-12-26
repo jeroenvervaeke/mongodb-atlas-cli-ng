@@ -40,7 +40,9 @@ use syn::parse_macro_input;
 /// The derives of the request struct are forwarded to the generated
 /// operation struct, but only when they are placed below `#[operation]`: an
 /// attribute macro does not see the attributes above it. Without any, the
-/// operation struct derives `Debug`.
+/// operation struct derives `Debug`. A body is a field of the operation
+/// struct, so a `POST`, `PUT` or `PATCH` struct has to implement those traits
+/// itself: derive at least `Debug` below `#[operation]`.
 ///
 /// Example:
 ///

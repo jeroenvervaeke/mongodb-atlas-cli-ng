@@ -81,6 +81,22 @@ mod tests {
     }
 
     #[test]
+    fn a_supported_iss_parameter_is_read_and_written() {
+        let supported = r#""authorization_response_iss_parameter_supported":true,"#;
+        let client_id_field = r#""client_id_metadata_document_supported""#;
+        let json = GO_CACHE.replace(client_id_field, &format!("{supported}{client_id_field}"));
+
+        let cache: CachedAuthServerMetadata = json.parse().unwrap();
+
+        assert!(
+            cache
+                .metadata
+                .authorization_response_iss_parameter_supported
+        );
+        assert!(serde_json::to_string(&cache).unwrap().contains(supported));
+    }
+
+    #[test]
     fn rejects_metadata_with_a_non_https_endpoint() {
         let cache = GO_CACHE.replace(
             "https://authorize.mongodb.com/token",

@@ -60,17 +60,17 @@ where
     // the state of the token.
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx).map_err(AuthError::Inner)
+    /// Always ready. The inner service is readied when a request is sent and
+    /// not here: with a concurrency limit that takes a permit, and a request
+    /// that waits for the token lock would keep it from the token request
+    /// that holds the lock.
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
     }
 
     fn call(&mut self, req: Request<ReqBody>) -> Self::Future {
         let auth = self.auth.clone();
-
-        // `poll_ready` readied `self.inner`, not its clones. Move the readied
-        // service into the future and leave the fresh clone for the next call.
-        let clone = self.inner.clone();
-        let inner = std::mem::replace(&mut self.inner, clone);
+        let inner = self.inner.clone();
 
         Box::pin(async move {
             match auth {

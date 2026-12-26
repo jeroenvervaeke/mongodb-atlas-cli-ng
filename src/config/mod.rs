@@ -308,13 +308,30 @@ mod tests {
     #[case("https://cloud-stage.mongodb.com", "0oabtxactgS3gHIR0297")]
     #[case("https://cloud.mongodb.com", "0oabtxactgS3gHIR0297")]
     #[case("https://cloud.mongodbgov.com", "0oabtyfelbTBdoucy297")]
-    #[case("https://ops.example.com", "0oabtxactgS3gHIR0297")]
     fn cli_client_id_follows_the_environment_of_the_ops_manager_url(
         #[case] ops_manager_url: &str,
         #[case] expected: &str,
+        #[values(Service::Cloud, Service::CloudGov)] service: Service,
     ) {
         let config = AtlasCLIConfig {
             ops_manager_url: Some(BaseUrl::new(ops_manager_url).unwrap()),
+            service: Some(service),
+            ..Default::default()
+        };
+
+        assert_eq!(config.cli_client_id().as_str(), expected);
+    }
+
+    #[rstest]
+    #[case(Service::Cloud, "0oabtxactgS3gHIR0297")]
+    #[case(Service::CloudGov, "0oabtyfelbTBdoucy297")]
+    fn an_unknown_ops_manager_url_leaves_the_cli_client_id_to_the_service(
+        #[case] service: Service,
+        #[case] expected: &str,
+    ) {
+        let config = AtlasCLIConfig {
+            ops_manager_url: Some(BaseUrl::new("https://ops.example.com").unwrap()),
+            service: Some(service),
             ..Default::default()
         };
 
