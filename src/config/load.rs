@@ -57,6 +57,8 @@ pub enum EnvironmentVariables {
     /// The variables win over the file: those that start with
     /// `MONGODB_ATLAS_`, or only those that start with `MCLI_` when any
     /// variable has a name that starts with `MCLI`.
+    /// `MONGODB_ATLAS_AUTH_SERVER_URL` and `MONGODB_ATLAS_AUTH_CLIENT_ID` are
+    /// always read, and never from `MCLI_`.
     Load,
     /// Only the file counts.
     Ignore,

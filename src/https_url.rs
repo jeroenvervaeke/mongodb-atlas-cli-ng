@@ -199,6 +199,7 @@ mod tests {
     #[case("https://example.com/a b")]
     #[case("https://user:pw@example.com")]
     #[case("https://user@example.com")]
+    #[case("https://:pw@example.com")]
     #[case("https:\\\\example.com")]
     #[case("https://example.com\\a")]
     #[case("https:example.com")]

@@ -230,7 +230,7 @@ fn parse_response_attr(attr: &Attribute) -> syn::Result<Response> {
         (Some("gzip"), None) => Ok(Response::Gzip),
         (Some("empty"), None) => Ok(Response::Empty),
         (Some("paginated"), Some(ty)) => Ok(Response::Paginated(ty)),
-        (Some("gzip" | "empty" | "paginated"), _) | (_, Some(_)) => Err(error()),
+        (Some("paginated"), None) | (_, Some(_)) => Err(error()),
         (_, None) => Ok(Response::Json(first)),
     }
 }

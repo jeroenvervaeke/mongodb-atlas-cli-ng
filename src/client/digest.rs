@@ -119,7 +119,7 @@ fn digest_parameters(challenge: &[u8]) -> Option<&[u8]> {
     let (scheme, parameters) = challenge.split_at(scheme_end);
     scheme
         .eq_ignore_ascii_case(DIGEST_SCHEME)
-        .then_some(parameters.trim_ascii_start())
+        .then_some(parameters)
 }
 
 /// The `Authorization: Digest ...` header that answers `challenge` for a

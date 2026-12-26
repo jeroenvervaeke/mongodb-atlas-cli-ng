@@ -163,6 +163,7 @@ mod tests {
     #[rstest]
     #[case("/a/../../x")]
     #[case("/a/%2e%2e/%2e%2e/x")]
+    #[case("/a/%2E%2E/x")]
     #[case("/a\\..\\..\\x")]
     #[case("/a/..")]
     #[case("/a/./b")]
@@ -200,6 +201,7 @@ mod tests {
     #[case("https://cloud.mongodb.com/#frag")]
     #[case("https://user:pw@example.com")]
     #[case("https://user@example.com")]
+    #[case("https://:pw@example.com")]
     fn rejects_everything_else(#[case] url: &str) {
         assert!(BaseUrl::new(url).is_err());
     }
@@ -223,5 +225,13 @@ mod tests {
         let base_url = BaseUrl::new("https://example.com/ops/").unwrap();
 
         assert_eq!(base_url.to_string(), "https://example.com/ops");
+    }
+
+    #[test]
+    fn a_trailing_slash_does_not_make_another_base_url() {
+        assert_eq!(
+            BaseUrl::new("https://example.com/ops/").unwrap(),
+            BaseUrl::new("https://example.com/ops").unwrap()
+        );
     }
 }

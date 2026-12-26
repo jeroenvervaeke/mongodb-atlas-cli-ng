@@ -1,7 +1,8 @@
 use rstest::rstest;
 
 use super::*;
-use crate::secrets::{ApiKeys, ServiceAccount, ServiceAccountToken, UnixTimestamp, UserAccount};
+use crate::secrets::secret::test_service_account_token;
+use crate::secrets::{ApiKeys, ServiceAccount, UserAccount};
 use crate::test_files::{content, file_with, io_error, profile_name, serialize_error};
 
 /// A config file with a profile for every auth type.
@@ -373,12 +374,12 @@ fn set_stores_the_token_of_a_service_account_with_its_expiry() {
     let name = profile_name("profile_with_service_account");
     let file = file_with(FIXTURE);
     let mut legacy_store = LegacySecretStore::new(file.path());
-    let token = service_account_token();
+    let token = test_service_account_token(Some(1_700_000_000));
 
-    legacy_store.set(&name, token.clone().into()).unwrap();
+    legacy_store.set(&name, token.clone()).unwrap();
 
     let stored = legacy_store.get(&name, SecretKind::ServiceAccountToken);
-    assert_eq!(Some(Secret::ServiceAccountToken(token)), stored.unwrap());
+    assert_eq!(Some(token), stored.unwrap());
 }
 
 /// The credentials in the file may be newer than the ones the token was
@@ -391,19 +392,11 @@ fn set_of_a_service_account_token_leaves_the_credentials_as_they_are() {
     let credentials = legacy_store.get(&name, SecretKind::ServiceAccount).unwrap();
 
     legacy_store
-        .set(&name, service_account_token().into())
+        .set(&name, test_service_account_token(None))
         .unwrap();
 
     let stored = legacy_store.get(&name, SecretKind::ServiceAccount);
     assert_eq!(credentials, stored.unwrap());
-}
-
-fn service_account_token() -> ServiceAccountToken {
-    ServiceAccountToken {
-        issued_to: "id".parse().unwrap(),
-        token: "token".parse().unwrap(),
-        expires_at: Some(UnixTimestamp::new(1_700_000_000).unwrap()),
-    }
 }
 
 /// A token that stays behind would be used for new credentials of the

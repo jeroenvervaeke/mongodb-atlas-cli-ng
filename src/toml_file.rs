@@ -2,14 +2,20 @@
 
 use std::{
     fs,
-    io::{self, ErrorKind, Write},
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
 use toml::{Table, Value};
-use tracing::warn;
 
 use crate::profile_name::go_lowercase;
+
+#[cfg(not(target_os = "wasi"))]
+mod lock;
+#[cfg(unix)]
+mod permissions;
+mod replace;
+use replace::{replace, temp_path};
 
 #[derive(thiserror::Error, Debug)]
 pub(crate) enum ReadTomlFileError {
@@ -102,7 +108,9 @@ pub(crate) enum UpdateTomlFileError<E> {
 
 /// Reads the file, lets `change` decide on its new content and writes that,
 /// as one step: no other `update` of the same file runs in between, in this
-/// process or another one. WASI is not guarded: it has no file locks.
+/// process or another one. WASI is not guarded: it has no file locks. A file that
+/// is mounted on its own is only guarded against updates through the same
+/// directory.
 ///
 /// `change` gets `None` when the file does not exist, and returns `None` to
 /// leave the file as it is. It can run twice when the directory of the file does
@@ -148,7 +156,8 @@ fn missing_directory(path: &Path) -> Option<&Path> {
 }
 
 /// Replaces the file `target` in one step: a crash or a full disk halfway
-/// leaves the old content, never a truncated file.
+/// leaves the old content, never a truncated file. Only a file that is a
+/// mount point, as in a container, cannot be replaced and is written in place.
 ///
 /// Comments and formatting of the old file are lost.
 fn write(target: &Path, table: &Table) -> Result<(), WriteTomlFileError> {
@@ -184,48 +193,6 @@ fn dangling_target(path: &Path) -> PathBuf {
     target
 }
 
-/// Writes `content` to `temp_path` and moves that over `target`.
-fn replace(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
-    write_temp_file(temp_path, target, content)
-        .and_then(|()| fs::rename(temp_path, target))
-        .inspect_err(|_| remove_temp_file(temp_path))
-}
-
-/// Next to the target, so the rename stays on one file system.
-///
-/// One name per target is enough: the lock of [`update_locked`] keeps a
-/// second writer out.
-#[cfg(not(target_os = "wasi"))]
-fn temp_path(target: &Path) -> PathBuf {
-    target.with_added_extension("tmp")
-}
-
-/// Next to the target, so the rename stays on one file system.
-///
-/// WASI has no lock, so there the name is random: a second component that
-/// writes the same file must not truncate the temp file of this one.
-#[cfg(target_os = "wasi")]
-fn temp_path(target: &Path) -> PathBuf {
-    let random = wasip3::random::random::get_random_u64();
-    target.with_added_extension(format!("{random:016x}.tmp"))
-}
-
-fn write_temp_file(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
-    // One that a crash left behind can be read-only.
-    remove_temp_file(temp_path);
-    let mut file = permissions::create(temp_path, target)?;
-    file.write_all(content.as_bytes())?;
-    file.sync_all()
-}
-
-fn remove_temp_file(temp_path: &Path) {
-    match fs::remove_file(temp_path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => warn!(path = %temp_path.display(), error = %e, "failed to remove temp file"),
-    }
-}
-
 // Edits of a table that was read.
 
 /// Sets `key` to `value`, or removes it when there is no value.
@@ -248,35 +215,6 @@ pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Ta
         .as_table_mut()
 }
 
-#[cfg(unix)]
-mod permissions {
-    use std::{
-        fs::{self, File, OpenOptions},
-        io::{self, ErrorKind},
-        os::unix::fs::OpenOptionsExt,
-        path::Path,
-    };
-
-    /// The file can hold credentials: only its owner may read a new one.
-    const NEW_FILE_MODE: u32 = 0o600;
-
-    /// Creates `path`, which must not exist yet, with the permissions of
-    /// `target`, or for its owner only when `target` does not exist.
-    pub(super) fn create(path: &Path, target: &Path) -> io::Result<File> {
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(NEW_FILE_MODE)
-            .open(path)?;
-        match fs::metadata(target) {
-            Ok(metadata) => file.set_permissions(metadata.permissions())?,
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        Ok(file)
-    }
-}
-
 #[cfg(not(unix))]
 mod permissions {
     use std::{fs::File, io, path::Path};
@@ -284,32 +222,6 @@ mod permissions {
     /// Creates `path`. The permissions of `_target` are not taken over.
     pub(super) fn create(path: &Path, _target: &Path) -> io::Result<File> {
         File::create(path)
-    }
-}
-
-#[cfg(not(target_os = "wasi"))]
-mod lock {
-    use std::{
-        fs::{File, OpenOptions},
-        io,
-        path::Path,
-    };
-
-    /// An exclusive lock, held until this is dropped.
-    pub(super) struct Guard {
-        _file: File,
-    }
-
-    /// The lock is on a file of its own next to `path`, because `path` itself
-    /// is replaced by every write.
-    pub(super) fn exclusive(path: &Path) -> io::Result<Guard> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path.with_added_extension("lock"))?;
-        file.lock()?;
-        Ok(Guard { _file: file })
     }
 }
 
@@ -442,35 +354,6 @@ mod tests {
 
         assert!(error.to_string().contains("line 3"), "{error}");
         assert!(!crate::test_files::shows_the_secret(&error));
-    }
-
-    #[test]
-    fn a_failed_write_leaves_the_original_intact() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("config.toml");
-        fs::write(&path, "version = 3\n").unwrap();
-        // The temp file cannot be created where a directory is in the way.
-        let temp_path = dir.path().join("in-the-way");
-        fs::create_dir(&temp_path).unwrap();
-
-        let result = replace(&temp_path, &path, "version = 4\n");
-
-        assert!(result.is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "version = 3\n");
-    }
-
-    #[test]
-    fn a_failed_write_leaves_no_temp_file_behind() {
-        let dir = TempDir::new().unwrap();
-        // The rename fails where a directory is in the way.
-        let target = dir.path().join("config.toml");
-        fs::create_dir(&target).unwrap();
-        let temp_path = dir.path().join("config.toml.tmp");
-
-        let result = replace(&temp_path, &target, "version = 4\n");
-
-        assert!(result.is_err());
-        assert!(!temp_path.exists());
     }
 
     #[cfg(unix)]
@@ -769,19 +652,42 @@ mod tests {
         ));
     }
 
-    /// The new file could be closed to users who could read the old one.
     #[cfg(unix)]
+    #[ignore = "needs root"]
     #[test]
-    fn a_file_whose_permissions_cannot_be_read_is_not_replaced() {
+    fn a_file_that_root_writes_stays_with_its_owner() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
         let dir = TempDir::new().unwrap();
-        let not_a_directory = dir.path().join("file");
-        fs::write(&not_a_directory, "").unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "").unwrap();
+        chown(&path, Some(1000), Some(1001)).unwrap();
 
-        let created = permissions::create(
-            &dir.path().join("config.toml.tmp"),
-            &not_a_directory.join("config.toml"),
-        );
+        update(&path, |_| Ok::<_, Infallible>(Some(table("version = 3")))).unwrap();
 
-        assert!(created.is_err());
+        for file in [&path, &path.with_added_extension("lock")] {
+            let metadata = fs::metadata(file).unwrap();
+            assert_eq!((metadata.uid(), metadata.gid()), (1000, 1001));
+        }
+    }
+
+    /// Otherwise a user could make root give them any file.
+    #[cfg(unix)]
+    #[ignore = "needs root"]
+    #[test]
+    fn a_file_that_the_lock_file_links_to_keeps_its_owner() {
+        use std::os::unix::fs::{MetadataExt, chown};
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "").unwrap();
+        chown(&path, Some(1000), Some(1001)).unwrap();
+        let file_of_root = dir.path().join("root");
+        fs::write(&file_of_root, "").unwrap();
+        std::os::unix::fs::symlink(&file_of_root, path.with_added_extension("lock")).unwrap();
+
+        update(&path, |_| Ok::<_, Infallible>(Some(table("version = 3")))).unwrap();
+
+        assert_eq!(fs::metadata(&file_of_root).unwrap().uid(), 0);
     }
 }

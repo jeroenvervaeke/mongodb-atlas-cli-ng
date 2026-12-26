@@ -15,7 +15,7 @@ impl ::mongodb_atlas_cli::atlas::Operation for GetClustersOperation {
         ::mongodb_atlas_cli::atlas::__private::http::Method::GET
     }
     fn path(&self) -> ::std::string::String {
-        "/api/atlas/v2/clusters".to_string()
+        ::std::string::String::from("/api/atlas/v2/clusters")
     }
     fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
         {

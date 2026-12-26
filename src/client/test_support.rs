@@ -14,7 +14,9 @@ use crate::config::UserAccountSession;
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::https_url::Issuer;
 use crate::profile_name::ProfileName;
-use crate::secrets::{ApiKeys, MockSecretStore, Secret, ServiceAccount, UserAccount};
+use crate::secrets::{
+    ApiKeys, MockSecretStore, Secret, SecretStoreError, ServiceAccount, UserAccount,
+};
 use crate::test_http::{CapturedRequest, MockHttpService, TransportError, response};
 
 pub(crate) const API_URL: &str = "http://api.example.com/test";
@@ -159,4 +161,21 @@ pub(crate) fn expired(session: UserAccountSession) -> UserAccountSession {
         token_expiry: Some(chrono::Utc::now() - chrono::TimeDelta::hours(1)),
         ..session
     }
+}
+
+/// A store that fails `failures` times and then stores what it is given.
+/// It expects exactly `writes` writes.
+pub(crate) fn store_failing(failures: usize, writes: usize) -> MockSecretStore {
+    let mut store = MockSecretStore::new();
+    store.expect_get().returning(|_, _| Ok(None));
+    let mut calls = 0;
+    store.expect_set().times(writes).returning(move |_, _| {
+        calls += 1;
+        if calls <= failures {
+            Err(SecretStoreError::unavailable("locked"))
+        } else {
+            Ok(())
+        }
+    });
+    store
 }

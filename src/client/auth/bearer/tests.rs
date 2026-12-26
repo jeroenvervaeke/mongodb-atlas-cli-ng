@@ -16,8 +16,8 @@ use crate::client::auth_server::DiscoveryError;
 use crate::client::oauth::{OAuthError, TokenErrorCode};
 use crate::client::test_support::{
     API_URL, ISSUER, authorization, call_api, call_request, expired, fresh_metadata, issuer,
-    metadata_document, persistence, post_request, store_expecting_tokens, stored_tokens,
-    token_endpoint_response,
+    metadata_document, persistence, post_request, store_expecting_tokens, store_failing,
+    stored_tokens, token_endpoint_response,
 };
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::session::MockUserAccountSessionStore;
@@ -305,23 +305,6 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
         ),
         "{error:?}"
     );
-}
-
-/// A store that fails `failures` times and then stores what it is given.
-/// It expects exactly `writes` writes.
-fn store_failing(failures: usize, writes: usize) -> MockSecretStore {
-    let mut store = MockSecretStore::new();
-    store.expect_get().returning(|_, _| Ok(None));
-    let mut calls = 0;
-    store.expect_set().times(writes).returning(move |_, _| {
-        calls += 1;
-        if calls <= failures {
-            Err(SecretStoreError::unavailable("locked"))
-        } else {
-            Ok(())
-        }
-    });
-    store
 }
 
 fn rotating_refresh() -> MockHttpService {

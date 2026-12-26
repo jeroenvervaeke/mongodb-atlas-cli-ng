@@ -107,9 +107,9 @@ fn emit_url_params_struct(url_params: &UrlParams, vis: &syn::Visibility) -> Toke
 fn emit_path_body(code: &ParsedInput) -> TokenStream {
     let template = &code.url_template;
     match &code.url_params {
-        None => quote! { #template.to_string() },
+        None => quote! { ::std::string::String::from(#template) },
         Some(UrlParams { names, .. }) => quote! {
-            format!(
+            ::std::format!(
                 #template,
                 #(#names = self.url_parameters.#names),*
             )

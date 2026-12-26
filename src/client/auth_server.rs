@@ -238,7 +238,12 @@ mod tests {
         &[(CACHE_CONTROL, "Max-Age=\"60\""), EXPIRES_AT_NOON],
         "2026-11-18T10:01:00Z"
     )]
+    #[case::spaces(&[(CACHE_CONTROL, "public , max-age = 3600")], "2026-11-18T11:00:00Z")]
     #[case::no_store(&[(CACHE_CONTROL, "max-age=3600, no-store")], "2026-11-18T10:00:00Z")]
+    #[case::spaces_around_no_store(
+        &[(CACHE_CONTROL, "max-age=3600 , no-store , public")],
+        "2026-11-18T10:00:00Z"
+    )]
     #[case::no_cache(&[(CACHE_CONTROL, "no-cache, max-age=3600")], "2026-11-18T10:00:00Z")]
     #[case::second_header(
         &[(CACHE_CONTROL, "public"), (CACHE_CONTROL, "max-age=60")],

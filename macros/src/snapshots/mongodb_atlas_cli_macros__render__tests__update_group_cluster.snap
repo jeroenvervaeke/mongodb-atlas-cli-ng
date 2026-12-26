@@ -26,7 +26,7 @@ impl ::mongodb_atlas_cli::atlas::Operation for UpdateGroupClusterOperation {
         ::mongodb_atlas_cli::atlas::__private::http::Method::PATCH
     }
     fn path(&self) -> ::std::string::String {
-        format!(
+        ::std::format!(
             "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id = self
             .url_parameters.group_id, cluster_name = self.url_parameters.cluster_name
         )

@@ -1,5 +1,7 @@
 use super::*;
-use crate::client::test_support::{issuer, persistence, stored_tokens, token_endpoint};
+use crate::client::test_support::{
+    issuer, persistence, store_failing, stored_tokens, token_endpoint,
+};
 use crate::config::session::MockUserAccountSessionStore;
 use crate::secrets::MockSecretStore;
 
@@ -12,13 +14,20 @@ fn user_tokens(secret_store: MockSecretStore) -> UserTokens {
     )
 }
 
-/// A store that holds the tokens of a login with `refresh_token`.
+/// A store that is only asked for the user account of the default profile, and
+/// holds the tokens of a login with `refresh_token`.
 fn store_holding(refresh_token: &'static str) -> MockSecretStore {
     let mut store = MockSecretStore::new();
-    store.expect_get().returning(move |_, _| {
-        let account = UserAccount::new("any".parse().unwrap(), refresh_token.parse().unwrap());
-        Ok(Some(account.into()))
-    });
+    let is_user_account = |profile: &ProfileName, kind: &SecretKind| {
+        profile.as_str() == "default" && *kind == SecretKind::UserAccount
+    };
+    store
+        .expect_get()
+        .withf(is_user_account)
+        .returning(move |_, _| {
+            let account = UserAccount::new("any".parse().unwrap(), refresh_token.parse().unwrap());
+            Ok(Some(account.into()))
+        });
     store
 }
 
@@ -183,15 +192,11 @@ fn the_tokens_and_session_of_another_login_are_not_replaced() {
 #[test]
 fn a_refresh_token_of_an_earlier_failed_write_is_not_another_login() {
     let mut secret_store = store_holding("first");
-    let mut writes = 0;
-    secret_store.expect_set().times(2).returning(move |_, _| {
-        writes += 1;
-        if writes == 1 {
-            Err(SecretStoreError::unavailable("locked"))
-        } else {
-            Ok(())
-        }
-    });
+    secret_store
+        .expect_set()
+        .times(1)
+        .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
+    secret_store.expect_set().times(1).returning(|_, _| Ok(()));
     let mut state = legacy_state(secret_store);
     let (first, second) = (rotated_to("first"), rotated_to("second"));
     state.cache(&first, Utc::now());
@@ -248,18 +253,7 @@ fn nothing_is_written_when_the_stored_login_cannot_be_checked() {
 
 #[test]
 fn tokens_are_kept_until_a_write_succeeds() {
-    let mut secret_store = MockSecretStore::new();
-    secret_store.expect_get().returning(|_, _| Ok(None));
-    let mut writes = 0;
-    secret_store.expect_set().times(3).returning(move |_, _| {
-        writes += 1;
-        if writes < 3 {
-            Err(SecretStoreError::unavailable("locked"))
-        } else {
-            Ok(())
-        }
-    });
-    let mut state = legacy_state(secret_store);
+    let mut state = legacy_state(store_failing(2, 3));
 
     let first_write = state.persist(&rotated_to("rotated"), Utc::now());
     state.persist_pending();

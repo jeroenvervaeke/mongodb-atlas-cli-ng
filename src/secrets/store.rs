@@ -18,7 +18,9 @@ pub trait SecretStore: Send + Sync {
     ) -> Result<Option<Secret>, SecretStoreError>;
 
     /// Stores `secret` for the profile. It replaces the secret of the same
-    /// kind.
+    /// kind. A [`Secret::ServiceAccount`] also removes the stored
+    /// [`Secret::ServiceAccountToken`], which was acquired with the replaced
+    /// credentials.
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError>;
 
     /// Removes every kind of secret of the profile. A profile without secrets

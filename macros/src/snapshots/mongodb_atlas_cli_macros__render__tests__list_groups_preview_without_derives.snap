@@ -17,7 +17,7 @@ impl ::mongodb_atlas_cli::atlas::Operation for ListGroupsOperation {
         ::mongodb_atlas_cli::atlas::__private::http::Method::GET
     }
     fn path(&self) -> ::std::string::String {
-        "/api/atlas/v2/groups".to_string()
+        ::std::string::String::from("/api/atlas/v2/groups")
     }
     fn query(&self) -> ::std::vec::Vec<(&'static str, ::std::string::String)> {
         self.pagination.query()

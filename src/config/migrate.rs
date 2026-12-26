@@ -131,8 +131,13 @@ mod tests {
         "access_token = 'a'\nrefresh_token = 'b'\nclient_id = 'c'\nclient_secret = 'd'",
         Some("user_account_legacy")
     )]
-    #[case::half_a_pair("public_api_key = 'a'", None)]
     #[case::no_credentials("org_id = 'a'", None)]
+    #[case::only_public_api_key("public_api_key = 'a'", None)]
+    #[case::only_private_api_key("private_api_key = 'a'", None)]
+    #[case::only_access_token("access_token = 'a'", None)]
+    #[case::only_refresh_token("refresh_token = 'a'", None)]
+    #[case::only_client_id("client_id = 'a'", None)]
+    #[case::only_client_secret("client_secret = 'a'", None)]
     #[case::credentials_win_over_a_stored_auth_type(
         "auth_type = 'service_account'\npublic_api_key = 'a'\nprivate_api_key = 'b'",
         Some("api_keys")
