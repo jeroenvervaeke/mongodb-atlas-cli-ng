@@ -1,7 +1,8 @@
 //! What a keyring has to offer to hold secrets. The module is private, so
 //! its items cannot be named outside the crate.
 
-use crate::secrets::{ProfileName, SecretKey, SecretStoreError};
+use crate::profile_name::ProfileName;
+use crate::secrets::{SecretKey, SecretStoreError};
 
 /// Keychain service name shared with the Go Atlas CLI: `atlascli_<profile>`.
 pub struct KeychainService(String);

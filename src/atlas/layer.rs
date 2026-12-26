@@ -56,20 +56,18 @@ impl<S, O, ResBody> Service<O> for OperationService<S>
 where
     O: Operation + Send + 'static,
     S: Service<Request<Full<Bytes>>, Response = Response<ResBody>> + Clone + Send + 'static,
-    S::Error: Into<BoxError>,
+    S::Error: Send,
     S::Future: Send,
     ResBody: Body + Send + 'static,
     ResBody::Error: Into<BoxError>,
     ResBody::Data: Send,
 {
     type Response = O::Response;
-    type Error = OperationError;
-    type Future = Pin<Box<dyn Future<Output = Result<O::Response, OperationError>> + Send>>;
+    type Error = OperationError<S::Error>;
+    type Future = Pin<Box<dyn Future<Output = Result<O::Response, Self::Error>> + Send>>;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner
-            .poll_ready(cx)
-            .map_err(|e| OperationError::Service(e.into()))
+        self.inner.poll_ready(cx).map_err(OperationError::Service)
     }
 
     fn call(&mut self, op: O) -> Self::Future {
@@ -83,7 +81,7 @@ where
             let response = inner
                 .call(request?)
                 .await
-                .map_err(|e| OperationError::Service(e.into()))?;
+                .map_err(OperationError::Service)?;
 
             let status = response.status();
             let body = response
@@ -103,14 +101,16 @@ where
 }
 
 /// The HTTP request of an operation. `Content-Type` is only sent with a body.
-fn http_request<O: Operation>(
+fn http_request<O: Operation, E>(
     base_url: &BaseUrl,
     op: &O,
-) -> Result<Request<Full<Bytes>>, OperationError> {
+) -> Result<Request<Full<Bytes>>, OperationError<E>> {
     let version = op.version();
     let body = op.request_body().map_err(OperationError::SerializeBody)?;
 
-    let mut url = base_url.endpoint(&op.path());
+    let mut url = base_url
+        .endpoint(&op.path())
+        .map_err(OperationError::InvalidPath)?;
     let query = op.query();
     if !query.is_empty() {
         url.query_pairs_mut().extend_pairs(query);
@@ -135,7 +135,7 @@ fn http_request<O: Operation>(
 
 /// The error of a response that is not a success. Atlas describes its errors
 /// in a JSON body; a proxy in between may answer with anything.
-fn status_error(status: StatusCode, body: &[u8]) -> OperationError {
+fn status_error<E>(status: StatusCode, body: &[u8]) -> OperationError<E> {
     match serde_json::from_slice::<AtlasApiError>(body) {
         Ok(error) => OperationError::Atlas { status, error },
         Err(_) => OperationError::UnexpectedStatus {

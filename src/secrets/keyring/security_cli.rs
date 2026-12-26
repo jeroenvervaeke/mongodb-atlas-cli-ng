@@ -113,7 +113,7 @@ mod tests {
     use std::process::ExitStatus;
 
     use super::*;
-    use crate::secrets::ProfileName;
+    use crate::profile_name::ProfileName;
 
     fn service(profile: &str) -> KeychainService {
         KeychainService::for_profile(&ProfileName::new(profile).unwrap())

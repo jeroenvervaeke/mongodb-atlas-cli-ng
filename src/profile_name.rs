@@ -24,7 +24,7 @@ pub struct ProfileName(String);
 pub struct InvalidProfileName(String);
 
 /// The top-level property of the config file that is not a profile.
-const CONFIG_VERSION_PROPERTY: &str = "version";
+pub(crate) const CONFIG_VERSION_PROPERTY: &str = "version";
 
 impl ProfileName {
     pub fn new(name: impl Into<String>) -> Result<Self, InvalidProfileName> {

@@ -15,6 +15,8 @@ pub const GZIPPED_CLUSTER: &[u8] = &[
 pub struct Answer {
     pub status: StatusCode,
     pub content_encoding: &'static str,
+    /// The challenge of a 401, if any.
+    pub www_authenticate: Option<&'static str>,
     pub body: &'static [u8],
 }
 
@@ -23,14 +25,19 @@ impl Answer {
         Self {
             status,
             content_encoding: "identity",
+            www_authenticate: None,
             body: body.as_bytes(),
         }
     }
 
     /// The answer as an HTTP/1.1 response that closes the connection.
     pub fn into_response(self) -> Vec<u8> {
+        let challenge = self
+            .www_authenticate
+            .map(|challenge| format!("www-authenticate: {challenge}\r\n"))
+            .unwrap_or_default();
         let mut response = format!(
-            "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-encoding: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 {}\r\ncontent-type: application/json\r\ncontent-encoding: {}\r\n{challenge}content-length: {}\r\nconnection: close\r\n\r\n",
             self.status,
             self.content_encoding,
             self.body.len()

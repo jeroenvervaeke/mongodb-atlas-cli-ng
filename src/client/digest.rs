@@ -232,22 +232,26 @@ mod tests {
         assert!(matches!(result, Err(DigestError::InvalidChallengeText(_))));
     }
 
+    const PUBLIC_KEY: &str = "my-public-key";
+    const PRIVATE_KEY: &str = "my-private-key";
+
+    fn keys() -> ApiKeys {
+        ApiKeys::new(PUBLIC_KEY.parse().unwrap(), PRIVATE_KEY.parse().unwrap())
+    }
+
     #[test]
     fn the_authorization_header_answers_the_challenge_with_the_api_keys() {
         let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();
-        let keys = ApiKeys::new(
-            "my-public-key".parse().unwrap(),
-            "my-private-key".parse().unwrap(),
-        );
+        let keys = keys();
 
         let header =
             compute_authorization_header(&mut challenge, &keys, &Method::POST, "/api/v2/test")
                 .unwrap();
 
         let header = header.to_str().unwrap();
-        assert!(!header.contains("my-private-key"));
+        assert!(!header.contains(PRIVATE_KEY));
         let answer = digest_auth::AuthorizationHeader::parse(header).unwrap();
-        assert_eq!(answer.username, "my-public-key");
+        assert_eq!(answer.username, PUBLIC_KEY);
         assert_eq!(answer.realm, "test@example.org");
         assert_eq!(answer.nonce, "abc123");
         assert_eq!(answer.uri, "/api/v2/test");
@@ -258,8 +262,8 @@ mod tests {
     /// the code under test, with the client nonce `answer` was made with.
     fn expected_response(answer: &digest_auth::AuthorizationHeader) -> String {
         let mut context = AuthContext::new_with_method(
-            "my-public-key",
-            "my-private-key",
+            PUBLIC_KEY,
+            PRIVATE_KEY,
             "/api/v2/test",
             None::<&[u8]>,
             HttpMethod::POST,
@@ -276,10 +280,7 @@ mod tests {
     #[test]
     fn the_authorization_header_is_sensitive() {
         let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();
-        let keys = ApiKeys::new(
-            "my-public-key".parse().unwrap(),
-            "my-private-key".parse().unwrap(),
-        );
+        let keys = keys();
 
         let header =
             compute_authorization_header(&mut challenge, &keys, &Method::GET, "/api/v2/test")

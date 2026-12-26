@@ -10,7 +10,6 @@ mod key;
 #[cfg(not(target_os = "wasi"))]
 pub mod keyring;
 pub mod legacy;
-mod profile_name;
 mod secret;
 mod store;
 mod unix_timestamp;
@@ -21,7 +20,6 @@ pub use credentials::{
 };
 pub use error::SecretStoreError;
 pub(crate) use key::SecretKey;
-pub use profile_name::{InvalidProfileName, ProfileName};
 pub use secret::{ApiKeys, CachedAccessToken, Secret, SecretKind, ServiceAccount, UserAccount};
 #[cfg(test)]
 pub use store::MockSecretStore;

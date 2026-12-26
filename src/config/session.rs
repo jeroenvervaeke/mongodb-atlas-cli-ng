@@ -13,7 +13,7 @@ use super::property::{absent_if_empty, absent_if_unreadable};
 use crate::{
     https_url::HttpsUrl,
     path::{GetCLICfgFilePathError, config_file},
-    secrets::ProfileName,
+    profile_name::ProfileName,
     toml_file::{self, ReadTomlFileError, UpdateTomlFileError, WriteTomlFileError, set_or_remove},
 };
 

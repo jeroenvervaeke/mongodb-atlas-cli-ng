@@ -1,5 +1,3 @@
-use std::fmt;
-
 use bytes::Bytes;
 use http::{HeaderValue, Request, Response, header::USER_AGENT};
 use http_body::Body;
@@ -11,7 +9,8 @@ use super::layer::OperationLayer;
 use super::{Operation, OperationError};
 use crate::client::{AuthError, AuthenticationLayer};
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
-use crate::secrets::{self, ProfileName, SecretStore};
+use crate::profile_name::ProfileName;
+use crate::secrets::{self, SecretStore};
 use crate::transport::{HttpClient, http_client};
 
 /// Why an [`AtlasClient`] could not be built.
@@ -101,16 +100,21 @@ impl<S> AtlasClient<S> {
     }
 
     /// Execute an [`Operation`] and return its response.
-    pub async fn execute<O, ResBody>(&self, op: O) -> Result<O::Response, OperationError>
+    ///
+    /// A failure of the authentication layer or of the service below it is
+    /// an [`OperationError::Service`] that holds the [`AuthError`].
+    pub async fn execute<O, ResBody>(
+        &self,
+        op: O,
+    ) -> Result<O::Response, OperationError<AuthError<S::Error>>>
     where
         O: Operation + Send + 'static,
         S: Service<Request<Full<Bytes>>, Response = Response<ResBody>> + Clone + Send + 'static,
         S::Future: Send,
         S::Error: Send,
-        AuthError<S::Error>: Into<BoxError>,
         ResBody: Body + Send + 'static,
         ResBody::Data: Send,
-        ResBody::Error: Into<BoxError> + Send + fmt::Debug,
+        ResBody::Error: Into<BoxError> + Send,
     {
         let svc = ServiceBuilder::new()
             .layer(OperationLayer::new(self.config.base_url()))
@@ -237,5 +241,24 @@ mod tests {
             .collect();
         let expected = concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"));
         assert_eq!(user_agents, [expected, expected]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_login_can_be_told_from_the_error() {
+        let config = AtlasCLIConfig::default();
+        let account = ServiceAccount::new("id".parse().unwrap(), "secret".parse().unwrap());
+        let refused = response(StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#);
+        let client = AtlasClient::with_service(
+            config.clone(),
+            AuthenticationLayer::service_account(account, &config.base_url(), None),
+            MockHttpService::new(vec![refused]),
+        );
+
+        let error = client.execute(GetText).await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            OperationError::Service(AuthError::TokenAcquisitionFailed(_))
+        ));
     }
 }

@@ -24,6 +24,11 @@ pub struct BaseUrl {
 )]
 pub struct InvalidBaseUrl(String);
 
+/// A path that [`BaseUrl::endpoint`] refused.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("invalid path {0:?}: must not have a `.` or `..` segment or a `\\`")]
+pub struct InvalidEndpointPath(String);
+
 impl BaseUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidBaseUrl> {
         let raw = url.into();
@@ -49,15 +54,28 @@ impl BaseUrl {
 
     /// The endpoint at `path` under this base URL.
     ///
-    /// `path` is only ever a path: it cannot change the host, a missing
-    /// leading `/` is added, and a `?` or `#` in it is percent-encoded
-    /// instead of starting a query or fragment.
-    pub fn endpoint(&self, path: &str) -> Url {
+    /// `path` is only ever a path under the base URL: it cannot change the
+    /// host, a missing leading `/` is added, and a `?` or `#` in it is
+    /// percent-encoded instead of starting a query or fragment. A path with a
+    /// `.` or `..` segment or a `\` is refused: the `url` crate resolves
+    /// those, which would move the endpoint out from under the base URL.
+    pub fn endpoint(&self, path: &str) -> Result<Url, InvalidEndpointPath> {
         let mut endpoint = self.parsed.clone();
         let base_path = endpoint.path().trim_end_matches('/');
-        let path = path.trim_start_matches('/');
-        endpoint.set_path(&format!("{base_path}/{path}"));
-        endpoint
+        let joined = format!("{base_path}/{}", path.trim_start_matches('/'));
+        endpoint.set_path(&joined);
+
+        // The `url` crate reads a `\` as a `/`. Resolving a dot segment drops
+        // segments, or at the end of the path leaves an empty one behind.
+        let segments = endpoint.path_segments().map_or(0, Iterator::count);
+        let is_unchanged = !path.contains('\\')
+            && segments == joined.split('/').skip(1).count()
+            && endpoint.path().ends_with('/') == joined.ends_with('/');
+        if is_unchanged {
+            Ok(endpoint)
+        } else {
+            Err(InvalidEndpointPath(path.to_string()))
+        }
     }
 }
 
@@ -117,7 +135,7 @@ mod tests {
     fn endpoint_is_the_path_under_the_base_url(#[case] base_url: &str, #[case] expected: &str) {
         let endpoint = BaseUrl::new(base_url).unwrap().endpoint("/api/oauth/token");
 
-        assert_eq!(endpoint.as_str(), expected);
+        assert_eq!(endpoint.unwrap().as_str(), expected);
     }
 
     #[rstest]
@@ -134,7 +152,34 @@ mod tests {
             .unwrap()
             .endpoint(path);
 
-        assert_eq!(endpoint.as_str(), expected);
+        assert_eq!(endpoint.unwrap().as_str(), expected);
+    }
+
+    #[rstest]
+    #[case("/a/../../x")]
+    #[case("/a/%2e%2e/%2e%2e/x")]
+    #[case("/a\\..\\..\\x")]
+    #[case("/a/..")]
+    #[case("/a/./b")]
+    #[case("/a/.")]
+    #[case("/a\\b")]
+    #[case("/..")]
+    #[case("/.")]
+    fn endpoint_refuses_a_path_that_would_not_stay_as_it_is_written(
+        #[case] path: &str,
+        #[values("https://example.com", "https://example.com/ops")] base_url: &str,
+    ) {
+        let endpoint = BaseUrl::new(base_url).unwrap().endpoint(path);
+
+        assert_eq!(endpoint, Err(InvalidEndpointPath(path.to_string())));
+    }
+
+    #[test]
+    fn deserializing_goes_through_new() {
+        let base_url: BaseUrl = serde_json::from_str(r#""https://example.com/""#).unwrap();
+
+        assert_eq!(base_url.as_str(), "https://example.com");
+        assert!(serde_json::from_str::<BaseUrl>(r#""ftp://x""#).is_err());
     }
 
     #[rstest]

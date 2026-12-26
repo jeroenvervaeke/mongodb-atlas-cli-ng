@@ -1,9 +1,12 @@
-use super::{ProfileName, Secret, SecretKind, SecretStoreError};
+use super::{Secret, SecretKind, SecretStoreError};
+use crate::profile_name::ProfileName;
 
 /// Trait for reading and writing authentication secrets.
 ///
-/// The `Send + Sync` supertraits are required because the authentication
-/// middleware shares the secret store between the tasks of its requests.
+/// `Send` is required because the authentication middleware keeps the
+/// secret store behind a mutex that the tasks of its requests share.
+/// Nothing in this crate needs `Sync`: it lets a caller share a store
+/// between threads.
 #[cfg_attr(test, mockall::automock)]
 pub trait SecretStore: Send + Sync {
     /// The secret of `kind` that is stored for the profile. `None` when the

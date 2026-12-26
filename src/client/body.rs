@@ -1,21 +1,15 @@
 //! Reading the body of a response the middleware handles itself.
 
-use std::fmt;
-
 use bytes::Bytes;
 use http_body::Body;
 use http_body_util::BodyExt;
+use tower::BoxError;
 
-/// The whole body. Its error is only known to be `Debug`, so it is returned
-/// as text.
-pub(super) async fn read<B>(body: B) -> Result<Bytes, String>
+/// The whole body.
+pub(super) async fn read<B>(body: B) -> Result<Bytes, BoxError>
 where
     B: Body,
-    B::Error: fmt::Debug,
+    B::Error: Into<BoxError>,
 {
-    Ok(body
-        .collect()
-        .await
-        .map_err(|e| format!("{e:?}"))?
-        .to_bytes())
+    Ok(body.collect().await.map_err(Into::into)?.to_bytes())
 }

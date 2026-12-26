@@ -39,8 +39,8 @@
 //!
 //! When an OAuth2 token needs refreshing, the middleware POSTs to the token
 //! endpoint through the inner service. Token acquisition therefore shares the
-//! transport (TLS, proxies, connection pool) of regular API requests, and no
-//! external token acquirer is needed.
+//! transport (TLS, proxies, connection pool) of regular API requests, and the
+//! layer needs no HTTP client of its own.
 //!
 //! # Shared State
 //!
@@ -53,6 +53,8 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 use tower::Layer;
+use tracing::debug;
+use url::Url;
 
 use crate::base_url::BaseUrl;
 use crate::config::{UserAccountSession, UserAccountSessionStore};
@@ -78,6 +80,13 @@ pub use service::Authentication;
 const USER_ACCOUNT_LEGACY_TOKEN_PATH: &str = "/api/private/unauth/account/device/token";
 /// The endpoint that issues `ServiceAccount` tokens.
 const SERVICE_ACCOUNT_TOKEN_PATH: &str = "/api/oauth/token";
+
+/// The token endpoint at one of the two paths above.
+fn token_endpoint(base_url: &BaseUrl, path: &'static str) -> Url {
+    base_url
+        .endpoint(path)
+        .expect("the literal has no dot segment or backslash")
+}
 
 /// A Tower [`Layer`] that adds authentication to HTTP requests.
 ///
@@ -124,8 +133,12 @@ impl AuthenticationLayer {
     /// * `account` - The tokens from the secret store.
     /// * `session` - What the profile records about the tokens. Without a
     ///   token expiry the access token is used until the server rejects it.
-    /// * `issuer` - The Authorization Server that issued the tokens. Its
-    ///   metadata is discovered when `session` has no fresh copy of it.
+    /// * `default_issuer` - The Authorization Server of a login that
+    ///   `session` does not bind to an issuer (see
+    ///   [`AtlasCLIConfig::auth_server_issuer`](crate::config::AtlasCLIConfig::auth_server_issuer)).
+    ///   Tokens are refreshed where they were issued, so the issuer of
+    ///   `session` wins. Its metadata is discovered when `session` has no
+    ///   fresh copy of it.
     /// * `client_id` - The OAuth2 client the tokens were issued to (see
     ///   [`AtlasCLIConfig::auth_code_client_id`](crate::config::AtlasCLIConfig::auth_code_client_id)).
     /// * `persistence` - Where refreshed tokens are kept for the next CLI
@@ -134,11 +147,17 @@ impl AuthenticationLayer {
     pub fn user_account(
         account: UserAccount,
         session: UserAccountSession,
-        issuer: HttpsUrl,
+        default_issuer: HttpsUrl,
         client_id: ClientId,
         persistence: TokenPersistence,
         session_store: Box<dyn UserAccountSessionStore>,
     ) -> Self {
+        let issuer = session.auth_server_issuer.unwrap_or(default_issuer);
+        debug!(
+            issuer = %issuer,
+            token_expiry = ?session.token_expiry,
+            "user account tokens are refreshed at their issuer"
+        );
         let cached_token = CachedToken {
             access_token: account.access_token,
             expires_at: session.token_expiry,
@@ -189,7 +208,7 @@ impl AuthenticationLayer {
                     client_id,
                     persistence,
                 },
-                token_endpoint: base_url.endpoint(USER_ACCOUNT_LEGACY_TOKEN_PATH),
+                token_endpoint: token_endpoint(base_url, USER_ACCOUNT_LEGACY_TOKEN_PATH),
             },
         )
     }
@@ -218,7 +237,7 @@ impl AuthenticationLayer {
             BearerKind::ServiceAccount {
                 client_id: account.client_id,
                 client_secret: account.client_secret,
-                token_endpoint: base_url.endpoint(SERVICE_ACCOUNT_TOKEN_PATH),
+                token_endpoint: token_endpoint(base_url, SERVICE_ACCOUNT_TOKEN_PATH),
                 persistence,
             },
         )

@@ -178,10 +178,20 @@ fn replace(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
 /// Next to the target, so the rename stays on one file system.
 ///
 /// One name per target is enough: the lock of [`update_locked`] keeps a
-/// second writer out, and a WASI component, which has no lock, runs on one
-/// thread.
+/// second writer out.
+#[cfg(not(target_os = "wasi"))]
 fn temp_path(target: &Path) -> PathBuf {
     target.with_added_extension("tmp")
+}
+
+/// Next to the target, so the rename stays on one file system.
+///
+/// WASI has no lock, so there the name is random: a second component that
+/// writes the same file must not truncate the temp file of this one.
+#[cfg(target_os = "wasi")]
+fn temp_path(target: &Path) -> PathBuf {
+    let random = wasip3::random::random::get_random_u64();
+    target.with_added_extension(format!("{random:016x}.tmp"))
 }
 
 fn write_temp_file(temp_path: &Path, target: &Path, content: &str) -> io::Result<()> {
@@ -348,6 +358,13 @@ mod tests {
         let dir = TempDir::new().unwrap();
 
         assert_eq!(read(&dir.path().join("config.toml")).unwrap(), None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_a_read_error() {
+        let dir = TempDir::new().unwrap();
+
+        assert!(matches!(read(dir.path()), Err(ReadTomlFileError::Read(..))));
     }
 
     #[test]

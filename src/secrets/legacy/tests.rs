@@ -121,6 +121,41 @@ fn delete_without_a_config_file_does_nothing() {
 }
 
 #[test]
+fn a_config_file_that_cannot_be_read_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let result = LegacySecretStore::new(dir.path().to_path_buf())
+        .get(&profile_name("default"), SecretKind::ApiKeys);
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::KeyStoreUnavailable { .. })
+    ));
+}
+
+#[test]
+fn has_no_secret_when_the_profile_is_not_a_table() {
+    let file = file_with("default = 'cloud'\n");
+
+    let secret = LegacySecretStore::new(file.path().to_path_buf())
+        .get(&profile_name("default"), SecretKind::ApiKeys);
+
+    assert_eq!(secret.unwrap(), None);
+}
+
+#[test]
+fn delete_of_a_profile_that_is_not_a_table_leaves_the_file_as_it_is() {
+    let original = "default = 'cloud'\n";
+    let file = file_with(original);
+
+    LegacySecretStore::new(file.path().to_path_buf())
+        .delete(&profile_name("default"))
+        .unwrap();
+
+    assert_eq!(original, content(&file));
+}
+
+#[test]
 fn delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
     let original = "[other]\npublic_api_key = 'public'\n";
     let file = file_with(original);

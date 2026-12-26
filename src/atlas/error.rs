@@ -6,6 +6,8 @@ use http::StatusCode;
 use serde::Deserialize;
 use tower::BoxError;
 
+use crate::base_url::InvalidEndpointPath;
+
 /// Error body returned by the Atlas Admin API on non-2xx responses.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,8 +36,13 @@ impl fmt::Display for AtlasApiError {
 }
 
 /// Why [`AtlasClient::execute`](super::client::AtlasClient::execute) failed.
+///
+/// `E` is the error of the service the operation is sent through. For an
+/// [`AtlasClient`](super::client::AtlasClient) that is the
+/// [`AuthError`](crate::client::AuthError) of the authentication layer, so a
+/// rejected login can be told from a broken connection by matching on it.
 #[derive(thiserror::Error, Debug)]
-pub enum OperationError {
+pub enum OperationError<E> {
     #[error("atlas API error (HTTP {status}): {error}")]
     Atlas {
         status: StatusCode,
@@ -46,7 +53,7 @@ pub enum OperationError {
     UnexpectedStatus { status: StatusCode, body: String },
 
     #[error("service error: {0}")]
-    Service(BoxError),
+    Service(E),
 
     #[error("failed to collect response body: {0}")]
     Body(BoxError),
@@ -56,6 +63,9 @@ pub enum OperationError {
 
     #[error("request body serialization failed: {0}")]
     SerializeBody(serde_json::Error),
+
+    #[error("invalid path of the operation: {0}")]
+    InvalidPath(InvalidEndpointPath),
 
     #[error("failed to build HTTP request: {0}")]
     BuildRequest(http::Error),

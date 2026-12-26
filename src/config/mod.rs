@@ -39,9 +39,14 @@ pub use session::{
 /// Authorization Server. It is the same in every environment.
 const AUTH_CODE_CLIENT_ID: &str = "https://mongodb.com/products/tools/atlas-cli";
 
-/// The settings of one profile: the global properties of the config file,
-/// the properties of the profile and the environment variables, each
-/// winning over the one before it.
+/// The device-flow client of the Atlas CLI in commercial Atlas.
+const CLOUD_CLIENT_ID: &str = "0oabtxactgS3gHIR0297";
+/// The device-flow client of the Atlas CLI in Atlas for Government.
+const CLOUD_GOV_CLIENT_ID: &str = "0oabtyfelbTBdoucy297";
+
+/// The settings of one profile: the properties of the profile, the global
+/// properties of the config file and the environment variables, each winning
+/// over the one before it, as in the Go Atlas CLI.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 pub struct AtlasCLIConfig {
     /// The image to use for local deployments
@@ -177,12 +182,18 @@ impl AtlasCLIConfig {
 
     /// Returns the OAuth2 client ID for device-flow authentication.
     ///
-    /// Priority:
-    /// 1. `client_id` from the config (dev/staging environments)
-    /// 2. Hardcoded per-service default (production Cloud / CloudGov)
+    /// Priority (matching the Go CLI):
+    /// 1. `client_id` from the config
+    /// 2. The client of the environment `ops_manager_url` points at, when it
+    ///    is one of the known MongoDB environments
+    /// 3. Hardcoded per-service default (production Cloud / CloudGov)
     pub fn cli_client_id(&self) -> ClientId {
         self.client_id
             .clone()
+            .or_else(|| {
+                let base_url = self.ops_manager_url.as_ref()?;
+                device_flow_client_id_of(base_url)
+            })
             .unwrap_or_else(|| self.service.unwrap_or_default().cli_client_id())
     }
 
@@ -212,6 +223,23 @@ impl AtlasCLIConfig {
     }
 }
 
+/// The device-flow client that is registered for a MongoDB environment, by
+/// its base URL. The same table as the Go Atlas CLI has.
+fn device_flow_client_id_of(base_url: &BaseUrl) -> Option<ClientId> {
+    let client_id = match base_url.as_str() {
+        "https://localhost:8080"
+        | "http://cloud-local.mmscloudteam.com"
+        | "https://cloud-dev.mongodb.com"
+        | "https://cloud-qa.mongodb.com" => "0oadn4hoajpzxeSEy357",
+        "https://cloud-internal.mongodb.com" => "0oayl6fukpaL0ilPP297",
+        "https://cloud-dev.mongodbgov.com" => "0oafm2iv10KRawp5U357",
+        "https://cloud-stage.mongodb.com" | "https://cloud.mongodb.com" => CLOUD_CLIENT_ID,
+        "https://cloud.mongodbgov.com" => CLOUD_GOV_CLIENT_ID,
+        _ => return None,
+    };
+    Some(ClientId::new(client_id).expect("the literal is not empty"))
+}
+
 impl Service {
     /// The default base URL for this service environment.
     pub fn default_base_url(&self) -> BaseUrl {
@@ -228,8 +256,8 @@ impl Service {
     /// provider specifically for the Atlas CLI. It is not a secret.
     pub fn cli_client_id(&self) -> ClientId {
         let client_id = match self {
-            Service::Cloud => "0oabtxactgS3gHIR0297",
-            Service::CloudGov => "0oabtyfelbTBdoucy297",
+            Service::Cloud => CLOUD_CLIENT_ID,
+            Service::CloudGov => CLOUD_GOV_CLIENT_ID,
         };
         ClientId::new(client_id).expect("the literal is not empty")
     }
@@ -367,6 +395,40 @@ mod tests {
         };
 
         assert_eq!(config.base_url().as_str(), expected);
+    }
+
+    #[rstest]
+    #[case("https://localhost:8080", "0oadn4hoajpzxeSEy357")]
+    #[case("http://cloud-local.mmscloudteam.com", "0oadn4hoajpzxeSEy357")]
+    #[case("https://cloud-dev.mongodb.com/", "0oadn4hoajpzxeSEy357")]
+    #[case("https://cloud-qa.mongodb.com", "0oadn4hoajpzxeSEy357")]
+    #[case("https://cloud-internal.mongodb.com", "0oayl6fukpaL0ilPP297")]
+    #[case("https://cloud-dev.mongodbgov.com", "0oafm2iv10KRawp5U357")]
+    #[case("https://cloud-stage.mongodb.com", "0oabtxactgS3gHIR0297")]
+    #[case("https://cloud.mongodb.com", "0oabtxactgS3gHIR0297")]
+    #[case("https://cloud.mongodbgov.com", "0oabtyfelbTBdoucy297")]
+    #[case("https://ops.example.com", "0oabtxactgS3gHIR0297")]
+    fn cli_client_id_follows_the_environment_of_the_ops_manager_url(
+        #[case] ops_manager_url: &str,
+        #[case] expected: &str,
+    ) {
+        let config = AtlasCLIConfig {
+            ops_manager_url: Some(BaseUrl::new(ops_manager_url).unwrap()),
+            ..Default::default()
+        };
+
+        assert_eq!(config.cli_client_id().as_str(), expected);
+    }
+
+    #[test]
+    fn cli_client_id_prefers_the_configured_client_id_over_the_ops_manager_url() {
+        let config = AtlasCLIConfig {
+            client_id: Some("custom-client".parse().unwrap()),
+            ops_manager_url: Some(BaseUrl::new("https://cloud-dev.mongodb.com").unwrap()),
+            ..Default::default()
+        };
+
+        assert_eq!(config.cli_client_id().as_str(), "custom-client");
     }
 
     #[rstest]

@@ -4,7 +4,8 @@ use tracing::debug;
 
 use super::{AuthenticationLayer, TokenPersistence};
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSessionStore};
-use crate::secrets::{ProfileName, Secret, SecretStore, SecretStoreError};
+use crate::profile_name::ProfileName;
+use crate::secrets::{Secret, SecretStore, SecretStoreError};
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`]
 /// from an [`AtlasCLIConfig`].
@@ -74,7 +75,8 @@ impl AuthenticationLayer {
     /// use mongodb_atlas_cli::{
     ///     client::AuthenticationLayer,
     ///     config,
-    ///     secrets::{ProfileName, get_secret_store},
+    ///     profile_name::ProfileName,
+    ///     secrets::get_secret_store,
     /// };
     ///
     /// let profile = ProfileName::default();
@@ -108,28 +110,14 @@ impl AuthenticationLayer {
         };
 
         match (auth_type, secret) {
-            (AuthType::UserAccount, Secret::UserAccount(account)) => {
-                // Tokens are refreshed where they were issued. Only a login
-                // that is not bound to an issuer follows the config.
-                let session = config.user_account_session.clone();
-                let issuer = session
-                    .auth_server_issuer
-                    .clone()
-                    .unwrap_or_else(|| config.auth_server_issuer());
-                debug!(
-                    issuer = %issuer,
-                    token_expiry = ?session.token_expiry,
-                    "loaded UserAccount credentials from secret store"
-                );
-                Ok(Self::user_account(
-                    account,
-                    session,
-                    issuer,
-                    config.auth_code_client_id(),
-                    persistence,
-                    session_store,
-                ))
-            }
+            (AuthType::UserAccount, Secret::UserAccount(account)) => Ok(Self::user_account(
+                account,
+                config.user_account_session.clone(),
+                config.auth_server_issuer(),
+                config.auth_code_client_id(),
+                persistence,
+                session_store,
+            )),
             (AuthType::UserAccountLegacy, Secret::UserAccount(account)) => {
                 debug!(
                     base_url = %base_url,
@@ -190,12 +178,12 @@ mod tests {
 
     fn from_config(
         config: &AtlasCLIConfig,
-        secret: Option<Secret>,
+        store: MockSecretStore,
     ) -> Result<AuthenticationLayer, FromConfigError> {
         AuthenticationLayer::from_config(
             config,
             &ProfileName::default(),
-            Box::new(store_with(secret)),
+            Box::new(store),
             Box::new(MockUserAccountSessionStore::new()),
         )
     }
@@ -222,7 +210,7 @@ mod tests {
     /// The requests a layer built by `from_config` makes when its first
     /// request is answered with a 401 and its second with a 404.
     async fn requests(config: &AtlasCLIConfig, secret: Secret) -> Vec<CapturedRequest> {
-        let layer = from_config(config, Some(secret)).unwrap();
+        let layer = from_config(config, store_with(Some(secret))).unwrap();
         let mock_svc = MockHttpService::new(vec![
             unauthorized_response(),
             response(http::StatusCode::NOT_FOUND, ""),
@@ -292,7 +280,7 @@ mod tests {
         #[case] secret: Option<Secret>,
         #[case] is_expected: fn(&FromConfigError) -> bool,
     ) {
-        let Err(error) = from_config(&config, secret) else {
+        let Err(error) = from_config(&config, store_with(secret)) else {
             panic!("expected an error");
         };
 
@@ -308,12 +296,7 @@ mod tests {
             })
         });
 
-        let result = AuthenticationLayer::from_config(
-            &config_with(AuthType::ApiKeys),
-            &ProfileName::default(),
-            Box::new(store),
-            Box::new(MockUserAccountSessionStore::new()),
-        );
+        let result = from_config(&config_with(AuthType::ApiKeys), store);
 
         assert!(matches!(result, Err(FromConfigError::SecretStoreError(_))));
     }
@@ -327,12 +310,7 @@ mod tests {
             .times(1)
             .returning(|_, _| Ok(Some(service_account())));
 
-        let layer = AuthenticationLayer::from_config(
-            &config_with(AuthType::ServiceAccount),
-            &ProfileName::default(),
-            Box::new(store),
-            Box::new(MockUserAccountSessionStore::new()),
-        );
+        let layer = from_config(&config_with(AuthType::ServiceAccount), store);
 
         assert!(layer.is_ok());
     }

@@ -1,6 +1,5 @@
 //! The Tower service that authenticates each request.
 
-use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -10,7 +9,7 @@ use bytes::Bytes;
 use http::{Request, Response};
 use http_body::Body;
 use tokio::sync::Mutex;
-use tower::Service;
+use tower::{BoxError, Service};
 
 use super::bearer_state::BearerState;
 use super::{bearer, digest};
@@ -53,7 +52,7 @@ where
     ResBody: Body + Send + 'static,
     ResBody::Data: Send,
     // Debug: a body that cannot be read is reported with its error.
-    ResBody::Error: Send + fmt::Debug,
+    ResBody::Error: Into<BoxError> + Send,
 {
     type Response = Response<ResBody>;
     type Error = AuthError<S::Error>;

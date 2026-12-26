@@ -35,7 +35,8 @@ use mongodb_atlas_cli::{
     atlas::{ResponseType, Version},
     client::AuthenticationLayer,
     config,
-    secrets::{ProfileName, get_secret_store},
+    profile_name::ProfileName,
+    secrets::get_secret_store,
 };
 
 #[tokio::main]
@@ -78,8 +79,8 @@ async fn main() {
         std::process::exit(1);
     });
 
-    // No token acquirer needed — the middleware handles OAuth token refresh
-    // internally by using the inner Tower service.
+    // The layer needs no HTTP client of its own: it refreshes OAuth tokens
+    // through the inner Tower service it is put on top of.
     let auth_layer = AuthenticationLayer::from_config(&cfg, profile, secret_store, session_store)
         .unwrap_or_else(|e| {
             eprintln!("Failed to create auth layer: {e}");
@@ -115,7 +116,10 @@ async fn main() {
     //
     // The URI is built from the config's base URL so that dev/staging
     // environments are supported automatically.
-    let uri = cfg.base_url().endpoint("/api/atlas/v2/groups");
+    let uri = cfg
+        .base_url()
+        .endpoint("/api/atlas/v2/groups")
+        .expect("the literal has no dot segment");
     println!("\nRequesting: {uri}");
 
     let version = Version::date(2024, 8, 5).expect("a calendar date");

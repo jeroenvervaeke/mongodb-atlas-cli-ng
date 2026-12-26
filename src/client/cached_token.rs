@@ -11,18 +11,18 @@ const TOKEN_EXPIRY_BUFFER: TimeDelta = TimeDelta::seconds(30);
 
 /// An access token with the moment it expires, if that is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CachedToken {
+pub(crate) struct CachedToken {
     /// Sent as the `Authorization: Bearer` header.
-    pub access_token: AccessToken,
+    pub(crate) access_token: AccessToken,
 
     /// When the token expires. `None` means the expiry is not known: the
     /// token is used until the server rejects it.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub(crate) expires_at: Option<DateTime<Utc>>,
 }
 
 impl CachedToken {
     /// A token whose expiry is not known.
-    pub fn new(access_token: AccessToken) -> Self {
+    pub(crate) fn new(access_token: AccessToken) -> Self {
         CachedToken {
             access_token,
             expires_at: None,
@@ -30,7 +30,7 @@ impl CachedToken {
     }
 
     /// The token of a response that was received at `now`.
-    pub fn from_response(response: &OAuthTokenResponse, now: DateTime<Utc>) -> Self {
+    pub(crate) fn from_response(response: &OAuthTokenResponse, now: DateTime<Utc>) -> Self {
         CachedToken {
             access_token: response.access_token.clone(),
             expires_at: response.expiry(now),
@@ -41,7 +41,7 @@ impl CachedToken {
     ///
     /// That is from `TOKEN_EXPIRY_BUFFER` (30 seconds) before its expiry. A token
     /// without a known expiry is never expired.
-    pub fn is_expired(&self, now: DateTime<Utc>) -> bool {
+    pub(crate) fn is_expired(&self, now: DateTime<Utc>) -> bool {
         // A `now` too late to add the buffer to is later than any expiry.
         let use_until = now
             .checked_add_signed(TOKEN_EXPIRY_BUFFER)
@@ -53,7 +53,7 @@ impl CachedToken {
     ///
     /// `None` when its expiry is before the Unix epoch, which a secret store
     /// cannot hold: that token expired long ago, so there is nothing to keep.
-    pub fn to_stored(&self) -> Option<CachedAccessToken> {
+    pub(crate) fn to_stored(&self) -> Option<CachedAccessToken> {
         let expires_at = self
             .expires_at
             .map(UnixTimestamp::try_from)

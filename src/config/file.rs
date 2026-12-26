@@ -12,10 +12,9 @@ use super::{
     migrate,
     version::{ConfigVersion, InvalidConfigVersion},
 };
-use crate::secrets::ProfileName;
+use crate::profile_name::{CONFIG_VERSION_PROPERTY, ProfileName};
 use crate::toml_file::{self, ReadTomlFileError};
 
-const VERSION: &str = "version";
 const GLOBAL_ORIGIN: &str = "global";
 
 /// A parsed config file and the version it was written in.
@@ -63,18 +62,20 @@ impl ConfigFile {
     }
 
     pub(super) fn from_root(root: Table) -> Result<Self, InvalidConfigVersion> {
-        let version = ConfigVersion::from_property(root.get(VERSION))?;
+        let version = ConfigVersion::from_property(root.get(CONFIG_VERSION_PROPERTY))?;
         Ok(Self { version, root })
     }
 
     /// The properties that apply to every profile: everything at the top
     /// level that is not a profile. The profiles are left out here, so their
-    /// credentials are not copied along.
+    /// credentials are not copied along. An empty text is left out too: for
+    /// the Go Atlas CLI such a global property is not set, so it must not
+    /// hide the property of a profile.
     pub(super) fn global(&self) -> Properties {
         let global = self
             .root
             .iter()
-            .filter(|(_, value)| !value.is_table())
+            .filter(|(_, value)| !value.is_table() && value.as_str() != Some(""))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         Properties::new(GLOBAL_ORIGIN, global)
@@ -138,7 +139,9 @@ impl Source for Properties {
                     toml::Value::Integer(i) => ValueKind::I64(*i),
                     toml::Value::Float(f) => ValueKind::Float(*f),
                     toml::Value::Boolean(b) => ValueKind::Boolean(*b),
-                    // Unsupported by the CLI
+                    // Not a property the CLI has. It is left out and not an error:
+                    // the Go Atlas CLI leaves an empty table where it moved a secret
+                    // to the keyring, under a key that is also a property (`client_id`).
                     toml::Value::Array(_) | toml::Value::Datetime(_) | toml::Value::Table(_) => {
                         return None;
                     }
@@ -250,8 +253,8 @@ mod tests {
     }
 
     #[test]
-    fn global_properties_leave_out_the_profiles() {
-        let file = parse("skip_update_check = true\n[default]\norg_id = 'a'");
+    fn global_properties_leave_out_the_profiles_and_empty_texts() {
+        let file = parse("skip_update_check = true\nservice = ''\n[default]\norg_id = 'a'");
 
         let global = file.global().collect().unwrap();
 

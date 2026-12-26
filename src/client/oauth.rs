@@ -4,7 +4,6 @@
 //! request uses the same transport as an API request (TLS, proxy, connection
 //! pool) and does not go through the authentication layer itself.
 
-use std::fmt;
 use std::time::Duration;
 
 use base64::Engine;
@@ -15,7 +14,7 @@ use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body::Body;
 use serde::{Deserialize, Deserializer};
-use tower::{Service, ServiceExt};
+use tower::{BoxError, Service, ServiceExt};
 use tracing::{debug, warn};
 use url::Url;
 use url::form_urlencoded::{self, Serializer};
@@ -33,18 +32,18 @@ use crate::secrets::{AccessToken, ClientId, ClientSecret, RefreshToken};
 /// }
 /// ```
 #[derive(Debug, Clone, Deserialize)]
-pub struct OAuthTokenResponse {
+pub(crate) struct OAuthTokenResponse {
     /// The access token issued by the authorization server.
-    pub access_token: AccessToken,
+    pub(crate) access_token: AccessToken,
 
     /// A new refresh token that replaces the one that was sent, when the
     /// server rotates refresh tokens.
-    pub refresh_token: Option<RefreshToken>,
+    pub(crate) refresh_token: Option<RefreshToken>,
 
     /// The lifetime of the access token. The token endpoint gives it in
     /// seconds. If `None`, the token has no known expiry.
     #[serde(default, deserialize_with = "seconds")]
-    pub expires_in: Option<Duration>,
+    pub(crate) expires_in: Option<Duration>,
 }
 
 fn seconds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration>, D::Error> {
@@ -54,7 +53,7 @@ fn seconds<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Duration
 impl OAuthTokenResponse {
     /// When the access token of a response received at `now` expires.
     /// `None` if the response has no usable `expires_in`.
-    pub fn expiry(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub(crate) fn expiry(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         now.checked_add_signed(TimeDelta::from_std(self.expires_in?).ok()?)
     }
 }
@@ -68,7 +67,7 @@ pub enum OAuthError {
 
     /// The body of the token response could not be read.
     #[error("failed to read the token response: {0}")]
-    ReadResponse(String),
+    ReadResponse(#[source] BoxError),
 
     /// The token endpoint answered success with something that is not a
     /// token response.
@@ -166,7 +165,7 @@ where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes>,
     ResBody: Body,
-    ResBody::Error: fmt::Debug,
+    ResBody::Error: Into<BoxError>,
 {
     debug!(endpoint = %request.endpoint, "POSTing to token endpoint");
 

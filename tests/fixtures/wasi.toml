@@ -11,3 +11,8 @@ service_account_token_client_id = 'client-id'
 auth_type = 'service_account'
 client_id = 'client-id'
 client_secret = 'client-secret'
+
+[with_api_keys]
+auth_type = 'api_keys'
+public_api_key = 'public'
+private_api_key = 'private'

@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use toml::{Table, Value};
 
-use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
+use super::{Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
+use crate::profile_name::ProfileName;
 use crate::toml_file::{self, ReadTomlFileError, UpdateTomlFileError, WriteTomlFileError};
 
 /// Keeps the secrets in the profile tables of the config file, in plain text.

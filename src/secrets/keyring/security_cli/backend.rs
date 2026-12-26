@@ -24,6 +24,8 @@ impl KeyringBackend for SecurityCli {
         account: KeychainAccount,
     ) -> Result<Option<String>, SecretStoreError> {
         let output = Command::new(SECURITY_BIN)
+            // `-wa` is `-w` (print only the password) and `-a <account>` in one,
+            // written the way go-keyring passes them.
             .args([
                 "find-generic-password",
                 "-s",
@@ -115,7 +117,7 @@ mod tests {
     /// contract (find/add/update/delete, exit codes, not-found detection).
     #[test]
     fn test_round_trip_against_real_keychain() {
-        use crate::secrets::ProfileName;
+        use crate::profile_name::ProfileName;
         let profile =
             ProfileName::new(format!("test-security-cli-{}", std::process::id())).unwrap();
         let service = KeychainService::for_profile(&profile);

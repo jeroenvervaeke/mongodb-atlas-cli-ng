@@ -11,15 +11,16 @@
 #![cfg(target_os = "wasi")]
 
 use std::fs;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::channel;
 
-use http::header::{AUTHORIZATION, CONTENT_LENGTH};
+use http::header::CONTENT_LENGTH;
 use http::{Method, Request, StatusCode};
 use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient, operation};
 use mongodb_atlas_cli::base_url::BaseUrl;
 use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
 use mongodb_atlas_cli::path;
-use mongodb_atlas_cli::secrets::{ProfileName, Secret, get_secret_store};
+use mongodb_atlas_cli::profile_name::ProfileName;
+use mongodb_atlas_cli::secrets::{Secret, get_secret_store};
 use serde::Deserialize;
 use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
 use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
@@ -27,12 +28,15 @@ use wasip3::wit_stream;
 
 mod http_stub;
 mod operations;
-use http_stub::{Answer, GZIPPED_CLUSTER, parse_request};
-use operations::{Cluster, create_cluster, get_cluster, parameter};
+mod scenarios;
+use http_stub::{Answer, parse_request};
+use operations::{get_cluster, parameter};
+use scenarios::Requests;
 
 const CONFIG: &str = include_str!("fixtures/wasi.toml");
 const PROFILE: &str = "default";
 const PROFILE_WITHOUT_TOKEN: &str = "without_token";
+const PROFILE_WITH_API_KEYS: &str = "with_api_keys";
 
 #[derive(Debug)]
 #[operation(method = DELETE, version = "2024-08-05")]
@@ -48,23 +52,8 @@ fn get_returns_the_parsed_response() {
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
-        let requests = atlas.answer([Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#)]);
 
-        let cluster = client.execute(get_cluster()).await;
-
-        assert_eq!(
-            cluster.unwrap(),
-            Cluster {
-                name: "cluster0".to_string()
-            }
-        );
-        let request = requests.try_recv().unwrap();
-        assert_eq!(request.method(), Method::GET);
-        assert_eq!(
-            request.uri(),
-            "/api/atlas/v2/groups/group0/clusters/cluster0"
-        );
-        assert_eq!(request.headers()[AUTHORIZATION], "Bearer access-token");
+        scenarios::get_returns_the_parsed_response(&client, |answers| atlas.answer(answers)).await;
     });
 }
 
@@ -73,15 +62,8 @@ fn post_sends_the_request_body() {
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
-        let requests = atlas.answer([Answer::json(StatusCode::CREATED, r#"{"name":"clüster0"}"#)]);
-        let create_cluster = create_cluster("clüster0");
 
-        client.execute(create_cluster).await.unwrap();
-
-        let request = requests.try_recv().unwrap();
-        // 19 characters: the ü takes two bytes.
-        assert_eq!(request.headers()[CONTENT_LENGTH], "20");
-        assert_eq!(request.body(), r#"{"name":"clüster0"}"#);
+        scenarios::post_sends_the_request_body(&client, |answers| atlas.answer(answers)).await;
     });
 }
 
@@ -90,20 +72,8 @@ fn gzip_response_is_decompressed() {
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
-        let _requests = atlas.answer([Answer {
-            status: StatusCode::OK,
-            content_encoding: "gzip",
-            body: GZIPPED_CLUSTER,
-        }]);
 
-        let cluster = client.execute(get_cluster()).await;
-
-        assert_eq!(
-            cluster.unwrap(),
-            Cluster {
-                name: "cluster0".to_string()
-            }
-        );
+        scenarios::gzip_response_is_decompressed(&client, |answers| atlas.answer(answers)).await;
     });
 }
 
@@ -136,22 +106,12 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE_WITHOUT_TOKEN, &atlas.base_url());
-        let requests = atlas.answer([
-            Answer::json(
-                StatusCode::OK,
-                r#"{"access_token":"new-token","expires_in":3600}"#,
-            ),
-            Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#),
-        ]);
 
-        client.execute(get_cluster()).await.unwrap();
+        scenarios::service_account_without_a_token_acquires_one(&client, |answers| {
+            atlas.answer(answers)
+        })
+        .await;
 
-        let token_request = requests.try_recv().unwrap();
-        assert_eq!(token_request.method(), Method::POST);
-        assert_eq!(token_request.uri(), "/api/oauth/token");
-        assert_eq!(token_request.body(), "grant_type=client_credentials");
-        let api_request = requests.try_recv().unwrap();
-        assert_eq!(api_request.headers()[AUTHORIZATION], "Bearer new-token");
         let profile = ProfileName::new(PROFILE_WITHOUT_TOKEN).unwrap();
         let stored = get_secret_store()
             .unwrap()
@@ -161,9 +121,21 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
             Some(Secret::ServiceAccount(account)) => {
                 let token = account.cached_token.expect("the token is persisted");
                 assert_eq!(token.token.expose(), "new-token");
+                assert!(token.expires_at.is_some());
             }
             other => panic!("expected a service account, got {other:?}"),
         }
+    });
+}
+
+#[test]
+fn api_keys_answer_the_digest_challenge() {
+    block_on(async {
+        let atlas = AtlasStub::bind();
+        let client = client_for(PROFILE_WITH_API_KEYS, &atlas.base_url());
+
+        scenarios::api_keys_answer_the_digest_challenge(&client, |answers| atlas.answer(answers))
+            .await;
     });
 }
 
@@ -172,20 +144,9 @@ fn atlas_error_response_is_an_atlas_error() {
     block_on(async {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
-        let _requests = atlas.answer([Answer::json(
-            StatusCode::NOT_FOUND,
-            r#"{"error":404,"errorCode":"CLUSTER_NOT_FOUND","detail":"no such cluster"}"#,
-        )]);
 
-        let cluster = client.execute(get_cluster()).await;
-
-        match cluster {
-            Err(OperationError::Atlas { status, error }) => {
-                assert_eq!(status, StatusCode::NOT_FOUND);
-                assert_eq!(error.error_code, "CLUSTER_NOT_FOUND");
-            }
-            other => panic!("expected an Atlas error, got {other:?}"),
-        }
+        scenarios::atlas_error_response_is_an_atlas_error(&client, |answers| atlas.answer(answers))
+            .await;
     });
 }
 
@@ -251,10 +212,7 @@ impl AtlasStub {
     /// Each request is in the returned channel before its answer goes out, so
     /// it is there once the client has the response. It is not there when the
     /// client never reached the stub.
-    fn answer(
-        self,
-        answers: impl IntoIterator<Item = Answer> + 'static,
-    ) -> Receiver<Request<String>> {
+    fn answer(self, answers: impl IntoIterator<Item = Answer> + 'static) -> Requests {
         let mut connections = self.listener.listen().unwrap();
         let (received, requests) = channel();
         spawn_local(async move {

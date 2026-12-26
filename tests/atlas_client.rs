@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use chrono::Utc;
-use http::header::{AUTHORIZATION, CONTENT_LENGTH, USER_AGENT};
-use http::{Method, Request, Response, StatusCode};
+use http::header::USER_AGENT;
+use http::{Request, Response, StatusCode};
 use http_body_util::Full;
 use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
 use mongodb_atlas_cli::base_url::BaseUrl;
@@ -28,46 +28,34 @@ use mongodb_atlas_cli::secrets::{Secret, SecretKind, SecretStore};
 use tempfile::NamedTempFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpSocket};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 mod helper;
 mod http_stub;
 mod operations;
+mod scenarios;
 use helper::{copy_of_fixture, profile_name};
-use http_stub::{Answer, GZIPPED_CLUSTER, parse_request};
-use operations::{Cluster, create_cluster, get_cluster};
+use http_stub::{Answer, parse_request};
+use operations::get_cluster;
+use scenarios::Requests;
 
 const PROFILE: &str = "default";
 const PROFILE_WITHOUT_TOKEN: &str = "without_token";
+const PROFILE_WITH_API_KEYS: &str = "with_api_keys";
 
 #[tokio::test]
 async fn get_returns_the_parsed_response() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
-    let mut requests = atlas.answer([Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#)]);
 
-    let cluster = client.atlas.execute(get_cluster()).await;
-
-    assert_eq!(
-        cluster.unwrap(),
-        Cluster {
-            name: "cluster0".to_string()
-        }
-    );
-    let request = requests.try_recv().unwrap();
-    assert_eq!(request.method(), Method::GET);
-    assert_eq!(
-        request.uri(),
-        "/api/atlas/v2/groups/group0/clusters/cluster0"
-    );
-    assert_eq!(request.headers()[AUTHORIZATION], "Bearer access-token");
+    scenarios::get_returns_the_parsed_response(&client.atlas, |answers| atlas.answer(answers))
+        .await;
 }
 
 #[tokio::test]
 async fn every_request_names_the_client_in_its_user_agent() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
-    let mut requests = atlas.answer([Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#)]);
+    let requests = atlas.answer([Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#)]);
 
     client.atlas.execute(get_cluster()).await.unwrap();
 
@@ -82,61 +70,28 @@ async fn every_request_names_the_client_in_its_user_agent() {
 async fn post_sends_the_request_body() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
-    let mut requests = atlas.answer([Answer::json(StatusCode::CREATED, r#"{"name":"clüster0"}"#)]);
-    let create_cluster = create_cluster("clüster0");
 
-    client.atlas.execute(create_cluster).await.unwrap();
-
-    let request = requests.try_recv().unwrap();
-    // 19 characters: the ü takes two bytes.
-    assert_eq!(request.headers()[CONTENT_LENGTH], "20");
-    assert_eq!(request.body(), r#"{"name":"clüster0"}"#);
+    scenarios::post_sends_the_request_body(&client.atlas, |answers| atlas.answer(answers)).await;
 }
 
 #[tokio::test]
 async fn gzip_response_is_decompressed() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
-    let _requests = atlas.answer([Answer {
-        status: StatusCode::OK,
-        content_encoding: "gzip",
-        body: GZIPPED_CLUSTER,
-    }]);
 
-    let cluster = client.atlas.execute(get_cluster()).await;
-
-    assert_eq!(
-        cluster.unwrap(),
-        Cluster {
-            name: "cluster0".to_string()
-        }
-    );
+    scenarios::gzip_response_is_decompressed(&client.atlas, |answers| atlas.answer(answers)).await;
 }
 
 #[tokio::test]
 async fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE_WITHOUT_TOKEN, &atlas.base_url());
-    let mut requests = atlas.answer([
-        Answer::json(
-            StatusCode::OK,
-            r#"{"access_token":"new-token","expires_in":3600}"#,
-        ),
-        Answer::json(StatusCode::OK, r#"{"name":"cluster0"}"#),
-    ]);
 
-    client.atlas.execute(get_cluster()).await.unwrap();
+    scenarios::service_account_without_a_token_acquires_one(&client.atlas, |answers| {
+        atlas.answer(answers)
+    })
+    .await;
 
-    let token_request = requests.try_recv().unwrap();
-    assert_eq!(token_request.method(), Method::POST);
-    assert_eq!(token_request.uri(), "/api/oauth/token");
-    assert_eq!(token_request.body(), "grant_type=client_credentials");
-    assert_eq!(
-        token_request.headers()[USER_AGENT],
-        concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))
-    );
-    let api_request = requests.try_recv().unwrap();
-    assert_eq!(api_request.headers()[AUTHORIZATION], "Bearer new-token");
     match client.stored_secret(PROFILE_WITHOUT_TOKEN) {
         Some(Secret::ServiceAccount(account)) => {
             let token = account.cached_token.expect("the token is persisted");
@@ -148,23 +103,23 @@ async fn service_account_without_a_token_acquires_one_and_stores_it_in_the_confi
 }
 
 #[tokio::test]
+async fn api_keys_answer_the_digest_challenge() {
+    let atlas = AtlasStub::bind().await;
+    let client = TestClient::new(PROFILE_WITH_API_KEYS, &atlas.base_url());
+
+    scenarios::api_keys_answer_the_digest_challenge(&client.atlas, |answers| atlas.answer(answers))
+        .await;
+}
+
+#[tokio::test]
 async fn atlas_error_response_is_an_atlas_error() {
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE, &atlas.base_url());
-    let _requests = atlas.answer([Answer::json(
-        StatusCode::NOT_FOUND,
-        r#"{"error":404,"errorCode":"CLUSTER_NOT_FOUND","detail":"no such cluster"}"#,
-    )]);
 
-    let cluster = client.atlas.execute(get_cluster()).await;
-
-    match cluster {
-        Err(OperationError::Atlas { status, error }) => {
-            assert_eq!(status, StatusCode::NOT_FOUND);
-            assert_eq!(error.error_code, "CLUSTER_NOT_FOUND");
-        }
-        other => panic!("expected an Atlas error, got {other:?}"),
-    }
+    scenarios::atlas_error_response_is_an_atlas_error(&client.atlas, |answers| {
+        atlas.answer(answers)
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -320,8 +275,9 @@ impl AtlasStub {
     ///
     /// Each request is in the returned channel before its answer goes out, so
     /// it is there once the client has the response.
-    fn answer<const N: usize>(self, answers: [Answer; N]) -> UnboundedReceiver<Request<String>> {
-        let (received, requests) = unbounded_channel();
+    fn answer(self, answers: impl IntoIterator<Item = Answer>) -> Requests {
+        let answers: Vec<Answer> = answers.into_iter().collect();
+        let (received, requests) = std::sync::mpsc::channel();
         tokio::spawn(async move {
             for answer in answers {
                 let (mut connection, _peer) = self.listener.accept().await.unwrap();

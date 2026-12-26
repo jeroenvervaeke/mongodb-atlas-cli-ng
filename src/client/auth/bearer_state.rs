@@ -1,13 +1,11 @@
 //! What the Bearer flow knows about each OAuth2 auth type: its credentials,
 //! its cached token, how it asks for a new token and where it keeps it.
 
-use std::fmt;
-
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use http::{Request, Response};
 use http_body::Body;
-use tower::Service;
+use tower::{BoxError, Service};
 use tracing::info;
 use url::Url;
 
@@ -17,8 +15,9 @@ use crate::client::oauth::{OAuthTokenResponse, TokenRequest};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
+use crate::profile_name::ProfileName;
 use crate::secrets::{
-    AccessToken, ClientId, ClientSecret, ProfileName, RefreshToken, SecretStore, SecretStoreError,
+    AccessToken, ClientId, ClientSecret, RefreshToken, SecretStore, SecretStoreError,
     ServiceAccount, UserAccount,
 };
 
@@ -140,7 +139,7 @@ impl BearerState {
         S: Service<Request<ReqBody>, Response = Response<ResBody>>,
         ReqBody: From<Bytes>,
         ResBody: Body,
-        ResBody::Error: fmt::Debug,
+        ResBody::Error: Into<BoxError>,
     {
         match &mut self.kind {
             BearerKind::UserAccount {

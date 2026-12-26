@@ -1,14 +1,12 @@
 //! The Bearer flow of the three OAuth2 auth types.
 
-use std::fmt;
-
 use bytes::Bytes;
 use chrono::Utc;
 use http::header::AUTHORIZATION;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
 use tokio::sync::Mutex;
-use tower::{Service, ServiceExt};
+use tower::{BoxError, Service, ServiceExt};
 use tracing::{debug, info};
 
 use super::bearer_state::{BearerState, PersistTokenError};
@@ -31,7 +29,7 @@ where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes> + Clone,
     ResBody: Body,
-    ResBody::Error: fmt::Debug,
+    ResBody::Error: Into<BoxError>,
 {
     let token = access_token(state, &mut inner, None).await?;
     let retry = req.clone();
@@ -78,7 +76,7 @@ where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes>,
     ResBody: Body,
-    ResBody::Error: fmt::Debug,
+    ResBody::Error: Into<BoxError>,
 {
     // Held across the token request on purpose. Requests that find an expired
     // token at the same time must not each refresh it: a refresh token is

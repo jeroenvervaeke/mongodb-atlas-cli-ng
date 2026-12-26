@@ -16,9 +16,6 @@
 //!   [`OAuthError`], [`DiscoveryError`] and [`DigestError`] for what went
 //!   wrong in each flow.
 //!
-//! - [`OAuthTokenResponse`] and [`CachedToken`]: The response of an OAuth2
-//!   token endpoint and the token the middleware keeps from it.
-//!
 //! Token acquisition is handled internally by the middleware — it uses the
 //! inner Tower service to POST to the token endpoint, so no separate HTTP
 //! client or closure is needed.
@@ -52,7 +49,6 @@ pub(crate) mod test_support;
 
 pub use auth::{Authentication, AuthenticationLayer, FromConfigError, TokenPersistence};
 pub use auth_server::DiscoveryError;
-pub use cached_token::CachedToken;
 pub use digest::DigestError;
 pub use error::AuthError;
-pub use oauth::{OAuthError, OAuthTokenResponse};
+pub use oauth::OAuthError;

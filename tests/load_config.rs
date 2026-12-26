@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use mongodb_atlas_cli::config::{self, EnvironmentVariables};
-use mongodb_atlas_cli::secrets::ProfileName;
+use mongodb_atlas_cli::profile_name::ProfileName;
 use pretty_assertions::assert_eq;
 use rstest::rstest;
 
@@ -299,7 +299,7 @@ fn a_secret_the_go_cli_moved_to_the_keyring_is_not_a_config_value() {
 }
 
 #[test]
-fn a_profile_property_wins_over_a_global_one() {
+fn a_global_property_wins_over_the_one_of_a_profile() {
     let file = file_with(
         "org_id = '689eeba6559f4608e426b000'\n[default]\norg_id = '689eebca5ebb720663a2d123'\n",
     );
@@ -308,7 +308,7 @@ fn a_profile_property_wins_over_a_global_one() {
         try_load(file.path(), &ProfileName::default()).expect("should be able to load config file");
 
     assert_eq!(
-        Some("689eebca5ebb720663a2d123".parse().unwrap()),
+        Some("689eeba6559f4608e426b000".parse().unwrap()),
         actual.org_id
     );
 }

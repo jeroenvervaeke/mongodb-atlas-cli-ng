@@ -15,9 +15,9 @@ use crate::client::test_support::{
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::session::MockUserAccountSessionStore;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession};
+use crate::profile_name::ProfileName;
 use crate::secrets::{
-    CachedAccessToken, MockSecretStore, ProfileName, Secret, SecretStoreError, ServiceAccount,
-    UnixTimestamp,
+    CachedAccessToken, MockSecretStore, Secret, SecretStoreError, ServiceAccount, UnixTimestamp,
 };
 use crate::test_http::{MockHttpService, NeverReady, ok_response, response, unauthorized_response};
 
@@ -205,6 +205,29 @@ async fn requests_that_need_a_token_at_the_same_time_share_one_token_request() {
         .take_captured_requests()
         .iter()
         .filter(|request| request.uri == SERVICE_ACCOUNT_TOKEN_ENDPOINT)
+        .count();
+    assert_eq!(token_requests, 1);
+}
+
+#[tokio::test]
+async fn requests_rejected_at_the_same_time_share_one_refresh() {
+    let layer = legacy_layer(any_store());
+    let mock_svc = MockHttpService::new(vec![
+        unauthorized_response(),
+        unauthorized_response(),
+        token_endpoint_response("fresh", Some("rotated"), None),
+        ok_response(),
+        ok_response(),
+    ]);
+
+    let (first, second) = tokio::join!(call_api(&layer, &mock_svc), call_api(&layer, &mock_svc));
+
+    assert_eq!(first.unwrap(), StatusCode::OK);
+    assert_eq!(second.unwrap(), StatusCode::OK);
+    let token_requests = mock_svc
+        .take_captured_requests()
+        .iter()
+        .filter(|request| request.uri == LEGACY_TOKEN_ENDPOINT)
         .count();
     assert_eq!(token_requests, 1);
 }

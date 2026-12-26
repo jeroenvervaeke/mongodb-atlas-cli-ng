@@ -77,13 +77,15 @@ fn delete_entry(entry: &Entry) -> Result<(), SecretStoreError> {
 }
 
 fn entry(service: &KeychainService, account: KeychainAccount) -> Result<Entry, SecretStoreError> {
-    let service = service.as_str();
-    let account = account.as_str();
     // keyring-rs defaults to `<account>.<service>`; go-keyring uses `<service>:<account>`.
     #[cfg(windows)]
-    let entry = Entry::new_with_target(&windows_target_name(service, account), service, account);
+    let entry = Entry::new_with_target(
+        &windows_target_name(service, account),
+        service.as_str(),
+        account.as_str(),
+    );
     #[cfg(not(windows))]
-    let entry = Entry::new(service, account);
+    let entry = Entry::new(service.as_str(), account.as_str());
     entry.map_err(invalid_entry)
 }
 
@@ -96,8 +98,8 @@ fn invalid_entry(e: keyring::Error) -> SecretStoreError {
 // Also compiled under `test`, so the go-keyring naming contract is checked on
 // Linux too. Not on macOS: this module is not built there.
 #[cfg(any(windows, test))]
-fn windows_target_name(service: &str, account: &str) -> String {
-    format!("{service}:{account}")
+fn windows_target_name(service: &KeychainService, account: KeychainAccount) -> String {
+    format!("{}:{}", service.as_str(), account.as_str())
 }
 
 // A missing probe item still proves the backend answered; only "no backend"
@@ -128,11 +130,16 @@ fn backend_error(e: keyring::Error) -> SecretStoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile_name::ProfileName;
+    use crate::secrets::SecretKey;
 
     #[test]
     fn test_windows_target_name_matches_go_keyring_cred_name() {
         assert_eq!(
-            windows_target_name("atlascli_default", "access_token"),
+            windows_target_name(
+                &KeychainService::for_profile(&ProfileName::default()),
+                SecretKey::AccessToken.into()
+            ),
             "atlascli_default:access_token"
         );
     }

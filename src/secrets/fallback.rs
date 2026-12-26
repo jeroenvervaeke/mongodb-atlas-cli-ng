@@ -1,4 +1,5 @@
-use super::{ProfileName, Secret, SecretKind, SecretStore, SecretStoreError};
+use super::{Secret, SecretKind, SecretStore, SecretStoreError};
+use crate::profile_name::ProfileName;
 
 /// Reads from `primary` and, when it has no secret, from `fallback`.
 ///

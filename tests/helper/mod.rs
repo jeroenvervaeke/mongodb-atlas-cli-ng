@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use mongodb_atlas_cli::secrets::ProfileName;
+use mongodb_atlas_cli::profile_name::ProfileName;
 use tempfile::NamedTempFile;
 
 pub fn fixture_path(name: &str) -> PathBuf {

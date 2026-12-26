@@ -1,4 +1,5 @@
-//! Loading the config of a profile: the file, layered under the environment.
+//! Loading the config of a profile: the profile, under the global properties
+//! of the file, under the environment.
 
 use std::path::Path;
 
@@ -7,7 +8,7 @@ use config::{Config, Environment};
 use super::AtlasCLIConfig;
 use super::file::{ConfigFile, ProfileNotATable, ReadConfigFileError};
 use crate::path::GetCLICfgFilePathError;
-use crate::secrets::ProfileName;
+use crate::profile_name::ProfileName;
 
 /// Why [`load_config_from_file`] failed.
 #[derive(thiserror::Error, Debug)]
@@ -52,7 +53,9 @@ pub fn load_config(profile_name: &ProfileName) -> Result<AtlasCLIConfig, LoadDef
 /// config.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EnvironmentVariables {
-    /// `MCLI_*` and `MONGODB_ATLAS_*` win over the file.
+    /// The variables win over the file: those that start with
+    /// `MONGODB_ATLAS_`, or only those that start with `MCLI_` when any
+    /// variable has a name that starts with `MCLI`.
     Load,
     /// Only the file counts.
     Ignore,
@@ -69,8 +72,8 @@ pub fn load_config_from_file(
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let config_file = ConfigFile::read(config_file_path.as_ref())?;
     let environment = match environment_variables {
-        EnvironmentVariables::Load => environment_sources(None),
-        EnvironmentVariables::Ignore => Vec::new(),
+        EnvironmentVariables::Load => Some(environment_source(None)),
+        EnvironmentVariables::Ignore => None,
     };
 
     build(&config_file, profile_name, environment)
@@ -79,18 +82,18 @@ pub fn load_config_from_file(
 /// Layers the config the way the Go Atlas CLI does, from lowest to highest
 /// precedence:
 ///
-/// 1. the global properties of the file
-/// 2. the properties of the profile
-/// 3. `environment`, in order
+/// 1. the properties of the profile
+/// 2. the global properties of the file
+/// 3. `environment`
 fn build(
     config_file: &ConfigFile,
     profile_name: &ProfileName,
-    environment: Vec<Environment>,
+    environment: Option<Environment>,
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let mut builder = Config::builder()
-        .add_source(config_file.global())
-        .add_source(config_file.profile(profile_name)?);
-    for source in environment {
+        .add_source(config_file.profile(profile_name)?)
+        .add_source(config_file.global());
+    if let Some(source) = environment {
         builder = builder.add_source(source);
     }
 
@@ -100,20 +103,32 @@ fn build(
         .map_err(|e| LoadCLIConfigError::FailedToBuildConfig(e.into()))
 }
 
-/// The environment variables with the legacy prefix `MCLI_` and, above
-/// those, with the prefix `MONGODB_ATLAS_`. An empty variable counts as not
-/// set, as it does for the Go Atlas CLI.
+/// The prefix of the variables the Atlas CLI reads.
+const PREFIX: &str = "MONGODB_ATLAS";
+/// The prefix of the variables of its predecessor, the MongoDB CLI.
+const LEGACY_PREFIX: &str = "MCLI";
+
+/// The environment variables of one prefix, as the Go Atlas CLI reads them:
+/// `MONGODB_ATLAS_*`, unless a variable whose name starts with `MCLI` is
+/// set. Then only `MCLI_*` is read. An empty variable counts as not set.
 ///
 /// `variables` stands in for the environment of the process, for tests.
-fn environment_sources(variables: Option<config::Map<String, String>>) -> Vec<Environment> {
-    ["MCLI", "MONGODB_ATLAS"]
-        .into_iter()
-        .map(|prefix| {
-            Environment::with_prefix(prefix)
-                .ignore_empty(true)
-                .source(variables.clone())
-        })
-        .collect()
+fn environment_source(variables: Option<config::Map<String, String>>) -> Environment {
+    let has_legacy_variables = match &variables {
+        Some(variables) => variables.keys().any(|name| name.starts_with(LEGACY_PREFIX)),
+        None => {
+            std::env::vars_os().any(|(name, _)| name.to_string_lossy().starts_with(LEGACY_PREFIX))
+        }
+    };
+    let prefix = if has_legacy_variables {
+        LEGACY_PREFIX
+    } else {
+        PREFIX
+    };
+
+    Environment::with_prefix(prefix)
+        .ignore_empty(true)
+        .source(variables)
 }
 
 #[cfg(test)]
@@ -123,17 +138,19 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::config::Service;
 
     const GLOBAL: &str = "689eeba6559f4608e426b00a";
     const PROFILE: &str = "689eeba6559f4608e426b00b";
     const MCLI: &str = "689eeba6559f4608e426b00c";
     const MONGODB_ATLAS: &str = "689eeba6559f4608e426b00d";
 
-    /// The config of a file with `org_id` at both levels and `project_id`
-    /// only at the global one, under these environment variables.
+    /// The config of a file with `org_id` at both levels, `project_id` only
+    /// in the profile and an empty global `service` above the one of the
+    /// profile, under these environment variables.
     fn built_under(variables: &[(&str, &str)]) -> AtlasCLIConfig {
         let root = toml::from_str(&format!(
-            "org_id = '{GLOBAL}'\nproject_id = '{GLOBAL}'\n[default]\norg_id = '{PROFILE}'\n"
+            "org_id = '{GLOBAL}'\nservice = ''\n[default]\norg_id = '{PROFILE}'\nproject_id = '{PROFILE}'\nservice = 'cloudgov'\n"
         ))
         .unwrap();
         let config_file = ConfigFile::from_root(root).unwrap();
@@ -145,22 +162,27 @@ mod tests {
         build(
             &config_file,
             &ProfileName::default(),
-            environment_sources(Some(variables)),
+            Some(environment_source(Some(variables))),
         )
         .unwrap()
     }
 
     #[rstest]
-    #[case::the_profile_wins_over_the_file(&[], PROFILE)]
-    #[case::mcli_wins_over_the_profile(&[("MCLI_ORG_ID", MCLI)], MCLI)]
-    #[case::mongodb_atlas_wins_over_mcli(
-        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+    #[case::the_global_property_wins_over_the_profile(&[], GLOBAL)]
+    #[case::mongodb_atlas_wins_over_the_file(
+        &[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         MONGODB_ATLAS
     )]
-    #[case::an_empty_variable_is_not_set(
-        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", "")],
+    #[case::mcli_wins_over_the_file(&[("MCLI_ORG_ID", MCLI)], MCLI)]
+    #[case::only_mcli_is_read_when_both_prefixes_are_set(
+        &[("MCLI_ORG_ID", MCLI), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         MCLI
     )]
+    #[case::mongodb_atlas_is_not_read_next_to_any_mcli_variable(
+        &[("MCLI_SKIP_UPDATE_CHECK", "true"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+        GLOBAL
+    )]
+    #[case::an_empty_variable_is_not_set(&[("MONGODB_ATLAS_ORG_ID", "")], GLOBAL)]
     fn the_highest_layer_that_sets_a_property_wins(
         #[case] variables: &[(&str, &str)],
         #[case] expected: &str,
@@ -172,15 +194,22 @@ mod tests {
     }
 
     #[test]
-    fn a_property_only_the_file_sets_is_kept_under_the_environment() {
+    fn a_property_only_the_profile_sets_is_kept_under_the_other_layers() {
         let config = built_under(&[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)]);
 
-        assert_eq!(config.project_id, Some(GLOBAL.parse().unwrap()));
+        assert_eq!(config.project_id, Some(PROFILE.parse().unwrap()));
+    }
+
+    #[test]
+    fn an_empty_global_property_does_not_hide_the_one_of_the_profile() {
+        assert_eq!(built_under(&[]).service, Some(Service::CloudGov));
     }
 
     #[test]
     fn an_empty_variable_of_an_enum_property_is_not_an_error() {
-        assert_eq!(built_under(&[("MONGODB_ATLAS_SERVICE", "")]).service, None);
+        let config = built_under(&[("MONGODB_ATLAS_SERVICE", "")]);
+
+        assert_eq!(config.service, Some(Service::CloudGov));
     }
 
     #[test]

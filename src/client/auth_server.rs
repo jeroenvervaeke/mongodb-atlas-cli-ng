@@ -1,8 +1,6 @@
 //! Discovery of the OAuth Authorization Server that issues `user_account`
 //! tokens (RFC 8414).
 
-use std::fmt;
-
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
 use http::{
@@ -10,7 +8,7 @@ use http::{
     header::{ACCEPT, CACHE_CONTROL, EXPIRES},
 };
 use http_body::Body;
-use tower::{Service, ServiceExt};
+use tower::{BoxError, Service, ServiceExt};
 use tracing::debug;
 use url::Url;
 
@@ -36,7 +34,7 @@ pub enum DiscoveryError {
 
     /// The body of the discovery response could not be read.
     #[error("failed to read the authorization server discovery response: {0}")]
-    ReadResponse(String),
+    ReadResponse(#[source] BoxError),
 
     /// The discovery endpoint answered with an error status.
     #[error("authorization server discovery endpoint returned HTTP {0}")]
@@ -76,7 +74,7 @@ where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     ReqBody: From<Bytes>,
     ResBody: Body,
-    ResBody::Error: fmt::Debug,
+    ResBody::Error: Into<BoxError>,
 {
     let url = discovery_url(issuer);
     debug!(url = %url, "discovering authorization server");

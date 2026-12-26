@@ -8,6 +8,7 @@ use syn::spanned::Spanned;
 use syn::{Attribute, Ident, ItemStruct, LitStr, Token, Type};
 
 const INVALID_VERSION: &str = "version must be YYYY-MM-DD, YYYY-MM-DD.upcoming or preview";
+const DOT_SEGMENT: &str = "url must not have a `.` or `..` segment";
 
 /// The generated struct that holds the URL parameters.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,9 +138,11 @@ fn parse_digits(part: &str, len: usize) -> Option<u32> {
     is_digits.then(|| part.parse().ok()).flatten()
 }
 
-/// Extract URL parameter names from a template, e.g. "/groups/{group_id}/x" -> [group_id].
-/// A name that is used twice is returned once.
-fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
+/// Checks that the template is a path (leading `/`, no `?` or `#`, no `.` or
+/// `..` segment, balanced braces) and returns its parameter names, e.g.
+/// "/groups/{group_id}/x" -> [group_id]. A name that is used twice is
+/// returned once.
+fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
     let error = |message: String| syn::Error::new(template.span(), message);
     let value = template.value();
     if !value.starts_with('/') {
@@ -178,6 +181,14 @@ fn parse_url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
         return Err(error(
             "url must be a path, without a `?` query or a `#` fragment".to_string(),
         ));
+    }
+    // A dot segment would be resolved against the base URL, so the request
+    // could leave the path it is written under.
+    if value
+        .split('/')
+        .any(|segment| matches!(segment, "." | ".."))
+    {
+        return Err(error(DOT_SEGMENT.to_string()));
     }
     Ok(names)
 }
@@ -275,7 +286,7 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
         .ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[url(\"...\")]"))?;
     let response =
         response.ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[response(...)]"))?;
-    let url_param_names = parse_url_param_names(&url_template)?;
+    let url_param_names = parse_url_template(&url_template)?;
 
     let struct_name = item.ident.to_string();
     // Base name for generated types: strip "Request" suffix if present.
@@ -435,6 +446,8 @@ mod tests {
     #[case::version_text(r#"method = GET, version = "nonsense""#, ITEM, INVALID_VERSION)]
     #[case::version_month(r#"method = GET, version = "2024-13-01""#, ITEM, INVALID_VERSION)]
     #[case::version_day(r#"method = GET, version = "2024-01-32""#, ITEM, INVALID_VERSION)]
+    #[case::version_month_zero(r#"method = GET, version = "2024-00-01""#, ITEM, INVALID_VERSION)]
+    #[case::version_day_zero(r#"method = GET, version = "2024-01-00""#, ITEM, INVALID_VERSION)]
     #[case::version_unpadded(r#"method = GET, version = "2024-1-5""#, ITEM, INVALID_VERSION)]
     #[case::version_case(r#"method = GET, version = "Preview""#, ITEM, INVALID_VERSION)]
     #[case::version_extra_part(r#"method = GET, version = "2024-08-05-01""#, ITEM, INVALID_VERSION)]
@@ -495,6 +508,16 @@ mod tests {
         VALID_ATTR,
         r#"#[url("/x?y=1")] #[response(T)] struct R {}"#,
         "url must be a path, without a `?` query or a `#` fragment"
+    )]
+    #[case::url_with_parent_segment(
+        VALID_ATTR,
+        r#"#[url("/api/../x")] #[response(T)] struct R {}"#,
+        DOT_SEGMENT
+    )]
+    #[case::url_with_current_segment(
+        VALID_ATTR,
+        r#"#[url("/api/./x")] #[response(T)] struct R {}"#,
+        DOT_SEGMENT
     )]
     #[case::url_twice(
         VALID_ATTR,

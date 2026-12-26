@@ -1,7 +1,4 @@
-use mongodb_atlas_cli::{
-    config,
-    secrets::{ProfileName, get_secret_store},
-};
+use mongodb_atlas_cli::{config, profile_name::ProfileName, secrets::get_secret_store};
 
 pub fn main() {
     let profile = ProfileName::default();

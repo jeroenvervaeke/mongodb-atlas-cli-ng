@@ -1,6 +1,7 @@
 use tracing::warn;
 
-use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
+use super::{Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
+use crate::profile_name::ProfileName;
 
 mod backend;
 #[cfg(test)]
