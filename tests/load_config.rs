@@ -321,9 +321,11 @@ fn environment_variables_are_a_layer_only_when_asked_for() {
                 "environment_variables_are_a_layer_only_when_asked_for",
             ])
             .env(VARIABLE, ORG_ID)
-            .status()
+            .output()
             .unwrap();
-        assert!(child.success());
+        // The runner also succeeds when no test has the name above.
+        let output = String::from_utf8_lossy(&child.stdout);
+        assert!(output.contains("1 passed"), "{output}");
         return;
     }
     let org_id = |variables| {

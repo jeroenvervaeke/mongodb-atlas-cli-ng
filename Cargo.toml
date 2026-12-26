@@ -105,7 +105,8 @@ httparse = "1.10.1"
 # The go-keyring decoding is tested on every OS.
 hex = "0.4.3"
 
-# Neither is used like this on WASI. tempfile has no temp directory there:
+# None of these is used like this on WASI. tower's `limit` is only for a test
+# that pauses the clock of tokio. tempfile has no temp directory there:
 # `tempdir()` and `NamedTempFile::new()` panic in `std::env::temp_dir`. tokio's
 # `full` has features that do not compile on wasm: only `sync`, `macros`,
 # `io-util`, `rt` and `time` do.
