@@ -70,14 +70,16 @@ impl ConfigFile {
     /// level that is not a profile. The profiles are left out here, so their
     /// credentials are not copied along. An empty text is left out too: for
     /// the Go Atlas CLI such a global property is not set, so it must not
-    /// hide the property of a profile.
+    /// hide the property of a profile. Like a profile, they are in the latest
+    /// format.
     pub(super) fn global(&self) -> Properties {
-        let global = self
+        let mut global = self
             .root
             .iter()
             .filter(|(_, value)| !value.is_table() && value.as_str() != Some(""))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
+        migrate::global_to_latest(self.version, &mut global);
         Properties::new(GLOBAL_ORIGIN, global)
     }
 
@@ -101,6 +103,8 @@ impl ConfigFile {
 /// `config` crate.
 #[derive(Clone)]
 pub(super) struct Properties {
+    /// Where the values come from, for the error of the `config` crate:
+    /// "global" or the name of the profile.
     origin: String,
     table: Table,
 }
@@ -134,6 +138,11 @@ impl Source for Properties {
             .table
             .iter()
             .filter_map(|(key, value)| {
+                // The `config` crate reads such a name as a path into another
+                // property, so it would change or break that one.
+                if key.contains(['.', '[']) {
+                    return None;
+                }
                 let kind = match value {
                     toml::Value::String(s) => ValueKind::String(s.clone()),
                     toml::Value::Integer(i) => ValueKind::I64(*i),
@@ -240,6 +249,31 @@ mod tests {
             .unwrap();
 
         assert_eq!(properties.keys().collect::<Vec<_>>(), ["org_id"]);
+    }
+
+    #[test]
+    fn a_property_with_a_name_that_is_a_path_is_left_out() {
+        let file = parse("[default]\norg_id = 'a'\n\"org_id[0]\" = 'b'\n\"org_id.x\" = 'c'");
+
+        let properties = file
+            .profile(&ProfileName::default())
+            .unwrap()
+            .collect()
+            .unwrap();
+
+        assert_eq!(properties.keys().collect::<Vec<_>>(), ["org_id"]);
+    }
+
+    #[test]
+    fn a_global_auth_type_of_an_older_version_is_in_the_latest_format() {
+        let file = parse("version = 2\nauth_type = 'user_account'");
+
+        let global = file.global().collect().unwrap();
+
+        assert_eq!(
+            global["auth_type"].clone().into_string().unwrap(),
+            "user_account_legacy"
+        );
     }
 
     #[test]

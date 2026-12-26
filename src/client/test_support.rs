@@ -11,7 +11,7 @@ use crate::client::AuthenticationLayer;
 use crate::client::error::AuthError;
 use crate::config::UserAccountSession;
 use crate::config::auth_server::CachedAuthServerMetadata;
-use crate::https_url::HttpsUrl;
+use crate::https_url::Issuer;
 use crate::secrets::{MockSecretStore, Secret, UserAccount};
 use crate::test_http::{CapturedRequest, MockHttpService, TransportError, response};
 
@@ -47,8 +47,8 @@ pub(crate) fn stored_tokens() -> UserAccount {
     )
 }
 
-pub(crate) fn issuer() -> HttpsUrl {
-    HttpsUrl::new(ISSUER).unwrap()
+pub(crate) fn issuer() -> Issuer {
+    Issuer::new(ISSUER).unwrap()
 }
 
 /// The discovery document of the Authorization Server `issuer`.

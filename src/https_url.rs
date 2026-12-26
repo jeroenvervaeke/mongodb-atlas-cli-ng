@@ -84,11 +84,92 @@ impl fmt::Display for HttpsUrl {
     }
 }
 
+/// The identifier of an OAuth2 Authorization Server: an [`HttpsUrl`] without
+/// a query or fragment (RFC 8414 §2).
+///
+/// Like an `HttpsUrl` it keeps its spelling: issuers are compared as strings.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Issuer(HttpsUrl);
+
+/// A value that is not an [`Issuer`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum InvalidIssuer {
+    #[error(transparent)]
+    NotAnHttpsUrl(#[from] InvalidHttpsUrl),
+    #[error("invalid issuer {0:?}: must not have a query or fragment")]
+    HasQueryOrFragment(String),
+}
+
+impl Issuer {
+    pub fn new(issuer: impl Into<String>) -> Result<Self, InvalidIssuer> {
+        let url = HttpsUrl::new(issuer)?;
+        if url.as_url().query().is_some() || url.as_url().fragment().is_some() {
+            return Err(InvalidIssuer::HasQueryOrFragment(url.raw));
+        }
+        Ok(Self(url))
+    }
+
+    /// The issuer as it was passed in.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+
+    /// The parsed URL, in the normalised form of the `url` crate.
+    pub fn as_url(&self) -> &Url {
+        self.0.as_url()
+    }
+}
+
+impl TryFrom<String> for Issuer {
+    type Error = InvalidIssuer;
+
+    fn try_from(issuer: String) -> Result<Self, Self::Error> {
+        Self::new(issuer)
+    }
+}
+
+impl FromStr for Issuer {
+    type Err = InvalidIssuer;
+
+    fn from_str(issuer: &str) -> Result<Self, Self::Err> {
+        Self::new(issuer)
+    }
+}
+
+impl From<Issuer> for String {
+    fn from(issuer: Issuer) -> Self {
+        issuer.0.into()
+    }
+}
+
+impl fmt::Display for Issuer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case("https://authorize.mongodb.com")]
+    #[case("https://example.com/tenant/")]
+    fn an_issuer_is_an_https_url_that_keeps_its_spelling(#[case] issuer: &str) {
+        assert_eq!(Issuer::new(issuer).unwrap().as_str(), issuer);
+    }
+
+    #[rstest]
+    #[case("http://authorize.mongodb.com")]
+    #[case("https://example.com/tenant?x=1")]
+    #[case("https://example.com/tenant#y")]
+    #[case("https://example.com/tenant?")]
+    fn an_issuer_has_no_query_or_fragment_and_is_https(#[case] issuer: &str) {
+        assert!(Issuer::new(issuer).is_err());
+    }
 
     #[rstest]
     #[case("https://authorize.mongodb.com")]

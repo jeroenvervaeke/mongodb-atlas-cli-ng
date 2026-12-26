@@ -33,8 +33,7 @@ secret_keys! {
     ClientSecret => "client_secret",
     ServiceAccountAccessToken => "service_account_access_token",
     ServiceAccountTokenExpiresAt => "service_account_token_expires_at",
-    // Not known to the Go Atlas CLI: it says which client the token above was
-    // issued to.
+    // Which client `service_account_access_token` was issued to.
     ServiceAccountTokenClientId => "service_account_token_client_id",
 }
 

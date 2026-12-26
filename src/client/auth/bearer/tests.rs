@@ -6,7 +6,7 @@ use super::super::{AuthenticationLayer, TokenPersistence};
 use super::*;
 use crate::base_url::BaseUrl;
 use crate::client::auth_server::DiscoveryError;
-use crate::client::oauth::OAuthError;
+use crate::client::oauth::{OAuthError, TokenErrorCode};
 use crate::client::test_support::{
     API_URL, ISSUER, authorization, call_api, call_request, expired, fresh_metadata, issuer,
     metadata_document, post_request, store_expecting_tokens, stored_tokens,
@@ -189,6 +189,22 @@ async fn an_acquired_service_account_token_is_persisted_with_its_expiry() {
 }
 
 #[tokio::test]
+async fn a_service_account_token_that_cannot_be_stored_is_still_used() {
+    let mut store = MockSecretStore::new();
+    store
+        .expect_set()
+        .times(1)
+        .returning(|_, _| Err(SecretStoreError::unavailable("read-only")));
+    let layer = service_account_layer(None, Some(persistence(store)));
+    let mock_svc = MockHttpService::new(vec![
+        token_endpoint_response("service-token", None, Some(3600)),
+        ok_response(),
+    ]);
+
+    assert_eq!(call_api(&layer, &mock_svc).await.unwrap(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn requests_that_need_a_token_at_the_same_time_share_one_token_request() {
     let layer = service_account_layer(None, None);
     let mock_svc = MockHttpService::new(vec![
@@ -247,7 +263,7 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
         matches!(
             error,
             AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError {
-                status: StatusCode::BAD_REQUEST,
+                code: Some(TokenErrorCode::InvalidGrant),
                 ..
             })
         ),

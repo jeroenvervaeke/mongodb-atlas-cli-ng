@@ -161,6 +161,8 @@ impl<S> AtlasClient<S> {
 mod tests {
     use http::StatusCode;
 
+    use crate::client::{OAuthError, TokenErrorCode};
+
     use super::*;
     use crate::atlas::Version;
     use crate::secrets::{ApiKeys, ServiceAccount};
@@ -275,7 +277,12 @@ mod tests {
 
         assert!(matches!(
             error,
-            OperationError::Service(AuthError::TokenAcquisitionFailed(_))
+            OperationError::Service(AuthError::TokenAcquisitionFailed(
+                OAuthError::TokenEndpointError {
+                    code: Some(TokenErrorCode::InvalidClient),
+                    ..
+                }
+            ))
         ));
     }
 }

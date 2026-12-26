@@ -50,4 +50,4 @@ pub use auth::{Authentication, AuthenticationLayer, FromConfigError, TokenPersis
 pub use auth_server::DiscoveryError;
 pub use digest::DigestError;
 pub use error::AuthError;
-pub use oauth::OAuthError;
+pub use oauth::{OAuthError, TokenErrorCode};

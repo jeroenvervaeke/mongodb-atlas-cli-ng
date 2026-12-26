@@ -133,17 +133,41 @@ mod tests {
     use crate::profile_name::ProfileName;
     use crate::secrets::SecretKey;
 
-    /// The mock keyring of the `keyring` crate: it is empty and keeps
-    /// nothing, so only what an item that is not there gives can be checked.
-    #[test]
-    fn an_item_that_is_not_in_the_keyring_is_none_and_deleting_it_is_not_an_error() {
+    /// An item of the mock keyring of the `keyring` crate. That keyring is
+    /// empty and keeps nothing, so the item is never there.
+    fn missing_item() -> (KeychainService, KeychainAccount) {
         keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
-        let service = KeychainService::for_profile(&ProfileName::default());
-        let account = KeychainAccount::from(SecretKey::AccessToken);
+        (
+            KeychainService::for_profile(&ProfileName::default()),
+            KeychainAccount::from(SecretKey::AccessToken),
+        )
+    }
+
+    #[test]
+    fn the_keyring_is_available_when_the_probe_item_is_missing() {
+        let (service, account) = missing_item();
 
         assert!(KeyringCrate.is_available(&service, account));
+    }
+
+    #[test]
+    fn an_item_that_is_not_in_the_keyring_is_none() {
+        let (service, account) = missing_item();
+
         assert!(matches!(KeyringCrate.get(&service, account), Ok(None)));
+    }
+
+    #[test]
+    fn deleting_an_item_that_is_not_in_the_keyring_is_not_an_error() {
+        let (service, account) = missing_item();
+
         assert!(KeyringCrate.delete(&service, account).is_ok());
+    }
+
+    #[test]
+    fn a_value_can_be_written() {
+        let (service, account) = missing_item();
+
         assert!(KeyringCrate.set(&service, account, "v").is_ok());
     }
 

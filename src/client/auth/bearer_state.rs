@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use http::{Request, Response};
 use http_body::Body;
 use tower::{BoxError, Service};
-use tracing::info;
+use tracing::{info, warn};
 use url::Url;
 
 use crate::client::auth_server::{self, DiscoverError};
@@ -14,7 +14,7 @@ use crate::client::cached_token::CachedToken;
 use crate::client::oauth::{OAuthTokenResponse, TokenRequest};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{SaveUserAccountSessionError, UserAccountSession, UserAccountSessionStore};
-use crate::https_url::HttpsUrl;
+use crate::https_url::Issuer;
 use crate::profile_name::ProfileName;
 use crate::secrets::{
     AccessToken, ClientId, ClientSecret, RefreshToken, SecretStore, SecretStoreError,
@@ -48,7 +48,7 @@ pub(super) enum BearerKind {
     UserAccount {
         tokens: UserTokens,
         /// The Authorization Server that issued the tokens.
-        issuer: HttpsUrl,
+        issuer: Issuer,
         /// The cached discovery document of `issuer`.
         metadata: Option<Box<CachedAuthServerMetadata>>,
         /// Keeps what the profile records about refreshed tokens.
@@ -199,7 +199,9 @@ impl BearerState {
     }
 
     /// Writes the cached tokens of a `response` that was received at `now`
-    /// to the stores, for the next CLI invocation.
+    /// to the stores, for the next CLI invocation. Fails for a user account,
+    /// whose refresh token may have been rotated; a service account token
+    /// that cannot be stored is only logged.
     pub(super) fn persist(
         &mut self,
         response: &OAuthTokenResponse,
@@ -230,7 +232,7 @@ impl BearerState {
                 persistence: Some(persistence),
                 ..
             } => {
-                persistence.secret_store.set(
+                let stored = persistence.secret_store.set(
                     &persistence.profile_name,
                     ServiceAccount {
                         client_id: client_id.clone(),
@@ -238,7 +240,15 @@ impl BearerState {
                         cached_token: CachedToken::from_response(response, now).to_stored(),
                     }
                     .into(),
-                )?;
+                );
+                // Not an error: the stored token is only a cache. Unlike a
+                // rotated refresh token, nothing is lost without it.
+                if let Err(error) = stored {
+                    warn!(
+                        error = %error,
+                        "could not store the service account token, the next process asks for a new one"
+                    );
+                }
             }
             BearerKind::ServiceAccount {
                 persistence: None, ..

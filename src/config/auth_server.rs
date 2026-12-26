@@ -3,7 +3,7 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::https_url::HttpsUrl;
+use crate::https_url::{HttpsUrl, Issuer};
 
 /// OAuth Authorization Server metadata (RFC 8414) with the moment it has to be
 /// discovered again.
@@ -18,7 +18,7 @@ pub struct CachedAuthServerMetadata {
 
 impl CachedAuthServerMetadata {
     /// Whether this cache can be used for `issuer` at `now`.
-    pub fn is_fresh_for(&self, issuer: &HttpsUrl, now: DateTime<Utc>) -> bool {
+    pub fn is_fresh_for(&self, issuer: &Issuer, now: DateTime<Utc>) -> bool {
         self.metadata.issuer == *issuer && self.cache_expiry > now
     }
 }
@@ -37,7 +37,7 @@ impl FromStr for CachedAuthServerMetadata {
 /// the cache this library writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthServerMetadata {
-    pub issuer: HttpsUrl,
+    pub issuer: Issuer,
     pub authorization_endpoint: HttpsUrl,
     pub token_endpoint: HttpsUrl,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -57,8 +57,8 @@ mod tests {
     /// A cache entry exactly as the Go Atlas CLI writes it.
     const GO_CACHE: &str = r#"{"metadata":{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token","revocation_endpoint":"https://authorize.mongodb.com/revoke","code_challenge_methods_supported":["S256"],"client_id_metadata_document_supported":true},"cache_expiry":"2026-11-25T10:00:00.123456789+01:00"}"#;
 
-    fn issuer(url: &str) -> HttpsUrl {
-        HttpsUrl::new(url).unwrap()
+    fn issuer(url: &str) -> Issuer {
+        Issuer::new(url).unwrap()
     }
 
     #[test]
@@ -67,7 +67,7 @@ mod tests {
 
         assert_eq!(
             cache.metadata.token_endpoint,
-            issuer("https://authorize.mongodb.com/token")
+            HttpsUrl::new("https://authorize.mongodb.com/token").unwrap()
         );
         assert!(
             !cache

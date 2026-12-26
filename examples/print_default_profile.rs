@@ -1,3 +1,17 @@
+//! Example: Print the config and the stored credentials of the default profile.
+//!
+//! # Prerequisites
+//!
+//! A valid Atlas CLI config at the default config path with credentials stored
+//! in the OS keychain or the legacy config file. The easiest way is to run
+//! `atlas auth login` with the official CLI first.
+//!
+//! # Usage
+//!
+//! ```sh
+//! cargo run --example print_default_profile
+//! ```
+
 use mongodb_atlas_cli::{config, profile_name::ProfileName, secrets::get_secret_store};
 
 pub fn main() {

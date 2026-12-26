@@ -412,3 +412,32 @@ fn rejects_a_config_file_that_is_not_toml() {
     ));
     assert_eq!(original, content(&file));
 }
+
+fn io_error() -> std::io::Error {
+    std::io::ErrorKind::PermissionDenied.into()
+}
+
+#[rstest]
+#[case::lock(UpdateTomlFileError::Lock(PathBuf::new(), io_error()))]
+#[case::write(WriteTomlFileError::Write(PathBuf::new(), io_error()).into())]
+fn a_file_that_cannot_be_locked_or_written_is_unavailable(
+    #[case] error: UpdateTomlFileError<SecretStoreError>,
+) {
+    assert!(matches!(
+        SecretStoreError::from(error),
+        SecretStoreError::KeyStoreUnavailable { .. }
+    ));
+}
+
+#[test]
+fn a_config_that_cannot_be_serialized_is_a_serialization_error() {
+    let error = UpdateTomlFileError::Write(WriteTomlFileError::Serialize(
+        PathBuf::new(),
+        <toml::ser::Error as serde::ser::Error>::custom("x"),
+    ));
+
+    assert!(matches!(
+        SecretStoreError::from(error),
+        SecretStoreError::Serialization { .. }
+    ));
+}

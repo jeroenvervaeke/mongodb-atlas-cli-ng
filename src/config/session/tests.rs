@@ -1,4 +1,5 @@
 use pretty_assertions::assert_eq;
+use rstest::rstest;
 use tempfile::NamedTempFile;
 
 use super::*;
@@ -183,4 +184,38 @@ fn saving_to_a_config_file_that_is_not_toml_fails_and_leaves_the_file_as_it_is()
         Err(SaveUserAccountSessionError::InvalidFormat { .. })
     ));
     assert_eq!(original, content(&config_file));
+}
+
+fn io_error() -> std::io::Error {
+    std::io::ErrorKind::PermissionDenied.into()
+}
+
+fn serialize_error() -> WriteTomlFileError {
+    WriteTomlFileError::Serialize(
+        PathBuf::new(),
+        <toml::ser::Error as serde::ser::Error>::custom("x"),
+    )
+}
+
+#[rstest]
+#[case::lock(UpdateTomlFileError::Lock(PathBuf::new(), io_error()))]
+#[case::read(ReadTomlFileError::Read(PathBuf::new(), io_error()).into())]
+#[case::write(WriteTomlFileError::Write(PathBuf::new(), io_error()).into())]
+fn a_file_that_cannot_be_locked_read_or_written_is_unavailable(
+    #[case] error: UpdateTomlFileError<SaveUserAccountSessionError>,
+) {
+    assert!(matches!(
+        SaveUserAccountSessionError::from(error),
+        SaveUserAccountSessionError::Unavailable { .. }
+    ));
+}
+
+#[test]
+fn a_config_that_cannot_be_serialized_is_a_serialization_error() {
+    let error = UpdateTomlFileError::Write(serialize_error());
+
+    assert!(matches!(
+        SaveUserAccountSessionError::from(error),
+        SaveUserAccountSessionError::Serialization { .. }
+    ));
 }

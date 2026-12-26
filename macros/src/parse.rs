@@ -271,10 +271,8 @@ fn parse_operation_args(attr: proc_macro2::TokenStream) -> syn::Result<(Method, 
     Ok((method, version))
 }
 
-/// Parse the operation attribute args (from the invoking attribute) and the item into `ParsedInput`.
-pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<ParsedInput> {
-    let (method, version) = parse_operation_args(attr)?;
-
+/// The `#[url]` and `#[response]` attributes of the struct.
+fn parse_item_attrs(item: &ItemStruct) -> syn::Result<(LitStr, Response)> {
     let mut url_template = None;
     let mut response = None;
     // A second attribute would silently replace the first.
@@ -302,6 +300,14 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
         .ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[url(\"...\")]"))?;
     let response =
         response.ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[response(...)]"))?;
+    Ok((url_template, response))
+}
+
+/// Parse the operation attribute args (from the invoking attribute) and the item into `ParsedInput`.
+pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<ParsedInput> {
+    let (method, version) = parse_operation_args(attr)?;
+
+    let (url_template, response) = parse_item_attrs(item)?;
     // The names first: `{r#type}` is a bad parameter name, not a `#` fragment.
     let url_param_names = url_param_names(&url_template)?;
     check_is_path(&url_template)?;
@@ -437,7 +443,11 @@ mod tests {
     #[case::delete("DELETE", Method::Delete)]
     fn parses_method(#[case] method: &str, #[case] expected: Method) {
         let attr = format!(r#"method = {method}, version = "preview""#);
-        assert_eq!(parsed(&attr, ITEM).method, expected);
+        let parsed = parsed(&attr, ITEM).method;
+
+        assert_eq!(parsed, expected);
+        // The spelling in the attribute is the name of the `http::Method` constant.
+        assert_eq!(parsed.as_str(), method);
     }
 
     const VALID_ATTR: &str = r#"method = GET, version = "preview""#;

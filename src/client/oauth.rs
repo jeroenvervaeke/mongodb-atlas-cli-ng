@@ -77,7 +77,39 @@ pub enum OAuthError {
     /// The token endpoint refused the request, for example because the
     /// refresh token is no longer valid.
     #[error("token endpoint returned an error (HTTP {status}): {body}")]
-    TokenEndpointError { status: StatusCode, body: String },
+    TokenEndpointError {
+        status: StatusCode,
+        /// Why, when the body is an error document with a known code. `None`
+        /// for anything else, such as the answer of a proxy.
+        code: Option<TokenErrorCode>,
+        body: String,
+    },
+}
+
+/// Why a token endpoint refused a request: the `error` of its error document
+/// (RFC 6749 §5.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenErrorCode {
+    /// The request is malformed.
+    InvalidRequest,
+    /// The client is not known or could not be authenticated.
+    InvalidClient,
+    /// The grant, such as a refresh token, is invalid, expired or revoked:
+    /// the user has to log in again.
+    InvalidGrant,
+    /// The client may not use this grant type.
+    UnauthorizedClient,
+    /// The server does not support this grant type.
+    UnsupportedGrantType,
+    /// The requested scope is invalid or exceeds what was granted.
+    InvalidScope,
+}
+
+/// The error document of a token endpoint.
+#[derive(Deserialize)]
+struct TokenErrorBody {
+    error: TokenErrorCode,
 }
 
 /// A request for a token. No `Debug`: the form and the header hold
@@ -191,9 +223,14 @@ where
         .map_err(OAuthError::ReadResponse)?;
 
     if !status.is_success() {
+        let code = match serde_json::from_slice::<TokenErrorBody>(&body) {
+            Ok(document) => Some(document.error),
+            // Not an error document, for example the answer of a proxy.
+            Err(_) => None,
+        };
         let body = String::from_utf8_lossy(&body).to_string();
         warn!(status = status.as_u16(), body = %body, "token endpoint returned error");
-        return Err(OAuthError::TokenEndpointError { status, body }.into());
+        return Err(OAuthError::TokenEndpointError { status, code, body }.into());
     }
 
     let token_response: OAuthTokenResponse =
@@ -301,17 +338,31 @@ mod tests {
         ));
     }
 
+    #[rstest]
+    #[case::error_document(r#"{"error":"invalid_grant"}"#, Some(TokenErrorCode::InvalidGrant))]
+    #[case::unknown_code(r#"{"error":"slow_down"}"#, None)]
+    #[case::not_a_document("invalid_grant", None)]
     #[tokio::test]
-    async fn an_error_status_is_a_token_endpoint_error_with_its_body() {
-        let answer = response(StatusCode::BAD_REQUEST, "invalid_grant");
+    async fn an_error_status_is_a_token_endpoint_error_with_its_code_and_body(
+        #[case] body: &'static str,
+        #[case] expected_code: Option<TokenErrorCode>,
+    ) {
+        let answer = response(StatusCode::BAD_REQUEST, body);
 
         let (result, _) = acquire_with(client_credentials_request(), answer).await;
 
-        assert!(matches!(
-            result,
-            Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError { status: StatusCode::BAD_REQUEST, body }))
-                if body == "invalid_grant"
-        ));
+        let Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError {
+            status,
+            code,
+            body: actual_body,
+        })) = result
+        else {
+            panic!("expected a token endpoint error");
+        };
+        assert_eq!(
+            (status, code, actual_body.as_str()),
+            (StatusCode::BAD_REQUEST, expected_code, body)
+        );
     }
 
     fn parse(json: &str) -> Result<OAuthTokenResponse, serde_json::Error> {

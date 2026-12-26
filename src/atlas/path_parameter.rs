@@ -12,8 +12,9 @@ use crate::config::{OrgId, ProjectId};
 ///
 /// - It is never empty: an empty parameter addresses another endpoint, for
 ///   example the collection instead of one item.
-/// - It is never `.` or `..`: those mean "this directory" and "the parent",
-///   also when they are percent-encoded.
+/// - It is never `.` or `..`: a URL reads those as "this directory" and
+///   "the parent", even when they are sent percent-encoded, so encoding
+///   them is not enough.
 /// - It has no tab or line break: a URL drops those, which changes the value.
 ///
 /// It displays as a single percent-encoded path segment, so a `/`, `?`, `#`

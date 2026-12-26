@@ -18,10 +18,10 @@ pub enum GetCLICfgDirectoryError {
 
 /// Get the path to the config directory for the current platform
 ///
-/// On macOS, this is `~/Library/Application Support/atlascli`
-/// On Linux, this is `$XDG_CONFIG_HOME/atlascli`, else `~/.config/atlascli`
-/// On Windows, this is `%APPDATA%\atlascli`
-/// On WASI, this is `$XDG_CONFIG_HOME/atlascli`, else `$HOME/.config/atlascli`
+/// - On macOS, this is `~/Library/Application Support/atlascli`
+/// - On Linux, this is `$XDG_CONFIG_HOME/atlascli`, else `~/.config/atlascli`
+/// - On Windows, this is `%APPDATA%\atlascli`
+/// - On WASI, this is `$XDG_CONFIG_HOME/atlascli`, else `$HOME/.config/atlascli`
 pub fn config_directory() -> Result<PathBuf, GetCLICfgDirectoryError> {
     // Get the config directory for the current platform
     let config_dir = config_dir().ok_or(GetCLICfgDirectoryError::CouldNotDetermineConfigDir)?;
@@ -46,12 +46,12 @@ pub enum GetCLICfgFilePathError {
 
 /// Get the path to the config file for the current platform
 ///
-/// On macOS, this is `~/Library/Application Support/atlascli/config.toml`
-/// On Linux, this is `$XDG_CONFIG_HOME/atlascli/config.toml`, else
-/// `~/.config/atlascli/config.toml`
-/// On Windows, this is `%APPDATA%\atlascli\config.toml`
-/// On WASI, this is `$XDG_CONFIG_HOME/atlascli/config.toml`, else
-/// `$HOME/.config/atlascli/config.toml`
+/// - On macOS, this is `~/Library/Application Support/atlascli/config.toml`
+/// - On Linux, this is `$XDG_CONFIG_HOME/atlascli/config.toml`, else
+///   `~/.config/atlascli/config.toml`
+/// - On Windows, this is `%APPDATA%\atlascli\config.toml`
+/// - On WASI, this is `$XDG_CONFIG_HOME/atlascli/config.toml`, else
+///   `$HOME/.config/atlascli/config.toml`
 pub fn config_file() -> Result<PathBuf, GetCLICfgFilePathError> {
     // Get the path to the config directory for the current platform
     let cli_config_dir = config_directory()?;

@@ -15,7 +15,7 @@ use url::Url;
 use crate::body;
 use crate::{
     config::auth_server::{AuthServerMetadata, CachedAuthServerMetadata},
-    https_url::HttpsUrl,
+    https_url::Issuer,
 };
 
 const WELL_KNOWN_PATH: &str = "/.well-known/oauth-authorization-server";
@@ -48,8 +48,8 @@ pub enum DiscoveryError {
     #[error("authorization server discovery issuer {actual} does not match issuer {expected}")]
     // Boxed: two parsed URLs would make every error of the middleware large.
     IssuerMismatch {
-        expected: Box<HttpsUrl>,
-        actual: Box<HttpsUrl>,
+        expected: Box<Issuer>,
+        actual: Box<Issuer>,
     },
 }
 
@@ -67,7 +67,7 @@ pub(crate) enum DiscoverError<E> {
 /// is when the request is sent: the metadata is cached from then on.
 pub(crate) async fn discover<S, ReqBody, ResBody>(
     inner: &mut S,
-    issuer: &HttpsUrl,
+    issuer: &Issuer,
     now: DateTime<Utc>,
 ) -> Result<CachedAuthServerMetadata, DiscoverError<S::Error>>
 where
@@ -113,16 +113,14 @@ where
 
 /// The well-known path goes in front of the issuer's own path, which loses
 /// its trailing `/` first (RFC 8414 §3.1).
-fn discovery_url(issuer: &HttpsUrl) -> Url {
+fn discovery_url(issuer: &Issuer) -> Url {
     let mut url = issuer.as_url().clone();
     let path = format!("{WELL_KNOWN_PATH}{}", url.path().trim_end_matches('/'));
     url.set_path(&path);
-    url.set_query(None);
-    url.set_fragment(None);
     url
 }
 
-/// When a discovery response received at `now` has to be fetched again.
+/// When the response to a discovery request sent at `now` has to be fetched again.
 ///
 /// Same rules as the Go Atlas SDK: `no-cache`/`no-store` expire at once, then
 /// `max-age`, then `Expires`, then the default lifetime.
@@ -192,7 +190,7 @@ mod tests {
             .insert(CACHE_CONTROL, HeaderValue::from_static("max-age=60"));
         let mut service = MockHttpService::new(vec![answer]);
 
-        let result = discover(&mut service, &HttpsUrl::new(ISSUER).unwrap(), now()).await;
+        let result = discover(&mut service, &Issuer::new(ISSUER).unwrap(), now()).await;
 
         let requested = service.take_captured_requests().remove(0).uri;
         (result, requested)
@@ -215,7 +213,7 @@ mod tests {
         "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
     )]
     #[case(
-        "https://example.com/tenant/a?x=1#y",
+        "https://example.com/tenant/a",
         "https://example.com/.well-known/oauth-authorization-server/tenant/a"
     )]
     #[case(
@@ -226,7 +224,7 @@ mod tests {
         #[case] issuer: &str,
         #[case] expected: &str,
     ) {
-        let url = discovery_url(&HttpsUrl::new(issuer).unwrap());
+        let url = discovery_url(&Issuer::new(issuer).unwrap());
 
         assert_eq!(url.as_str(), expected);
     }
@@ -310,7 +308,7 @@ mod tests {
     async fn a_discovery_response_that_cannot_be_read_is_a_read_error() {
         let result = discover(
             &mut broken_body_service(),
-            &HttpsUrl::new(ISSUER).unwrap(),
+            &Issuer::new(ISSUER).unwrap(),
             now(),
         )
         .await;

@@ -5,7 +5,7 @@ use crate::profile_name::ProfileName;
 
 mod backend;
 #[cfg(test)]
-use backend::MockKeyringBackend;
+pub(crate) use backend::MockKeyringBackend;
 pub(crate) use backend::{KeychainAccount, KeychainService, KeyringBackend};
 
 // Also compiled under `test` so its pure parsing/quoting tests run on every OS.

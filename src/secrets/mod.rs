@@ -40,28 +40,53 @@ pub fn get_secret_store() -> Result<Box<dyn SecretStore>, GetCLICfgFilePathError
 
 /// The store of [`get_secret_store`], for a config file at another place.
 pub fn secret_store_at(config_file: PathBuf) -> Box<dyn SecretStore> {
-    let config_file = LegacySecretStore::new(config_file);
     #[cfg(not(target_os = "wasi"))]
-    if let Some(keyring) = keyring::KeyringSecretStore::new() {
-        return Box::new(fallback::FallbackSecretStore::new(keyring, config_file));
-    }
-    Box::new(config_file)
+    return secret_store_with(keyring::OsKeyring, config_file);
+    #[cfg(target_os = "wasi")]
+    Box::new(LegacySecretStore::new(config_file))
 }
 
-// The keyring here is the mock of the `keyring` crate, which macOS does not
-// use; the test files need a temp directory, which WASI does not have.
-#[cfg(all(test, not(any(target_os = "macos", target_os = "wasi"))))]
+/// The keyring behind `backend` when it is reachable, with the config file
+/// for what it does not have. Else only the config file.
+#[cfg(not(target_os = "wasi"))]
+fn secret_store_with(
+    backend: impl keyring::KeyringBackend + 'static,
+    config_file: PathBuf,
+) -> Box<dyn SecretStore> {
+    let config_file = LegacySecretStore::new(config_file);
+    match keyring::KeyringSecretStore::with_backend(backend) {
+        Some(keyring) => Box::new(fallback::FallbackSecretStore::new(keyring, config_file)),
+        None => Box::new(config_file),
+    }
+}
+
+// WASI has no keyring, and no temp directory for the test files.
+#[cfg(all(test, not(target_os = "wasi")))]
 mod tests {
+    use rstest::rstest;
+
+    use super::keyring::MockKeyringBackend;
     use super::*;
     use crate::profile_name::ProfileName;
     use crate::test_files::file_with;
 
-    #[test]
-    fn credentials_the_keyring_does_not_have_are_read_from_the_config_file() {
-        ::keyring::set_default_credential_builder(::keyring::mock::default_credential_builder());
+    /// A keyring that holds nothing.
+    fn empty_keyring(reachable: bool) -> MockKeyringBackend {
+        let mut backend = MockKeyringBackend::new();
+        backend.expect_is_available().return_const(reachable);
+        backend.expect_get().returning(|_, _| Ok(None));
+        backend
+    }
+
+    #[rstest]
+    #[case::keyring_not_reachable(false)]
+    #[case::keyring_without_the_credentials(true)]
+    fn credentials_the_keyring_does_not_give_are_read_from_the_config_file(
+        #[case] reachable: bool,
+    ) {
         let file = file_with("[default]\npublic_api_key = 'public'\nprivate_api_key = 'private'\n");
 
-        let secret = secret_store_at(file.path().to_path_buf())
+        let secret = secret_store_with(empty_keyring(reachable), file.path().to_path_buf())
             .get(&ProfileName::default(), SecretKind::ApiKeys)
             .unwrap();
 

@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::{
     base_url::BaseUrl,
-    https_url::HttpsUrl,
+    https_url::Issuer,
     secrets::{AuthCodeClientId, DeviceFlowClientId},
 };
 
@@ -96,7 +96,7 @@ pub struct AtlasCLIConfig {
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
     #[serde(default, deserialize_with = "absent_if_empty")]
-    pub auth_server_url: Option<HttpsUrl>,
+    pub auth_server_url: Option<Issuer>,
 
     /// OAuth2 client ID override for `user_account` logins. Set through
     /// `MONGODB_ATLAS_AUTH_CLIENT_ID`. Not `client_id`, which is also the
@@ -145,7 +145,7 @@ impl AtlasCLIConfig {
     /// Priority (matching the Go CLI):
     /// 1. `auth_server_url` from the config
     /// 2. Default issuer derived from the `service` field
-    pub fn auth_server_issuer(&self) -> HttpsUrl {
+    pub fn auth_server_issuer(&self) -> Issuer {
         self.auth_server_url.clone().unwrap_or_else(|| {
             self.service
                 .unwrap_or_default()
@@ -357,7 +357,7 @@ mod tests {
         #[case] expected: &str,
     ) {
         let config = AtlasCLIConfig {
-            auth_server_url: auth_server_url.map(|url| HttpsUrl::new(url).unwrap()),
+            auth_server_url: auth_server_url.map(|url| Issuer::new(url).unwrap()),
             service,
             ..Default::default()
         };

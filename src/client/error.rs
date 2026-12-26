@@ -32,7 +32,7 @@ use crate::secrets::SecretStoreError;
 ///         // Handle HTTP client errors (timeouts, connection refused, etc.)
 ///     }
 ///     AuthError::TokenAcquisitionFailed(OAuthError::TokenEndpointError {
-///         status: StatusCode::BAD_REQUEST,
+///         code: Some(TokenErrorCode::InvalidGrant),
 ///         ..
 ///     }) => {
 ///         // The refresh token was rejected: log in again.

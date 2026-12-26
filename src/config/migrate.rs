@@ -45,6 +45,15 @@ pub(super) fn to_latest(version: ConfigVersion, profile: &mut Table) {
     }
 }
 
+/// Rewrites the global properties of a file, as written by `version`, to
+/// the latest version. Credentials at the top level are not looked at (see
+/// the module doc), so only an `auth_type` that is written there changes.
+pub(super) fn global_to_latest(version: ConfigVersion, global: &mut Table) {
+    if version < ConfigVersion::V3 {
+        rename_user_account_to_legacy(global);
+    }
+}
+
 /// Version 1 has no `auth_type`: a profile authenticates with the
 /// credentials it holds. A profile without credentials is left alone.
 fn set_auth_type_from_credentials(profile: &mut Table) {

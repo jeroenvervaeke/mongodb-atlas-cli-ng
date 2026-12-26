@@ -58,7 +58,7 @@ use url::Url;
 
 use crate::base_url::BaseUrl;
 use crate::config::{UserAccountSession, UserAccountSessionStore};
-use crate::https_url::HttpsUrl;
+use crate::https_url::Issuer;
 use crate::secrets::{ApiKeys, AuthCodeClientId, DeviceFlowClientId, ServiceAccount, UserAccount};
 
 use super::cached_token::CachedToken;
@@ -147,7 +147,7 @@ impl AuthenticationLayer {
     pub fn user_account(
         account: UserAccount,
         session: UserAccountSession,
-        default_issuer: HttpsUrl,
+        default_issuer: Issuer,
         client_id: AuthCodeClientId,
         persistence: TokenPersistence,
         session_store: Box<dyn UserAccountSessionStore>,

@@ -152,7 +152,7 @@ mod tests {
     };
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
-    use crate::https_url::HttpsUrl;
+    use crate::https_url::Issuer;
     use crate::secrets::{ApiKeys, MockSecretStore, SecretKind, ServiceAccount};
     use crate::test_http::{
         CapturedRequest, MockHttpService, ok_response, response, unauthorized_response,
@@ -397,9 +397,9 @@ mod tests {
     #[tokio::test]
     async fn a_user_account_is_refreshed_at_the_issuer_of_its_tokens() {
         let config = AtlasCLIConfig {
-            auth_server_url: Some(HttpsUrl::new("https://configured.example.com").unwrap()),
+            auth_server_url: Some(Issuer::new("https://configured.example.com").unwrap()),
             user_account_session: expired(UserAccountSession {
-                auth_server_issuer: Some(HttpsUrl::new("https://authorize.example.com").unwrap()),
+                auth_server_issuer: Some(Issuer::new("https://authorize.example.com").unwrap()),
                 ..Default::default()
             }),
             ..config_with(AuthType::UserAccount)

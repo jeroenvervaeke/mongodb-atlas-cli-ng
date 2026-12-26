@@ -11,7 +11,7 @@ use serde::Deserialize;
 use super::auth_server::CachedAuthServerMetadata;
 use super::property::{absent_if_empty, absent_if_unreadable};
 use crate::{
-    https_url::HttpsUrl,
+    https_url::Issuer,
     path::{GetCLICfgFilePathError, config_file},
     profile_name::ProfileName,
     toml_file::{self, ReadTomlFileError, UpdateTomlFileError, WriteTomlFileError, set_or_remove},
@@ -34,7 +34,7 @@ pub struct UserAccountSession {
     pub token_expiry: Option<DateTime<Utc>>,
     /// The Authorization Server that issued the tokens.
     #[serde(default, deserialize_with = "absent_if_empty")]
-    pub auth_server_issuer: Option<HttpsUrl>,
+    pub auth_server_issuer: Option<Issuer>,
     /// The cached discovery document of the Authorization Server.
     #[serde(default, deserialize_with = "absent_if_unreadable")]
     pub auth_server_metadata: Option<CachedAuthServerMetadata>,

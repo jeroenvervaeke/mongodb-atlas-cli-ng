@@ -42,11 +42,8 @@ impl CachedToken {
     /// That is from `TOKEN_EXPIRY_BUFFER` (30 seconds) before its expiry. A token
     /// without a known expiry is never expired.
     pub(crate) fn is_expired(&self, now: DateTime<Utc>) -> bool {
-        // A `now` too late to add the buffer to is later than any expiry.
-        let use_until = now
-            .checked_add_signed(TOKEN_EXPIRY_BUFFER)
-            .unwrap_or(DateTime::<Utc>::MAX_UTC);
-        self.expires_at.is_some_and(|expiry| use_until >= expiry)
+        self.expires_at
+            .is_some_and(|expiry| expiry.signed_duration_since(now) <= TOKEN_EXPIRY_BUFFER)
     }
 
     /// The form the token has in a secret store.
@@ -101,13 +98,6 @@ mod tests {
         let token = CachedToken::new(access_token());
 
         assert!(!token.is_expired(DateTime::<Utc>::MAX_UTC));
-    }
-
-    #[test]
-    fn a_now_too_late_to_add_the_buffer_to_is_after_every_expiry() {
-        let now = DateTime::<Utc>::MAX_UTC - TimeDelta::seconds(10);
-
-        assert!(expiring(DateTime::<Utc>::MAX_UTC).is_expired(now));
     }
 
     #[rstest]

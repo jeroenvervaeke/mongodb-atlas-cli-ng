@@ -8,7 +8,7 @@ use serde::de::IntoDeserializer;
 
 use super::property::{UnknownVariant, from_str_by_name};
 use crate::base_url::BaseUrl;
-use crate::https_url::HttpsUrl;
+use crate::https_url::Issuer;
 use crate::secrets::DeviceFlowClientId;
 
 /// The device-flow client of the Atlas CLI in commercial Atlas.
@@ -69,11 +69,11 @@ impl Service {
 
     /// The Authorization Server that issues `user_account` tokens for this
     /// service environment.
-    pub fn default_auth_server_issuer(&self) -> HttpsUrl {
+    pub fn default_auth_server_issuer(&self) -> Issuer {
         let issuer = match self {
             Service::Cloud => "https://authorize.mongodb.com",
             Service::CloudGov => "https://authorize.mongodbgov.com",
         };
-        HttpsUrl::new(issuer).expect("the literal is an absolute https URL")
+        Issuer::new(issuer).expect("the literal is an https URL without query or fragment")
     }
 }

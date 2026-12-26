@@ -249,9 +249,9 @@ fn emit_original_struct(code: &ParsedInput, original: &syn::ItemStruct) -> Token
         item.attrs
             .insert(0, syn::parse_quote!(#[derive(#private::serde::Serialize)]));
     } else {
-        // For GET/DELETE there is no body field referencing this struct, so inject
-        // #[allow(dead_code)] into the generated output so the user can still
-        // derive traits without seeing a dead_code warning in their own source.
+        // For GET and DELETE nothing uses the annotated struct: no body field
+        // refers to it and it is never constructed. Without this the user gets
+        // a dead_code warning on their own struct.
         let allow_dead_code: syn::Attribute = syn::parse_quote!(#[allow(dead_code)]);
         item.attrs.insert(0, allow_dead_code);
     }
