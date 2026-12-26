@@ -220,6 +220,10 @@ mod tests {
         "https://example.com/tenant/",
         "https://example.com/.well-known/oauth-authorization-server/tenant"
     )]
+    #[case::port(
+        "https://localhost:8443/tenant",
+        "https://localhost:8443/.well-known/oauth-authorization-server/tenant"
+    )]
     fn discovery_url_puts_the_well_known_path_before_the_issuer_path(
         #[case] issuer: &str,
         #[case] expected: &str,
@@ -289,12 +293,13 @@ mod tests {
         )
         .await;
 
-        assert!(matches!(
-            result,
-            Err(DiscoverError::Discovery(
-                DiscoveryError::IssuerMismatch { .. }
-            ))
-        ));
+        let Err(DiscoverError::Discovery(DiscoveryError::IssuerMismatch { expected, actual })) =
+            result
+        else {
+            panic!("expected an issuer mismatch, got {result:?}");
+        };
+        assert_eq!(*expected, Issuer::new(ISSUER).unwrap());
+        assert_eq!(*actual, Issuer::new("https://evil.example").unwrap());
     }
 
     #[tokio::test]

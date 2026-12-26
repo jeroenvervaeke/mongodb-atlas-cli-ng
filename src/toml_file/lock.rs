@@ -15,6 +15,9 @@ pub(super) struct Guard {
 /// is replaced by every write.
 pub(super) fn exclusive(path: &Path) -> io::Result<Guard> {
     let lock_path = path.with_added_extension("lock");
+    // Two opens and not one with `create(true)`: only a lock file that is new
+    // is given to the owner of `path`, who has to be able to open it later. One
+    // that exists can be a link, with which a user makes root give them any file.
     let created = OpenOptions::new()
         .create_new(true)
         .write(true)

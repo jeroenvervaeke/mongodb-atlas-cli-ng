@@ -20,6 +20,7 @@ use url::Url;
 use url::form_urlencoded::{self, Serializer};
 
 use crate::body;
+use crate::config::absent_if_empty;
 use crate::secrets::{AccessToken, ClientId, ClientSecret, RefreshToken};
 
 /// The response of an OAuth2 token endpoint.
@@ -37,7 +38,9 @@ pub(crate) struct OAuthTokenResponse {
     pub(crate) access_token: AccessToken,
 
     /// A new refresh token that replaces the one that was sent, when the
-    /// server rotates refresh tokens.
+    /// server rotates refresh tokens. An empty one counts as "not rotated", as
+    /// in the Authorization Code flow of the Go Atlas CLI.
+    #[serde(default, deserialize_with = "absent_if_empty")]
     pub(crate) refresh_token: Option<RefreshToken>,
 
     /// The lifetime of the access token. The token endpoint gives it in
@@ -384,6 +387,11 @@ mod tests {
         );
         assert_eq!(response(None).expiry(now), None);
         assert_eq!(response(Some(Duration::MAX)).expiry(now), None);
+        // Fits in a `TimeDelta`, but the date is out of range.
+        assert_eq!(
+            response(Some(Duration::from_secs(10_000_000_000_000))).expiry(now),
+            None
+        );
     }
 
     #[test]
@@ -409,6 +417,13 @@ mod tests {
 
         assert!(response.refresh_token.is_none());
         assert!(response.expires_in.is_none());
+    }
+
+    #[rstest]
+    #[case::empty(r#"{"access_token":"a","refresh_token":""}"#)]
+    #[case::null(r#"{"access_token":"a","refresh_token":null}"#)]
+    fn a_refresh_token_without_a_value_is_absent(#[case] json: &str) {
+        assert!(parse(json).unwrap().refresh_token.is_none());
     }
 
     #[rstest]

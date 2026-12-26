@@ -33,7 +33,8 @@ pub use service::Service;
 pub use version::InvalidConfigVersion;
 
 use auth_type::absent_if_no_auth;
-use property::{absent_if_empty, go_bool};
+pub(crate) use property::absent_if_empty;
+use property::go_bool;
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
     UserAccountSessionStore, get_session_store,

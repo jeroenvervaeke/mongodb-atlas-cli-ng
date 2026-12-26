@@ -9,6 +9,9 @@ use crate::profile_name::ProfileName;
 /// how the Go Atlas CLI finds the credentials of a profile that was never
 /// migrated to the keyring, like every profile of config version 1.
 ///
+/// A [`Secret::ServiceAccountToken`] is only read from `primary`: it is a cache,
+/// and one in `fallback` can be of credentials that were replaced in `primary`.
+///
 /// `set` writes to `primary`. If `fallback` already holds a secret of that
 /// kind, `set` then replaces it there too; otherwise `fallback` is not
 /// written. A copy in `fallback` that cannot be read as that kind counts as
@@ -43,8 +46,8 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
         kind: SecretKind,
     ) -> Result<Option<Secret>, SecretStoreError> {
         match self.primary.get(profile_name, kind)? {
-            Some(secret) => Ok(Some(secret)),
-            None => self.fallback.get(profile_name, kind),
+            None if is_read_from_fallback(kind) => self.fallback.get(profile_name, kind),
+            secret => Ok(secret),
         }
     }
 
@@ -58,7 +61,8 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
         };
 
         if let Err(error) = self.primary.set(profile_name, secret.clone()) {
-            let copy_is_read = matches!(self.primary.get(profile_name, kind), Ok(None));
+            let copy_is_read = is_read_from_fallback(kind)
+                && matches!(self.primary.get(profile_name, kind), Ok(None));
             if copy_is_read
                 && copy.as_ref() != Some(&secret)
                 && let Err(e) = self.fallback.set(profile_name, secret)
@@ -76,11 +80,16 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
     }
 }
 
+fn is_read_from_fallback(kind: SecretKind) -> bool {
+    kind != SecretKind::ServiceAccountToken
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::secrets::secret::test_service_account_token;
     use crate::secrets::{ApiKeys, MockSecretStore};
 
     fn secret(public_api_key: &str) -> Secret {
@@ -137,6 +146,35 @@ mod tests {
         );
 
         assert_eq!(found.unwrap(), Some(secret("fallback")));
+    }
+
+    /// It can be of credentials that were replaced in the primary.
+    #[test]
+    fn a_service_account_token_is_not_read_from_the_fallback() {
+        let mut primary = MockSecretStore::new();
+        primary.expect_get().times(1).returning(|_, _| Ok(None));
+
+        let found = FallbackSecretStore::new(primary, MockSecretStore::new())
+            .get(&ProfileName::default(), SecretKind::ServiceAccountToken);
+
+        assert_eq!(found.unwrap(), None);
+    }
+
+    /// `get` does not read that copy.
+    #[test]
+    fn a_failing_primary_write_leaves_a_service_account_token_in_the_fallback_alone() {
+        let mut fallback = MockSecretStore::new();
+        fallback
+            .expect_get()
+            .times(1)
+            .returning(|_, _| Ok(Some(test_service_account_token(None))));
+        let mut store =
+            FallbackSecretStore::new(expect_failing_set(MockSecretStore::new()), fallback);
+
+        assert!(is_unavailable(store.set(
+            &ProfileName::default(),
+            test_service_account_token(Some(1_700_000_000)),
+        )));
     }
 
     #[test]

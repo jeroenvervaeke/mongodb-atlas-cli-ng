@@ -285,9 +285,12 @@ async fn execute(server: &MockHttpService) -> Result<String, OperationError<Tran
         .await
 }
 
+#[rstest::rstest]
+#[case::ok(StatusCode::OK)]
+#[case::created(StatusCode::CREATED)]
 #[tokio::test]
-async fn success_is_the_parsed_response_of_one_request() {
-    let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
+async fn success_is_the_parsed_response_of_one_request(#[case] status: StatusCode) {
+    let server = MockHttpService::new(vec![response(status, "hello")]);
 
     let parsed = execute(&server).await.unwrap();
 

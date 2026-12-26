@@ -67,14 +67,6 @@ impl FromStr for PathParameter {
     }
 }
 
-impl TryFrom<String> for PathParameter {
-    type Error = InvalidPathParameter;
-
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
 /// An Atlas id is 24 hexadecimal digits, which is always a valid parameter.
 macro_rules! from_id {
     ($id:ty) => {
@@ -159,10 +151,11 @@ mod tests {
         assert_eq!(PathParameter::new(value), Err(expected));
     }
 
-    #[rstest]
-    #[case::from_str("".parse::<PathParameter>())]
-    #[case::try_from(PathParameter::try_from(String::new()))]
-    fn every_way_in_goes_through_new(#[case] parsed: Result<PathParameter, InvalidPathParameter>) {
-        assert_eq!(parsed, Err(InvalidPathParameter::Empty));
+    #[test]
+    fn a_parsed_value_is_checked_too() {
+        assert_eq!(
+            "".parse::<PathParameter>(),
+            Err(InvalidPathParameter::Empty)
+        );
     }
 }

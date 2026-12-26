@@ -15,7 +15,7 @@ pub(super) fn non_empty_string<'de, D: Deserializer<'de>>(
 
 /// A property that is absent when it is cleared. Any other value has to
 /// parse.
-pub(super) fn absent_if_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn absent_if_empty<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: FromStr,

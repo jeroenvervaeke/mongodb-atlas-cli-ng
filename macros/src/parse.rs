@@ -424,6 +424,10 @@ mod tests {
         "2025-01-01.upcoming",
         VersionKind::Upcoming(Date { year: 2025, month: 1, day: 1 })
     )]
+    #[case::last_day_of_the_year(
+        "2024-12-31",
+        VersionKind::Date(Date { year: 2024, month: 12, day: 31 })
+    )]
     fn parses_version(#[case] version: &str, #[case] expected: VersionKind) {
         let attr = format!(r#"method = GET, version = "{version}""#);
         assert_eq!(parsed(&attr, ITEM).version, expected);

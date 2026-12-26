@@ -75,11 +75,7 @@ fn without_secrets(config: Option<Table>, profile_name: &ProfileName) -> Option<
     // `client_id` is a secret next to a `client_secret`; without one,
     // or next to a cleared one, it is the client id override of a
     // device-flow login.
-    let is_service_account = match string_of(profile, SecretKey::ClientSecret) {
-        Ok(stored) => stored.is_some_and(|secret| !secret.is_empty()),
-        // Not text: still a stored value.
-        Err(_) => true,
-    };
+    let is_service_account = toml_file::is_set(profile, SecretKey::ClientSecret.as_str());
     let mut held_a_secret = false;
     for key in SecretKey::ALL {
         if *key == SecretKey::ClientId && !is_service_account {

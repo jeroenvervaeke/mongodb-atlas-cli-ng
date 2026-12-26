@@ -193,7 +193,20 @@ fn dangling_target(path: &Path) -> PathBuf {
     target
 }
 
-// Edits of a table that was read.
+// Helpers for a table that was read.
+
+/// Whether a profile holds a value for the secret `key`.
+///
+/// The Go Atlas CLI clears a secret by writing an empty string, or an empty
+/// table when it moved the secret to the keyring.
+pub(crate) fn is_set(profile: &Table, key: &str) -> bool {
+    match profile.get(key) {
+        None => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Table(value)) => !value.is_empty(),
+        Some(_) => true,
+    }
+}
 
 /// Sets `key` to `value`, or removes it when there is no value.
 pub(crate) fn set_or_remove(table: &mut Table, key: &str, value: Option<String>) {
@@ -623,6 +636,17 @@ mod tests {
         write(&path, &table("version = 3")).unwrap();
 
         assert_eq!(read(&path).unwrap(), Some(table("version = 3")));
+    }
+
+    #[rstest::rstest]
+    #[case::absent("", false)]
+    #[case::empty_string("access_token = ''", false)]
+    #[case::empty_table("[access_token]", false)]
+    #[case::string("access_token = 'a'", true)]
+    #[case::not_a_string("access_token = 1", true)]
+    #[case::table("[access_token]\nx = 1", true)]
+    fn a_secret_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
+        assert_eq!(is_set(&table(profile), "access_token"), expected);
     }
 
     #[test]

@@ -57,6 +57,13 @@ impl<B: KeyringBackend> SecretStore for KeyringSecretStore<B> {
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
         let service = KeychainService::for_profile(profile_name);
         let entries = secret.entries();
+        // A token without its client id is not read. Otherwise a write that stops
+        // halfway leaves the new token next to the client id of the one before
+        // it, and requests of that client would run as the new one.
+        if secret.kind() == SecretKind::ServiceAccountToken {
+            self.backend
+                .delete(&service, SecretKey::ServiceAccountTokenClientId.into())?;
+        }
         // Clear stale values before writing the new ones: if a delete fails
         // midway we must not leave a fresh client_id paired with the previous
         // account's access token.

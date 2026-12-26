@@ -136,6 +136,17 @@ async fn a_rejected_token_is_refreshed_and_the_request_is_sent_once_more() {
 }
 
 #[tokio::test]
+async fn an_error_status_other_than_401_is_returned_without_a_refresh() {
+    let layer = legacy_layer(MockSecretStore::new());
+    let mock_svc = MockHttpService::new(vec![response(StatusCode::FORBIDDEN, "")]);
+
+    let status = call_api(&layer, &mock_svc).await.unwrap();
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(mock_svc.take_captured_requests().len(), 1);
+}
+
+#[tokio::test]
 async fn a_second_401_is_returned_to_the_caller() {
     let layer = legacy_layer(any_store());
     let mock_svc = MockHttpService::new(vec![

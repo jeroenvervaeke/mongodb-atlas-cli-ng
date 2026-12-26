@@ -93,6 +93,11 @@ pub(crate) fn authorization<B>(
 /// A server can offer several schemes, each in its own `WWW-Authenticate`
 /// header. Several in one header are not split: only the scheme the header
 /// starts with counts. Scheme names are case-insensitive (RFC 9110 §11.1).
+///
+/// Of several Digest challenges the first one that can be parsed counts: the
+/// server offers them in order of preference (RFC 7616 §3.7), and one with an
+/// unknown algorithm does not parse. When there is none, the error is that of
+/// the first one.
 fn extract_digest_challenge<B>(
     response: &Response<B>,
 ) -> Result<Option<WwwAuthenticateHeader>, DigestError> {
@@ -100,17 +105,24 @@ fn extract_digest_challenge<B>(
         return Ok(None);
     }
 
+    let mut first_error = None;
     for value in response.headers().get_all(WWW_AUTHENTICATE) {
         let Some(parameters) = digest_parameters(value.as_bytes()) else {
             continue;
         };
-        let parameters = str::from_utf8(parameters).map_err(DigestError::InvalidChallengeText)?;
-        return digest_auth::parse(parameters)
-            .map(Some)
-            .map_err(|e| DigestError::InvalidChallenge(e.into()));
+        match parse_challenge(parameters) {
+            Ok(challenge) => return Ok(Some(challenge)),
+            Err(e) => {
+                first_error.get_or_insert(e);
+            }
+        }
     }
+    first_error.map_or(Ok(None), Err)
+}
 
-    Ok(None)
+fn parse_challenge(parameters: &[u8]) -> Result<WwwAuthenticateHeader, DigestError> {
+    let parameters = str::from_utf8(parameters).map_err(DigestError::InvalidChallengeText)?;
+    digest_auth::parse(parameters).map_err(|e| DigestError::InvalidChallenge(e.into()))
 }
 
 /// What follows the scheme of a Digest challenge. `None` for another scheme.
@@ -176,6 +188,11 @@ mod tests {
     #[rstest]
     #[case::only_digest(&[DIGEST_CHALLENGE])]
     #[case::after_another_scheme(&[r#"Basic realm="test""#, DIGEST_CHALLENGE])]
+    #[case::after_an_unknown_algorithm(&[
+        r#"Digest realm="r", qop="auth", algorithm=SHA-999, nonce="n""#,
+        DIGEST_CHALLENGE,
+    ])]
+    #[case::before_an_invalid_one(&[DIGEST_CHALLENGE, "Digest this-is-not-valid"])]
     #[case::lowercase_scheme(&[r#"digest realm="test@example.org", qop="auth", nonce="abc123""#])]
     fn finds_the_digest_challenge_of_a_401(#[case] challenges: &[&str]) {
         let challenge = extract_digest_challenge(&unauthorized(challenges))
@@ -212,6 +229,17 @@ mod tests {
         let result = extract_digest_challenge(&unauthorized(&["Digest this-is-not-valid"]));
 
         assert!(matches!(result, Err(DigestError::InvalidChallenge(_))));
+    }
+
+    #[test]
+    fn of_two_invalid_digest_challenges_the_first_error_is_returned() {
+        let result = extract_digest_challenge(&unauthorized(&[
+            r#"Digest realm="r", algorithm=SHA-999, nonce="n""#,
+            "Digest this-is-not-valid",
+        ]));
+
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("SHA-999"), "{error}");
     }
 
     /// A header value may hold bytes that are not UTF-8.

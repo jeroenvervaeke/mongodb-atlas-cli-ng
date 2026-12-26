@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::*;
@@ -137,6 +138,7 @@ fn set_writes_nothing_when_clearing_a_stale_value_fails() {
 #[test]
 fn set_stores_every_value_under_its_key() {
     let mut backend = MockKeyringBackend::new();
+    backend.expect_delete().returning(|_, _| Ok(()));
     backend
         .expect_set()
         .times(3)
@@ -154,6 +156,81 @@ fn set_stores_every_value_under_its_key() {
     let secret = test_service_account_token(Some(1_700_000_000));
 
     store(backend).set(&ProfileName::default(), secret).unwrap();
+}
+
+#[test]
+fn a_service_account_token_loses_its_client_id_before_anything_else() {
+    let (backend, calls) = recording_backend();
+
+    store(backend)
+        .set(&ProfileName::default(), test_service_account_token(None))
+        .unwrap();
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            "delete service_account_token_client_id",
+            "delete service_account_token_expires_at",
+            "set service_account_access_token",
+            "set service_account_token_client_id",
+        ]
+    );
+}
+
+/// A backend that keeps `items` and fails the write with index `failing`.
+fn backend_that_fails_a_write(items: &[(&str, &str)], failing: usize) -> MockKeyringBackend {
+    let items: HashMap<String, String> = items
+        .iter()
+        .map(|(account, value)| (account.to_string(), value.to_string()))
+        .collect();
+    let items = Arc::new(Mutex::new(items));
+    let mut backend = MockKeyringBackend::new();
+    let stored = items.clone();
+    backend
+        .expect_get()
+        .returning(move |_, account| Ok(stored.lock().unwrap().get(account.as_str()).cloned()));
+    let stored = items.clone();
+    backend.expect_delete().returning(move |_, account| {
+        stored.lock().unwrap().remove(account.as_str());
+        Ok(())
+    });
+    let mut writes = 0;
+    backend.expect_set().returning(move |_, account, value| {
+        if writes == failing {
+            return Err(SecretStoreError::unavailable("locked"));
+        }
+        writes += 1;
+        items
+            .lock()
+            .unwrap()
+            .insert(account.as_str().to_string(), value.to_string());
+        Ok(())
+    });
+    backend
+}
+
+/// Otherwise it would pass for a token of the client before it.
+#[rstest::rstest]
+fn a_service_account_token_that_is_only_half_written_is_not_read(
+    #[values(0, 1, 2)] failing: usize,
+) {
+    let mut store = store(backend_that_fails_a_write(
+        &[
+            ("service_account_access_token", "OLD-TOKEN"),
+            ("service_account_token_expires_at", "1600000000"),
+            ("service_account_token_client_id", "OLD-CLIENT"),
+        ],
+        failing,
+    ));
+
+    let written = store.set(
+        &ProfileName::default(),
+        test_service_account_token(Some(1_700_000_000)),
+    );
+
+    assert!(written.is_err());
+    let read = store.get(&ProfileName::default(), SecretKind::ServiceAccountToken);
+    assert_eq!(read.unwrap(), None);
 }
 
 #[test]
