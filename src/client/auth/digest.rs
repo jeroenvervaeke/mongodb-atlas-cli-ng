@@ -46,7 +46,7 @@ where
 #[cfg(test)]
 mod tests {
     use http::StatusCode;
-    use http::header::WWW_AUTHENTICATE;
+    use http::header::{ACCEPT, WWW_AUTHENTICATE};
 
     use super::super::AuthenticationLayer;
     use super::*;
@@ -113,7 +113,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_answer_to_a_challenge_is_the_same_request_with_its_body() {
+    async fn the_digest_answer_signs_the_method() {
+        let challenge = r#"Digest realm="r", qop="auth", algorithm=MD5, nonce="n""#;
+        let mock_svc = MockHttpService::new(vec![challenge_response(challenge), ok_response()]);
+
+        call_request(&api_keys_layer(), &mock_svc, post_request())
+            .await
+            .unwrap();
+
+        let answer = digest_answer(&mock_svc.take_captured_requests()[1]);
+        let mut context = digest_auth::AuthContext::new_post(
+            "my-public-key",
+            "my-private-key",
+            "/test",
+            None::<&[u8]>,
+        );
+        context.cnonce = answer.cnonce.clone().map(Into::into);
+        let expected = digest_auth::parse(challenge)
+            .unwrap()
+            .respond(&context)
+            .unwrap();
+        assert_eq!(answer.response, expected.response);
+    }
+
+    #[tokio::test]
+    async fn the_answer_to_a_challenge_is_the_same_request_with_its_headers_and_body() {
         let mock_svc = MockHttpService::new(vec![
             challenge_response(r#"Digest realm="r", qop="auth", algorithm=MD5, nonce="n""#),
             ok_response(),
@@ -126,6 +150,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let captured = mock_svc.take_captured_requests();
         assert_eq!(captured[1].method, http::Method::POST);
+        assert_eq!(captured[1].headers[ACCEPT], captured[0].headers[ACCEPT]);
         assert_eq!(captured[1].body, captured[0].body);
         assert!(!captured[1].body.is_empty());
     }

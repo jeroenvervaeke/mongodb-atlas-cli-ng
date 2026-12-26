@@ -2,11 +2,12 @@ use http::Method;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
+use tower::limit::ConcurrencyLimit;
 
 use super::*;
 use crate::atlas::{ResponseType, Version};
 use crate::test_http::{
-    MockHttpService, NeedsReady, NeverReady, TransportError, broken_body_service, response,
+    MockHttpService, NeverReady, TransportError, broken_body_service, response,
 };
 
 fn base_url() -> BaseUrl {
@@ -336,10 +337,11 @@ async fn a_body_that_cannot_be_read_is_a_body_error() {
 
 #[tokio::test]
 async fn the_service_that_was_polled_ready_is_the_one_that_is_called() {
-    let server = NeedsReady::new(MockHttpService::new(vec![response(
-        StatusCode::OK,
-        "hello",
-    )]));
+    // Panics when it is called without `poll_ready`, and a clone is not ready.
+    let server = ConcurrencyLimit::new(
+        MockHttpService::new(vec![response(StatusCode::OK, "hello")]),
+        1,
+    );
 
     let result = layer().layer(server).oneshot(TestOperation::json()).await;
 

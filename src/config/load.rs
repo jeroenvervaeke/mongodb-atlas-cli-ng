@@ -133,6 +133,8 @@ fn environment_source(mut variables: config::Map<String, String>) -> Environment
         PREFIX
     };
     if has_legacy_variables {
+        // The source below reads one prefix, `MCLI` here, so the value of the
+        // `MONGODB_ATLAS_*` variable takes the place of the `MCLI_*` one.
         for property in NEVER_LEGACY {
             let legacy_name = format!("{LEGACY_PREFIX}_{property}");
             variables.retain(|name, _| !name.eq_ignore_ascii_case(&legacy_name));

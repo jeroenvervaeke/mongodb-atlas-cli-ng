@@ -635,8 +635,6 @@ mod tests {
         assert_eq!(profile, table("org_id = 'c'"));
     }
 
-    /// On WASI the name of the temp file is random.
-    #[cfg(not(target_os = "wasi"))]
     #[test]
     fn an_update_that_cannot_be_written_is_an_error() {
         let dir = TempDir::new().unwrap();

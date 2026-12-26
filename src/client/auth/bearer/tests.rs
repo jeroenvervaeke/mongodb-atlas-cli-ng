@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use chrono::TimeDelta;
 use http::Method;
+use http::header::ACCEPT;
 use rstest::rstest;
 #[cfg(not(target_os = "wasi"))]
 use tower::Layer;
@@ -569,6 +570,28 @@ async fn a_discovery_that_gets_no_answer_is_an_inner_error_and_nothing_is_persis
 }
 
 #[tokio::test]
+async fn the_session_is_not_saved_when_the_tokens_of_a_user_account_cannot_be() {
+    // The session store expects no call.
+    let layer = user_account_layer(
+        expired(UserAccountSession {
+            auth_server_metadata: Some(fresh_metadata()),
+            ..Default::default()
+        }),
+        store_failing(1, 1),
+        MockUserAccountSessionStore::new(),
+    );
+    let mock_svc = MockHttpService::new(vec![token_endpoint_response(
+        "new-access-token",
+        None,
+        Some(3600),
+    )]);
+
+    let error = call_api(&layer, &mock_svc).await.unwrap_err();
+
+    assert!(matches!(error, AuthError::SecretStoreError(_)), "{error:?}");
+}
+
+#[tokio::test]
 async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_then_on() {
     let mut session_store = MockUserAccountSessionStore::new();
     // The request that refreshed, and the retry of the next request.
@@ -604,7 +627,7 @@ async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_t
 }
 
 #[tokio::test]
-async fn a_rejected_token_sends_the_request_once_more_with_its_body() {
+async fn a_rejected_token_sends_the_request_once_more_with_its_headers_and_body() {
     let layer = legacy_layer(any_store());
     let mock_svc = MockHttpService::new(vec![
         unauthorized_response(),
@@ -619,6 +642,7 @@ async fn a_rejected_token_sends_the_request_once_more_with_its_body() {
     assert_eq!(status, StatusCode::OK);
     let captured = mock_svc.take_captured_requests();
     assert_eq!(captured[2].method, Method::POST);
+    assert_eq!(captured[2].headers[ACCEPT], captured[0].headers[ACCEPT]);
     assert_eq!(captured[2].body, captured[0].body);
     assert!(!captured[2].body.is_empty());
 }

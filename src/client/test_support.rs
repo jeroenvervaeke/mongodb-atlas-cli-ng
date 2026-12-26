@@ -141,9 +141,13 @@ pub(crate) async fn call_request(
     Ok(response.status())
 }
 
-/// A POST to [`API_URL`] with a JSON body.
+/// A POST to [`API_URL`] with an `Accept` header and a JSON body.
 pub(crate) fn post_request() -> Request<Full<Bytes>> {
     Request::post(API_URL)
+        .header(
+            http::header::ACCEPT,
+            "application/vnd.atlas.2024-08-05+json",
+        )
         .body(Full::new(Bytes::from_static(br#"{"name":"c0"}"#)))
         .unwrap()
 }

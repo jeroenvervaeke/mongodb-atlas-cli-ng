@@ -1,3 +1,5 @@
+use tracing::warn;
+
 use super::{Secret, SecretKind, SecretStore, SecretStoreError};
 use crate::profile_name::ProfileName;
 
@@ -11,8 +13,11 @@ use crate::profile_name::ProfileName;
 /// kind, `set` then replaces it there too; otherwise `fallback` is not
 /// written. A copy in `fallback` that cannot be read as that kind counts as
 /// one to replace: otherwise it would stop every write. `primary` goes
-/// first: when its write fails `fallback` is not touched, and when the write
-/// to `fallback` fails `get` still reads the new secret.
+/// first: when the write to `fallback` fails `get` still reads the new secret.
+/// When the write to `primary` fails, `set` returns the error and only
+/// replaces the copy in `fallback` if that is the one `get` reads: after a
+/// refresh the old refresh token in it is used up. A copy that `get` does not
+/// read can be of another login, so it is left alone.
 /// `delete` deletes from `fallback` first, then from `primary`: when the
 /// delete from `fallback` fails, `primary` still holds the secret, instead
 /// of `get` reading back the copy that was left in `fallback`.
@@ -44,16 +49,25 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
     }
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
-        let fallback_has_a_copy = match self.fallback.get(profile_name, secret.kind()) {
-            Ok(found) => found.is_some(),
-            Err(SecretStoreError::InvalidKeyStoreFormat { .. }) => true,
+        let kind = secret.kind();
+        let copy = match self.fallback.get(profile_name, kind) {
+            Ok(None) => return self.primary.set(profile_name, secret),
+            Ok(copy) => copy,
+            Err(SecretStoreError::InvalidKeyStoreFormat { .. }) => None,
             Err(error) => return Err(error),
         };
-        self.primary.set(profile_name, secret.clone())?;
-        if fallback_has_a_copy {
-            self.fallback.set(profile_name, secret)?;
+
+        if let Err(error) = self.primary.set(profile_name, secret.clone()) {
+            let copy_is_read = matches!(self.primary.get(profile_name, kind), Ok(None));
+            if copy_is_read
+                && copy.as_ref() != Some(&secret)
+                && let Err(e) = self.fallback.set(profile_name, secret)
+            {
+                warn!(error = %e, "failed to replace the copy of the secret");
+            }
+            return Err(error);
         }
-        Ok(())
+        self.fallback.set(profile_name, secret)
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
@@ -64,6 +78,8 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::secrets::{ApiKeys, MockSecretStore};
 
@@ -185,14 +201,63 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_failing_primary_write_is_an_error_and_the_fallback_is_not_written() {
-        let mut primary = MockSecretStore::new();
-        primary
+    /// A `primary` whose write fails.
+    fn expect_failing_set(mut store: MockSecretStore) -> MockSecretStore {
+        store
             .expect_set()
             .times(1)
             .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
-        let mut store = FallbackSecretStore::new(primary, store_with(Ok(Some(secret("old")))));
+        store
+    }
+
+    #[test]
+    fn a_failing_primary_write_is_an_error_and_the_copy_that_is_read_is_replaced() {
+        let mut store = FallbackSecretStore::new(
+            expect_failing_set(store_with(Ok(None))),
+            expect_set(store_with(Ok(Some(secret("old"))))),
+        );
+
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
+    }
+
+    /// Otherwise every retry of the write to the primary rewrites the file.
+    #[test]
+    fn a_failing_primary_write_does_not_write_the_same_copy_again() {
+        let mut store = FallbackSecretStore::new(
+            expect_failing_set(store_with(Ok(None))),
+            store_with(Ok(Some(secret("new")))),
+        );
+
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
+    }
+
+    /// The copy in the fallback can be of another login.
+    #[rstest]
+    #[case::holds_a_secret(Ok(Some(secret("old"))))]
+    #[case::cannot_be_read(Err(SecretStoreError::unavailable("locked")))]
+    fn a_failing_primary_write_leaves_a_copy_that_is_not_read_alone(
+        #[case] in_primary: Result<Option<Secret>, SecretStoreError>,
+    ) {
+        let mut store = FallbackSecretStore::new(
+            expect_failing_set(store_with(in_primary)),
+            store_with(Ok(Some(secret("another login")))),
+        );
+
+        assert!(is_unavailable(
+            store.set(&ProfileName::default(), secret("new"))
+        ));
+    }
+
+    #[test]
+    fn a_failing_primary_write_does_not_put_the_secret_in_a_fallback_without_a_copy() {
+        let mut store = FallbackSecretStore::new(
+            expect_failing_set(MockSecretStore::new()),
+            store_with(Ok(None)),
+        );
 
         assert!(is_unavailable(
             store.set(&ProfileName::default(), secret("new"))
