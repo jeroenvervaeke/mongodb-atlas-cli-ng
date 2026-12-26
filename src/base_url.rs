@@ -62,10 +62,9 @@ impl BaseUrl {
     /// `path` is only ever a path under the base URL: it cannot change the
     /// host, a missing leading `/` is added, and a `?` or `#` in it is
     /// percent-encoded instead of starting a query or fragment. A path with a
-    /// `.` or `..` segment or a `\` is refused: the `url` crate resolves
-    /// those, which would move the endpoint out from under the base URL. A
-    /// tab or a line break is refused too: the `url` crate drops those, which
-    /// would address another resource than the one that is written.
+    /// `.` or `..` segment, a `\`, a tab or a line break is refused: the `url`
+    /// crate resolves the segments, reads a `\` as a `/` and drops the rest,
+    /// which would address another path than the one that is written.
     pub fn endpoint(&self, path: &str) -> Result<Url, InvalidEndpointPath> {
         // A URL reads `%2e` as a dot.
         let has_dot_segment = path.split('/').any(|segment| {

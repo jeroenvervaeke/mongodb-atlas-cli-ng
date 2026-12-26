@@ -18,8 +18,8 @@ use crate::profile_name::ProfileName;
 /// of `get` reading back the copy that was left in `fallback`.
 ///
 /// The copy in `fallback` is kept in step because a stale one would come
-/// back after a delete, and the Go Atlas CLI would move it over the newer
-/// one when it migrates.
+/// back when something else clears only `primary`, and the Go Atlas CLI would
+/// move it over the newer one when it migrates.
 pub struct FallbackSecretStore<P, F> {
     primary: P,
     fallback: F,
@@ -234,6 +234,30 @@ mod tests {
             .times(1)
             .returning(|_| Err(SecretStoreError::unavailable("locked")));
         let mut store = FallbackSecretStore::new(MockSecretStore::new(), fallback);
+
+        assert!(is_unavailable(store.delete(&ProfileName::default())));
+    }
+
+    #[test]
+    fn a_failing_fallback_read_is_an_error_when_the_primary_has_no_secret() {
+        let found = get(
+            store_with(Ok(None)),
+            store_with(Err(SecretStoreError::unavailable("locked"))),
+        );
+
+        assert!(is_unavailable(found));
+    }
+
+    #[test]
+    fn a_failing_primary_delete_is_an_error() {
+        let mut primary = MockSecretStore::new();
+        primary
+            .expect_delete()
+            .times(1)
+            .returning(|_| Err(SecretStoreError::unavailable("locked")));
+        let mut fallback = MockSecretStore::new();
+        fallback.expect_delete().times(1).returning(|_| Ok(()));
+        let mut store = FallbackSecretStore::new(primary, fallback);
 
         assert!(is_unavailable(store.delete(&ProfileName::default())));
     }

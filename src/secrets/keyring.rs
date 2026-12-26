@@ -32,8 +32,8 @@ impl KeyringSecretStore {
 }
 
 impl<B: KeyringBackend> KeyringSecretStore<B> {
-    /// `None` when `backend` cannot be reached. Like the Go Atlas CLI, it
-    /// probes for an item of the default profile.
+    /// `None` when `backend` cannot be reached. It probes for an item of
+    /// the default profile.
     pub(crate) fn with_backend(backend: B) -> Option<Self> {
         backend
             .is_available(

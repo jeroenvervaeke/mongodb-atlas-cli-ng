@@ -24,8 +24,8 @@ pub enum AuthType {
 
 from_str_by_name!(AuthType);
 
-/// What the Go Atlas CLI writes as the `auth_type` of a profile that is not
-/// logged in.
+/// The `auth_type` that stands for no login. The Go Atlas CLI accepts it, but
+/// a logout does not write it.
 const NO_AUTH: &str = "no_auth";
 
 /// An `auth_type` that is absent when it is cleared or says the profile is

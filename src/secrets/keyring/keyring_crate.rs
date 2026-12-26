@@ -3,10 +3,11 @@
 //! Naming follows zalando/go-keyring (used by the official Atlas CLI) so both
 //! CLIs read and write the same credentials:
 //! - Linux: secret-service items searched by `service` + `username`. go-keyring
-//!   writes only those two attributes into the `login` collection; keyring-rs
-//!   additionally tags items it creates with `target`/`application`, but falls
-//!   back to a `service` + `username`-only search of the default collection (the
-//!   `default` alias points at `login` on stock GNOME Keyring / KWallet), so
+//!   writes only those two attributes, into the `login` collection, or the
+//!   default one when there is no `login`; keyring-rs additionally tags items
+//!   it creates with `target`/`application`, but falls back to a `service` +
+//!   `username`-only search of the default collection (the `default` alias
+//!   points at `login` on stock GNOME Keyring), so
 //!   both sides find and update each other's items in place.
 //! - Windows: Credential Manager target `<service>:<account>`.
 //!
@@ -129,7 +130,7 @@ fn write_error(e: keyring::Error, actual: usize) -> SecretStoreError {
 fn backend_error(e: keyring::Error) -> SecretStoreError {
     match e {
         // Duplicate items are a store-content problem the user can fix (e.g. in
-        // Seahorse / Credential Manager), not an unavailable backend.
+        // Seahorse), not an unavailable backend.
         keyring::Error::Ambiguous(matches) => SecretStoreError::InvalidKeyStoreFormat {
             reason: format!(
                 "{} keyring items match the same service and account; remove the duplicates",
@@ -157,9 +158,11 @@ mod tests {
     /// The service whose items a [`MemoryKeyring`] cannot reach.
     const LOCKED_SERVICE: &str = "atlascli_locked";
 
-    type Items = Arc<Mutex<HashMap<(String, String), Vec<u8>>>>;
+    /// The target, the service and the user of an item.
+    type ItemKey = (Option<String>, String, String);
+    type Items = Arc<Mutex<HashMap<ItemKey, Vec<u8>>>>;
 
-    /// A keyring that keeps its items in memory, by service and user. The
+    /// A keyring that keeps its items in memory. The
     /// mock of the `keyring` crate keeps nothing.
     #[derive(Clone, Default)]
     struct MemoryKeyring(Items);
@@ -167,13 +170,17 @@ mod tests {
     impl CredentialBuilderApi for MemoryKeyring {
         fn build(
             &self,
-            _target: Option<&str>,
+            target: Option<&str>,
             service: &str,
             user: &str,
         ) -> keyring::Result<Box<Credential>> {
             Ok(Box::new(MemoryItem {
                 items: self.0.clone(),
-                key: (service.to_string(), user.to_string()),
+                key: (
+                    target.map(String::from),
+                    service.to_string(),
+                    user.to_string(),
+                ),
             }))
         }
 
@@ -184,25 +191,34 @@ mod tests {
 
     struct MemoryItem {
         items: Items,
-        key: (String, String),
+        key: ItemKey,
+    }
+
+    impl MemoryItem {
+        fn check_unlocked(&self) -> keyring::Result<()> {
+            if self.key.1 == LOCKED_SERVICE {
+                return Err(keyring::Error::NoStorageAccess("locked".into()));
+            }
+            Ok(())
+        }
     }
 
     impl CredentialApi for MemoryItem {
         fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+            self.check_unlocked()?;
             let mut items = self.items.lock().unwrap();
             items.insert(self.key.clone(), secret.to_vec());
             Ok(())
         }
 
         fn get_secret(&self) -> keyring::Result<Vec<u8>> {
-            if self.key.0 == LOCKED_SERVICE {
-                return Err(keyring::Error::NoStorageAccess("locked".into()));
-            }
+            self.check_unlocked()?;
             let items = self.items.lock().unwrap();
             items.get(&self.key).cloned().ok_or(keyring::Error::NoEntry)
         }
 
         fn delete_credential(&self) -> keyring::Result<()> {
+            self.check_unlocked()?;
             let mut items = self.items.lock().unwrap();
             items
                 .remove(&self.key)
@@ -245,7 +261,11 @@ mod tests {
 
         KeyringCrate.set(&service, account, "é").unwrap();
 
-        let key = ("atlascli_stored".to_string(), "access_token".to_string());
+        let key = (
+            cfg!(windows).then(|| "atlascli_stored:access_token".to_string()),
+            "atlascli_stored".to_string(),
+            "access_token".to_string(),
+        );
         let stored = items.lock().unwrap().get(&key).cloned();
         assert_eq!(stored.as_deref(), Some("é".as_bytes()));
     }
@@ -278,6 +298,43 @@ mod tests {
         let (service, account) = item("locked");
 
         assert!(!KeyringCrate.is_available(&service, account));
+    }
+
+    #[test]
+    fn a_locked_keyring_is_an_error_for_every_operation() {
+        memory_keyring();
+        let (service, account) = item("locked");
+
+        let results = [
+            KeyringCrate.get(&service, account).map(drop),
+            KeyringCrate.set(&service, account, "a"),
+            KeyringCrate.delete(&service, account),
+        ];
+
+        for result in results {
+            assert!(
+                matches!(result, Err(SecretStoreError::KeyStoreUnavailable { .. })),
+                "{result:?}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn delete_also_removes_the_item_an_earlier_release_stored() {
+        let items = memory_keyring();
+        let (service, account) = item("earlier");
+        let earlier = Entry::new(service.as_str(), account.as_str()).unwrap();
+        earlier.set_secret(b"a").unwrap();
+
+        KeyringCrate.delete(&service, account).unwrap();
+
+        let key = (
+            None,
+            "atlascli_earlier".to_string(),
+            "access_token".to_string(),
+        );
+        assert!(!items.lock().unwrap().contains_key(&key));
     }
 
     #[test]

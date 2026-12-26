@@ -11,8 +11,6 @@ use crate::secrets::{Secret, SecretKind, SecretStore, SecretStoreError, ServiceA
 /// from an [`AtlasCLIConfig`].
 ///
 /// These are *setup-time* errors (not per-request errors like [`AuthError`](crate::client::AuthError)).
-/// They indicate that the config or secret store doesn't contain enough
-/// information to construct the authentication layer.
 #[derive(Debug, thiserror::Error)]
 pub enum FromConfigError {
     /// The config doesn't specify an `auth_type`.

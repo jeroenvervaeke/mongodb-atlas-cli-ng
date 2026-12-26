@@ -189,8 +189,8 @@ fn check_is_path(template: &LitStr) -> syn::Result<()> {
             "url must be a path, without a `?` query or a `#` fragment",
         ));
     }
-    // A dot segment would be resolved against the base URL, so the request
-    // could leave the path it is written under. A URL reads `%2e` as a dot.
+    // `BaseUrl::endpoint` refuses a dot segment, so every call would fail. A
+    // URL reads `%2e` as a dot.
     if value.split('/').any(|segment| {
         matches!(
             segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
@@ -199,8 +199,8 @@ fn check_is_path(template: &LitStr) -> syn::Result<()> {
     }) {
         return Err(error(DOT_SEGMENT));
     }
-    // A URL reads a `\` as a `/` and drops a tab or a line break, so the
-    // request would go to another path than the one that is written.
+    // `BaseUrl::endpoint` refuses these too: a URL reads a `\` as a `/` and
+    // drops a tab or a line break.
     if value.contains(['\\', '\t', '\n', '\r']) {
         return Err(error(REWRITTEN_CHARACTER));
     }
@@ -318,7 +318,8 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
     let struct_name = item.ident.to_string();
     // Base name for generated types: strip "Request" suffix if present.
     let base = struct_name.strip_suffix("Request").unwrap_or(&struct_name);
-    // Without a name the generated `Operation` would clash with the trait.
+    // Without a name the generated `Operation` would clash with the trait
+    // where that is imported.
     if base.is_empty() {
         return Err(syn::Error::new_spanned(&item.ident, UNNAMED_REQUEST));
     }

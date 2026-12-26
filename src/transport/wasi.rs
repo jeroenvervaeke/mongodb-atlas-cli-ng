@@ -18,19 +18,19 @@ use wasip3::http_compat::{
 
 use super::TransportError;
 
-const NANOSECONDS_PER_SECOND: Duration = 1_000_000_000;
 /// `TLSHandshakeTimeout` of Go's `http.DefaultTransport`. The Go Atlas CLI sets
 /// none.
-const TLS_HANDSHAKE_TIMEOUT: Duration = 10 * NANOSECONDS_PER_SECOND;
+const TLS_HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// `wasi:http` has one limit for connecting, which in Wasmtime covers the dial
 /// and the TLS handshake together.
-const CONNECT_TIMEOUT: Duration = nanoseconds(super::DIAL_TIMEOUT) + TLS_HANDSHAKE_TIMEOUT;
+const CONNECT_TIMEOUT: Duration =
+    nanoseconds(super::DIAL_TIMEOUT) + nanoseconds(TLS_HANDSHAKE_TIMEOUT);
 /// The limit `wasi:http` has before and between the parts of a response.
 const RESPONSE_TIMEOUT: Duration = nanoseconds(super::RESPONSE_TIMEOUT);
 
 /// A timeout in the unit of `wasi:http`.
 const fn nanoseconds(timeout: std::time::Duration) -> Duration {
-    timeout.as_secs() * NANOSECONDS_PER_SECOND
+    timeout.as_nanos() as Duration
 }
 
 /// The `wasi:http` client of the host. Public because it is the default
@@ -85,7 +85,7 @@ async fn send(
 
 /// `wasi:http` takes the body as a stream of unknown length. Unless the
 /// request says how long it is, the host sends it chunked, for every method
-/// but GET and HEAD even when it is empty.
+/// but GET, HEAD and CONNECT even when it is empty.
 fn announce_body_length(request: &mut Request<Full<Bytes>>) {
     if let Some(length) = request.body().size_hint().exact() {
         request

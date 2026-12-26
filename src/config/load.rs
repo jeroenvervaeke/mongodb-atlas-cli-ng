@@ -108,11 +108,15 @@ fn build(
 const PREFIX: &str = "MONGODB_ATLAS";
 /// The prefix of the variables of its predecessor, the MongoDB CLI.
 const LEGACY_PREFIX: &str = "MCLI";
+/// The properties the Go Atlas CLI only reads from `MONGODB_ATLAS_*`, whatever
+/// the other variables are.
+const NEVER_LEGACY: [&str; 2] = ["AUTH_SERVER_URL", "AUTH_CLIENT_ID"];
 
 /// The environment variables of one prefix, as the Go Atlas CLI reads them:
 /// `MONGODB_ATLAS_*`, unless a variable whose name starts with `MCLI` is
 /// set. Then only `MCLI_*` is read. An empty variable sets no property, but an
-/// empty `MCLI` one still switches the prefix.
+/// empty `MCLI` one still switches the prefix. The properties of
+/// [`NEVER_LEGACY`] are always read from `MONGODB_ATLAS_*`.
 ///
 /// A variable whose name the `config` crate would read as a path into
 /// another property is left out, as in the config file. Of two names that
@@ -126,6 +130,15 @@ fn environment_source(mut variables: config::Map<String, String>) -> Environment
     } else {
         PREFIX
     };
+    if has_legacy_variables {
+        for property in NEVER_LEGACY {
+            let legacy_name = format!("{LEGACY_PREFIX}_{property}");
+            variables.retain(|name, _| !name.eq_ignore_ascii_case(&legacy_name));
+            if let Some(value) = variables.remove(&format!("{PREFIX}_{property}")) {
+                variables.insert(legacy_name, value);
+            }
+        }
+    }
     variables.retain(|name, _| !is_path(name));
     keep_one_spelling(&mut variables);
 
@@ -244,6 +257,32 @@ mod tests {
             built_under(variables).org_id,
             Some(expected.parse().unwrap())
         );
+    }
+
+    #[test]
+    fn the_auth_server_variables_are_read_next_to_any_mcli_variable() {
+        let config = built_under(&[
+            ("MCLI_SKIP_UPDATE_CHECK", "true"),
+            ("MONGODB_ATLAS_AUTH_SERVER_URL", "https://auth.example.com"),
+            ("MONGODB_ATLAS_AUTH_CLIENT_ID", "auth-client"),
+        ]);
+
+        assert_eq!(
+            config.auth_server_issuer().as_str(),
+            "https://auth.example.com"
+        );
+        assert_eq!(config.auth_code_client_id().as_str(), "auth-client");
+    }
+
+    #[test]
+    fn the_auth_server_variables_are_not_read_from_the_mcli_ones() {
+        let config = built_under(&[
+            ("MCLI_AUTH_SERVER_URL", "https://auth.example.com"),
+            ("mcli_auth_client_id", "auth-client"),
+        ]);
+
+        assert_eq!(config.auth_server_url, None);
+        assert_eq!(config.auth_client_id, None);
     }
 
     /// The order of the variables is random, so one try could pass by luck.

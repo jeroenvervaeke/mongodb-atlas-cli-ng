@@ -17,7 +17,8 @@ use crate::config::{SaveUserAccountSessionError, UserAccountSession, UserAccount
 use crate::https_url::Issuer;
 use crate::profile_name::ProfileName;
 use crate::secrets::{
-    AccessToken, ClientId, ClientSecret, RefreshToken, SecretStore, SecretStoreError, UserAccount,
+    AccessToken, ClientId, ClientSecret, RefreshToken, Secret, SecretKind, SecretStore,
+    SecretStoreError, UserAccount,
 };
 
 /// The scope the device flow asks for when it refreshes a token.
@@ -51,7 +52,8 @@ pub(super) enum BearerKind {
         tokens: UserTokens,
         /// The Authorization Server that issued the tokens.
         issuer: Issuer,
-        /// The cached discovery document of `issuer`.
+        /// The cached discovery document. Only used when it is of `issuer`
+        /// and not stale.
         metadata: Option<Box<CachedAuthServerMetadata>>,
         /// Keeps what the profile records about refreshed tokens.
         session_store: Box<dyn UserAccountSessionStore>,
@@ -74,11 +76,14 @@ pub(super) enum BearerKind {
 
 /// What is needed to refresh the tokens of a user account login.
 pub(super) struct UserTokens {
-    pub(super) refresh_token: RefreshToken,
+    refresh_token: RefreshToken,
+    /// The refresh tokens this login had before. The store may still hold
+    /// one, or get one back from a process that read it earlier.
+    replaced: Vec<RefreshToken>,
     /// The OAuth2 client the tokens were issued to.
-    pub(super) client_id: ClientId,
+    client_id: ClientId,
     /// Keeps refreshed tokens for the next CLI invocation.
-    pub(super) persistence: TokenPersistence,
+    persistence: TokenPersistence,
 }
 
 /// A refreshed token could not be kept for the next CLI invocation.
@@ -91,19 +96,60 @@ pub(super) enum PersistTokenError {
 }
 
 impl UserTokens {
+    pub(super) fn new(
+        refresh_token: RefreshToken,
+        client_id: ClientId,
+        persistence: TokenPersistence,
+    ) -> Self {
+        Self {
+            refresh_token,
+            replaced: Vec::new(),
+            client_id,
+            persistence,
+        }
+    }
+
     /// Takes over the refresh token of `response`, if the server rotated it:
     /// the old one is then no longer valid.
     fn rotate(&mut self, response: &OAuthTokenResponse) {
         if let Some(refresh_token) = &response.refresh_token {
-            self.refresh_token = refresh_token.clone();
+            let replaced = std::mem::replace(&mut self.refresh_token, refresh_token.clone());
+            self.replaced.push(replaced);
         }
     }
 
-    fn persist(&mut self, access_token: &AccessToken) -> Result<(), SecretStoreError> {
+    /// Whether the store holds tokens this login never had: those of another
+    /// login, or of another process that refreshed this one.
+    ///
+    /// A store without tokens holds no others. The caller may have logged in
+    /// itself and rely on this write to store the tokens.
+    fn are_other_tokens_stored(&self) -> Result<bool, SecretStoreError> {
+        let stored = self
+            .persistence
+            .secret_store
+            .get(&self.persistence.profile_name, SecretKind::UserAccount);
+        match stored {
+            Ok(Some(Secret::UserAccount(stored))) => Ok(stored.refresh_token != self.refresh_token
+                && !self.replaced.contains(&stored.refresh_token)),
+            // Tokens that cannot be read are of no use to anyone: they must
+            // not stop every write.
+            Ok(_) | Err(SecretStoreError::InvalidKeyStoreFormat { .. }) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Writes the tokens to the store, unless it holds others. Returns
+    /// whether they were written.
+    fn persist(&mut self, access_token: &AccessToken) -> Result<bool, SecretStoreError> {
+        if self.are_other_tokens_stored()? {
+            info!("the profile holds other tokens, the refreshed ones are not stored");
+            return Ok(false);
+        }
         self.persistence.secret_store.set(
             &self.persistence.profile_name,
             UserAccount::new(access_token.clone(), self.refresh_token.clone()).into(),
-        )
+        )?;
+        Ok(true)
     }
 }
 
@@ -193,8 +239,8 @@ impl BearerState {
     /// Takes over the token of a `response` that was received at `now`.
     ///
     /// This is separate from [`persist`](Self::persist) and comes first: the
-    /// server has already replaced the tokens, so they are the ones to use
-    /// even when they cannot be written to a store.
+    /// server may no longer accept the old tokens, so the new ones are the
+    /// ones to use even when they cannot be written to a store.
     pub(super) fn cache(&mut self, response: &OAuthTokenResponse, now: DateTime<Utc>) {
         self.cached_token = Some(CachedToken::from_response(response, now));
         match &mut self.kind {
@@ -207,7 +253,8 @@ impl BearerState {
     /// Writes the cached tokens of a `response` that was received at `now`
     /// to the stores, for the next CLI invocation. A store that cannot be
     /// written is an error for a user account, whose refresh token may have
-    /// been rotated; for a service account it is only logged.
+    /// been rotated; for a service account it is only logged. Nothing is
+    /// written over tokens a user login never had.
     ///
     /// The tokens of a user account that could not be written are kept for
     /// [`persist_pending`](Self::persist_pending).
@@ -222,8 +269,8 @@ impl BearerState {
     }
 
     /// Tries once more to write the tokens that an earlier request could not
-    /// write: until they are stored, the next process starts with a refresh
-    /// token the server no longer accepts.
+    /// write: until they are stored, the next process may start with a
+    /// refresh token the server no longer accepts.
     ///
     /// The request that got those tokens already failed with the error of the
     /// store. A store that still fails is only logged here, so that it does
@@ -252,7 +299,9 @@ impl BearerState {
                 metadata,
                 session_store,
             } => {
-                tokens.persist(&response.access_token)?;
+                if !tokens.persist(&response.access_token)? {
+                    return Ok(());
+                }
                 // The expiry is how the next CLI invocation, and the Go Atlas
                 // CLI, know whether the access token is still usable.
                 let session = UserAccountSession {

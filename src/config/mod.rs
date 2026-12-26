@@ -61,8 +61,8 @@ pub struct AtlasCLIConfig {
     #[serde(default, deserialize_with = "go_bool")]
     pub skip_update_check: Option<bool>,
 
-    /// The authentication type to use. Absent when the profile is not logged
-    /// in (`no_auth`).
+    /// The authentication type to use. Absent when it is not set or
+    /// `no_auth`.
     #[serde(default, deserialize_with = "absent_if_no_auth")]
     pub auth_type: Option<AuthType>,
     /// The organization ID to use
@@ -119,7 +119,7 @@ impl AtlasCLIConfig {
     /// Returns the base URL for API requests and for the token endpoints of
     /// `user_account_legacy` and `service_account`.
     ///
-    /// Priority (matching the Go CLI):
+    /// Priority (matching the Go CLI, but its `account_url` is not read):
     /// 1. `ops_manager_url` from the config (custom/dev environments)
     /// 2. Default URL derived from the `service` field
     pub fn base_url(&self) -> BaseUrl {
@@ -130,7 +130,7 @@ impl AtlasCLIConfig {
 
     /// Returns the OAuth2 client ID for device-flow authentication.
     ///
-    /// Priority (matching the Go CLI):
+    /// Priority (matching the Go CLI, except for the service account rule):
     /// 1. `client_id` from the config, unless the profile is a service
     ///    account: there it is the client ID of the service account
     /// 2. The client of the environment `ops_manager_url` points at, when it
@@ -151,7 +151,8 @@ impl AtlasCLIConfig {
     /// Returns the Authorization Server issuer for a `user_account` login
     /// that is not bound to an issuer yet.
     ///
-    /// Priority (matching the Go CLI):
+    /// Priority (the Go CLI reads the first only from the environment, and its
+    /// login also derives an issuer from `ops_manager_url`):
     /// 1. `auth_server_url` from the config
     /// 2. Default issuer derived from the `service` field
     pub fn auth_server_issuer(&self) -> Issuer {
@@ -164,7 +165,7 @@ impl AtlasCLIConfig {
 
     /// Returns the OAuth2 client ID for `user_account` authentication.
     ///
-    /// Priority (matching the Go CLI):
+    /// Priority (the Go CLI reads the first only from the environment):
     /// 1. `auth_client_id` from the config
     /// 2. The registered public client of the Atlas CLI
     pub fn auth_code_client_id(&self) -> AuthCodeClientId {

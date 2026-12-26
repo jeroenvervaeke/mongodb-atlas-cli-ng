@@ -44,9 +44,10 @@ fn legacy_layer(secret_store: MockSecretStore) -> AuthenticationLayer {
     )
 }
 
-/// A store that accepts every `set`.
+/// An empty store that accepts every `set`.
 fn any_store() -> MockSecretStore {
     let mut store = MockSecretStore::new();
+    store.expect_get().returning(|_, _| Ok(None));
     store.expect_set().returning(|_, _| Ok(()));
     store
 }
@@ -310,6 +311,7 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
 /// It expects exactly `writes` writes.
 fn store_failing(failures: usize, writes: usize) -> MockSecretStore {
     let mut store = MockSecretStore::new();
+    store.expect_get().returning(|_, _| Ok(None));
     let mut calls = 0;
     store.expect_set().times(writes).returning(move |_, _| {
         calls += 1;

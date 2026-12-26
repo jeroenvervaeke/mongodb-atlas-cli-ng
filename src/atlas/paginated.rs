@@ -60,7 +60,7 @@ impl PaginationRequest {
 
 /// Generic paginated response envelope returned by Atlas list endpoints.
 ///
-/// All Atlas Admin API list endpoints share the same structure:
+/// Nearly all paginated Atlas Admin API list endpoints share this structure:
 /// `results` holds the page items, `total_count` the full collection size
 /// (when `includeCount=true`), and `links` the HATEOAS navigation links
 /// (`self`, `next`, `previous`).

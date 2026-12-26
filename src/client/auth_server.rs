@@ -23,8 +23,8 @@ const WELL_KNOWN_PATH: &str = "/.well-known/oauth-authorization-server";
 /// Same as the Go Atlas SDK.
 const DEFAULT_CACHE_TTL: TimeDelta = TimeDelta::days(7);
 
-/// What can go wrong when discovering an Authorization Server, apart from
-/// the transport.
+/// What can go wrong when discovering an Authorization Server, other than a
+/// request that gets no answer.
 #[derive(Debug, thiserror::Error)]
 pub enum DiscoveryError {
     /// The discovery request could not be built.
@@ -35,7 +35,7 @@ pub enum DiscoveryError {
     #[error("failed to read the authorization server discovery response: {0}")]
     ReadResponse(#[source] BoxError),
 
-    /// The discovery endpoint answered with an error status.
+    /// The discovery endpoint did not answer with a success status.
     #[error("authorization server discovery endpoint returned HTTP {0}")]
     Status(StatusCode),
 

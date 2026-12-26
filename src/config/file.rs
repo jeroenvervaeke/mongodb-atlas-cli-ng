@@ -70,9 +70,9 @@ impl ConfigFile {
 
     /// The properties that apply to every profile: everything at the top
     /// level that is not a profile. The profiles are left out here, so their
-    /// credentials are not copied along. An empty text is left out too: for
-    /// the Go Atlas CLI such a global property is not set, so it must not
-    /// hide the property of a profile. Like a profile, they are in the latest
+    /// credentials are not copied along. An empty text is left out too, so
+    /// it does not hide the property of a profile. The Go Atlas CLI does the
+    /// same, except for `service`. Like a profile, they are in the latest
     /// format.
     pub(super) fn global(&self) -> Properties {
         let mut global = self

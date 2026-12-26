@@ -79,9 +79,9 @@ where
     ResBody::Error: Into<BoxError>,
 {
     // Held across the token request on purpose. Requests that find an expired
-    // token at the same time must not each refresh it: a refresh token is
-    // only valid once, so every request but the first would fail. The others
-    // wait here and find the new token in the cache.
+    // token at the same time must not each refresh it: a refresh token may be
+    // valid only once, and then every request but the first would fail. The
+    // others wait here and find the new token in the cache.
     let mut state = state.lock().await;
 
     state.persist_pending();

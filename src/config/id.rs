@@ -2,7 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
-/// What every Atlas resource id looks like: 24 hexadecimal digits.
+/// How long the id of an organization or a project is, in hexadecimal digits.
 const ID_LENGTH: usize = 24;
 
 /// A value that is not an Atlas resource id.

@@ -1,9 +1,8 @@
 //! Error types for the authentication middleware.
 //!
 //! The main error type [`AuthError`] is generic over `E`, which represents the
-//! inner service's error type. This follows the standard Tower pattern where
-//! middleware wraps the inner service's error type, allowing callers to handle
-//! errors from either the middleware or the underlying HTTP client.
+//! inner service's error type. This allows callers to handle errors from
+//! either the middleware or the underlying HTTP client.
 
 use super::auth_server::{DiscoverError, DiscoveryError};
 use super::digest::DigestError;
@@ -44,9 +43,9 @@ use crate::secrets::SecretStoreError;
 pub enum AuthError<E> {
     /// An error originating from the inner HTTP service.
     ///
-    /// This variant wraps errors like connection failures, timeouts,
-    /// or any other transport-level errors from the underlying client, for
-    /// the API request as well as for a token or discovery request.
+    /// A request got no response, for example because of a connection failure
+    /// or a timeout. That can be the API request, or a token or discovery
+    /// request.
     #[error("inner service error: {0}")]
     Inner(E),
 

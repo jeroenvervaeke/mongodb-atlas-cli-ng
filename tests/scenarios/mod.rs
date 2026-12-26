@@ -99,7 +99,8 @@ pub async fn atlas_error_response_is_an_atlas_error(
 }
 
 /// `client` is for a service account without a token. `stored` reads the
-/// token its profile holds afterwards: each target has its own store.
+/// token its profile holds afterwards: each target has its own config
+/// file.
 pub async fn service_account_without_a_token_acquires_one(
     client: &AtlasClient,
     answer: impl FnOnce(Vec<Answer>) -> Requests,

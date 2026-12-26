@@ -175,3 +175,22 @@ fn delete_tries_every_key_and_returns_the_first_error() {
         "{error}"
     );
 }
+
+/// Without the refresh token the new access token must not be written either.
+#[test]
+fn set_stops_at_a_value_that_cannot_be_written() {
+    let mut backend = MockKeyringBackend::new();
+    backend
+        .expect_set()
+        .withf(|_, account, _| account.as_str() == "refresh_token")
+        .times(1)
+        .returning(|_, _, _| Err(SecretStoreError::unavailable("locked")));
+    let account = UserAccount::new("access".parse().unwrap(), "refresh".parse().unwrap());
+
+    let result = store(backend).set(&ProfileName::default(), account.into());
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::KeyStoreUnavailable { .. })
+    ));
+}

@@ -12,8 +12,8 @@ use crate::secrets::ApiKeys;
 /// Sends `req` without credentials and, when the server answers with a
 /// Digest challenge, once more with the response to that challenge.
 ///
-/// Any other answer is returned as it is: the endpoint needs no
-/// authentication, or asks for a scheme API keys cannot answer.
+/// Any other answer is returned as it is, also a 401 that offers no
+/// Digest challenge.
 pub(super) async fn handle<S, ReqBody, ResBody>(
     keys: &ApiKeys,
     mut inner: S,

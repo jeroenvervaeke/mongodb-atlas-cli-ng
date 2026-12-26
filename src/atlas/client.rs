@@ -101,7 +101,7 @@ impl AtlasClient {
 
 impl<S> AtlasClient<S> {
     /// Build on top of `service`, which sends every HTTP request: the API
-    /// requests and the token requests of `auth_layer`.
+    /// requests, and the token and discovery requests of `auth_layer`.
     pub fn with_service(
         config: AtlasCLIConfig,
         auth_layer: AuthenticationLayer,

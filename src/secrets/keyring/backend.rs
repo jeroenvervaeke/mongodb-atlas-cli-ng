@@ -27,8 +27,8 @@ impl KeychainService {
 pub struct KeychainAccount(&'static str);
 
 impl KeychainAccount {
-    /// The item the Go Atlas CLI's secure store looks up to decide between
-    /// the keyring and the config file.
+    /// The item the Go Atlas CLI looks up to see whether the keyring answers,
+    /// when the config file has no profiles.
     pub(crate) const PROBE: Self = Self("test");
 
     pub(crate) fn as_str(self) -> &'static str {

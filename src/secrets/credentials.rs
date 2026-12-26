@@ -194,7 +194,7 @@ credential!(@from_str AccessToken, InvalidAccessToken);
 /// The public half of an API key pair: the digest username.
 ///
 /// It is not empty and fits in an `Authorization` header, where the Digest
-/// answer carries it as it is: a key that could never be sent is refused
+/// answer carries it: a key that could never be sent is refused
 /// where it is read.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PublicApiKey(String);

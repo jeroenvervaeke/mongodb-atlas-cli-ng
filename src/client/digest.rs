@@ -62,8 +62,7 @@ pub enum DigestError {
     #[error("the Digest challenge is invalid: {0}")]
     InvalidChallenge(#[source] BoxError),
 
-    /// The response to the challenge could not be computed, for example
-    /// because the server asks for an algorithm that is not supported.
+    /// The response to the challenge could not be computed.
     #[error("failed to compute the Digest response: {0}")]
     ComputeResponse(#[source] BoxError),
 
@@ -139,7 +138,7 @@ fn compute_authorization_header(
         password: Cow::Borrowed(keys.private_api_key.expose()),
         uri: Cow::Borrowed(uri),
         // The body is only needed for qop=auth-int (integrity protection).
-        // MongoDB Atlas uses qop=auth, which only protects the URI.
+        // MongoDB Atlas uses qop=auth, which protects the method and the URI.
         body: None,
         method: HttpMethod(Cow::Borrowed(method.as_str())),
         // `None` makes digest_auth generate a random client nonce.

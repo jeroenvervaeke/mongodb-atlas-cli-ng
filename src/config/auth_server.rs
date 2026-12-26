@@ -33,8 +33,8 @@ impl FromStr for CachedAuthServerMetadata {
 
 /// The discovery document of an OAuth Authorization Server.
 ///
-/// Fields, names and omitted empty values match the Go Atlas SDK, which reads
-/// the cache this library writes.
+/// Fields, names and omitted empty values match the type of the Go Atlas SDK
+/// that the Go Atlas CLI reads the cache into.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthServerMetadata {
     pub issuer: Issuer,

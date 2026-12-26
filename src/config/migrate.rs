@@ -8,6 +8,8 @@
 //! credentials at the top level of the file: the Go Atlas CLI also derives
 //! the auth type from those, here only the profile's own credentials count,
 //! as they are the only ones the secret stores read.
+//!
+//! One thing is added: an `auth_type` at the top level is renamed too.
 
 use toml::{Table, Value};
 

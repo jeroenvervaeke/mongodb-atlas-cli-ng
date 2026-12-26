@@ -1,4 +1,4 @@
-//! macOS secret store backend that drives `/usr/bin/security`, exactly like
+//! macOS secret store backend that drives `/usr/bin/security`, like
 //! zalando/go-keyring (used by the official Atlas CLI) does.
 //!
 //! Why not the native Security.framework API: the legacy keychain ACL trusts
@@ -27,8 +27,10 @@ use encoding::{DecodePasswordError, decode_password, encode_password};
 
 /// The exit code of `security` for errSecItemNotFound.
 const ITEM_NOT_FOUND_EXIT_CODE: i32 = 44;
-// Same per-command limit go-keyring enforces for `security -i`; keeps behaviour identical.
-const MAX_COMMAND_LEN: usize = 4096;
+/// The longest line, newline included, that `security -i` reads whole: the
+/// rest of a longer one is read as a second command, which can hide that the
+/// first one failed. go-keyring has the same limit.
+const MAX_COMMAND_LEN: usize = 4095;
 
 /// The decoded value of the item `security find-generic-password` printed.
 fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError> {
@@ -75,11 +77,11 @@ fn build_add_command(
 
 /// Quotes a token for `security -i`, as go-keyring's shellescape.Quote does.
 ///
-/// A single quote or a backslash is refused. go-keyring escapes them as a
-/// shell does, but whether the tokenizer of `security -i` reads that the same
-/// way is not certain, and reading it differently would write to the service
-/// of another profile. A line break or a NUL is refused too: `security -i`
-/// ends a command at a line break, quoted or not. Only a profile name can
+/// A single quote or a backslash is refused. go-keyring quotes them for a
+/// shell, but `security -i` does not read quotes as a shell does: with a
+/// quote the command fails, and with a backslash it writes to the service of
+/// another profile. A line break or a NUL is refused too: `security -i` ends a
+/// command at a line break, quoted or not. Only a profile name can
 /// hold a quote or a backslash, and nothing holds a line break or a NUL:
 /// `ProfileName` refuses those, the account is a fixed name and the value is
 /// base64.
@@ -123,7 +125,7 @@ mod tests {
 
     /// The command that stores `value` in an item with short names.
     fn add_command(value: &str) -> Result<String, SecretStoreError> {
-        build_add_command(&service("s"), KeychainAccount::for_test("acct"), value)
+        build_add_command(&service("s"), KeychainAccount::for_test("account"), value)
     }
 
     #[cfg(unix)]
@@ -272,7 +274,7 @@ mod tests {
     /// The longest value `add_command` takes: its command is exactly
     /// `MAX_COMMAND_LEN` long. Base64 writes 4 characters for every 3 bytes.
     const LONGEST_VALUE: usize = (MAX_COMMAND_LEN
-        - "add-generic-password -U -s atlascli_s -a acct -w go-keyring-base64:\n".len())
+        - "add-generic-password -U -s atlascli_s -a account -w go-keyring-base64:\n".len())
         / 4
         * 3;
 

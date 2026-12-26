@@ -10,7 +10,7 @@ pub fn fixture_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// A temp file with `content`, for tests that write to their config file.
+/// A temp file with `content`.
 pub fn file_with(content: &str) -> NamedTempFile {
     let file = NamedTempFile::new().expect("should be able to create temp file");
     std::fs::write(file.path(), content).expect("should be able to write temp file");

@@ -58,7 +58,8 @@ impl OAuthTokenResponse {
     }
 }
 
-/// What can go wrong with a token, apart from the transport.
+/// What can go wrong with a token, other than a request that gets no
+/// answer.
 #[derive(Debug, thiserror::Error)]
 pub enum OAuthError {
     /// The request to the token endpoint could not be built.
@@ -74,8 +75,8 @@ pub enum OAuthError {
     #[error("token endpoint returned an invalid response: {0}")]
     InvalidResponse(#[source] serde_json::Error),
 
-    /// The token endpoint refused the request, for example because the
-    /// refresh token is no longer valid.
+    /// The token endpoint did not answer with a success status, for example
+    /// because the refresh token is no longer valid.
     #[error("token endpoint returned an error (HTTP {status}): {body}")]
     TokenEndpointError {
         status: StatusCode,
@@ -223,7 +224,8 @@ where
     if !status.is_success() {
         let code = match serde_json::from_slice::<TokenErrorBody>(&body) {
             Ok(document) => Some(document.error),
-            // Not an error document, for example the answer of a proxy.
+            // Not an error document with a known code, for example the
+            // answer of a proxy.
             Err(_) => None,
         };
         let body = String::from_utf8_lossy(&body).to_string();

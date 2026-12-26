@@ -27,13 +27,12 @@ pub(super) enum Auth {
 
 /// Tower [`Service`] that adds authentication headers to HTTP requests.
 ///
-/// Wraps an inner HTTP client service and intercepts each request to add
-/// the appropriate auth header before forwarding. Created by
+/// Wraps an inner HTTP client service and authenticates each request it
+/// sends through it. Created by
 /// [`AuthenticationLayer`](super::AuthenticationLayer).
 ///
 /// All clones share one token cache, so a token refreshed for one request is
-/// there for all others. Tower's `ServiceBuilder` and connection pools clone
-/// services freely.
+/// there for all others.
 #[derive(Clone)]
 pub struct Authentication<S> {
     pub(super) inner: S,

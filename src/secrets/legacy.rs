@@ -63,9 +63,9 @@ impl SecretStore for LegacySecretStore {
     }
 }
 
-/// The config file without the secrets of the profile. `None` when it holds
-/// none: saving re-serialises the whole file and drops its comments and
-/// formatting, so that is only done when it removes a secret.
+/// The config file without the secrets of the profile. `None` when it has no
+/// key to remove, not even a cleared one: saving re-serialises the whole file
+/// and drops its comments and formatting.
 fn without_secrets(config: Option<Table>, profile_name: &ProfileName) -> Option<Table> {
     let mut config = config?;
     let Some(Value::Table(profile)) = config.get_mut(profile_name.as_str()) else {

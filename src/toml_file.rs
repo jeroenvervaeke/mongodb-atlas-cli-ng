@@ -105,7 +105,7 @@ pub(crate) enum UpdateTomlFileError<E> {
 /// process or another one. WASI is not guarded: it has no file locks.
 ///
 /// `change` gets `None` when the file does not exist, and returns `None` to
-/// leave the file as it is. It runs twice when the directory of the file does
+/// leave the file as it is. It can run twice when the directory of the file does
 /// not exist yet: the first run, with `None`, only tells whether it writes. A
 /// symlink is followed, so a write replaces the file it points at and not the
 /// link.
@@ -281,7 +281,7 @@ mod permissions {
 mod permissions {
     use std::{fs::File, io, path::Path};
 
-    /// Creates `path`. There are no permissions to take over from `_target`.
+    /// Creates `path`. The permissions of `_target` are not taken over.
     pub(super) fn create(path: &Path, _target: &Path) -> io::Result<File> {
         File::create(path)
     }
@@ -750,5 +750,22 @@ mod tests {
         set_or_remove(&mut profile, "project_id", None);
 
         assert_eq!(profile, table("org_id = 'c'"));
+    }
+
+    /// On WASI the name of the temp file is random.
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn an_update_that_cannot_be_written_is_an_error() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        // The temp file cannot be created where a directory is in the way.
+        fs::create_dir(temp_path(&path)).unwrap();
+
+        let result = update(&path, |_| Ok::<_, Infallible>(Some(table("version = 3"))));
+
+        assert!(matches!(
+            result,
+            Err(UpdateTomlFileError::Write(WriteTomlFileError::Write(..)))
+        ));
     }
 }

@@ -56,7 +56,8 @@ pub(crate) fn go_lowercase(text: &str) -> String {
         .collect()
 }
 
-/// The profile the Atlas CLI uses when none is named.
+/// The profile named `default`. The Go Atlas CLI uses it when none is named,
+/// unless the only profile in the config file has another name.
 impl Default for ProfileName {
     fn default() -> Self {
         Self("default".to_string())

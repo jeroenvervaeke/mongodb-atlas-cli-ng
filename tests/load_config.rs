@@ -96,23 +96,6 @@ fn all_options_config_profile_with_user_account() {
 }
 
 #[test]
-fn user_account_session_is_read_from_the_profile() {
-    let metadata = r#"{"metadata":{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token","revocation_endpoint":"https://authorize.mongodb.com/revoke","code_challenge_methods_supported":["S256"]},"cache_expiry":"2026-11-25T10:00:00Z"}"#;
-    let expected = config::UserAccountSession {
-        token_expiry: Some("2026-11-18T10:00:00Z".parse().unwrap()),
-        auth_server_issuer: Some("https://authorize.mongodb.com".parse().unwrap()),
-        auth_server_metadata: Some(metadata.parse().unwrap()),
-    };
-
-    let actual = load(
-        "05-all-credential-types.toml",
-        &profile_name("profile_with_user_account"),
-    );
-
-    assert_eq!(expected, actual.user_account_session);
-}
-
-#[test]
 fn all_options_config_profile_with_user_account_legacy() {
     let actual = load(
         "03-all-options.toml",

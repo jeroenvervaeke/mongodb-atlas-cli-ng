@@ -406,7 +406,8 @@ fn service_account_token() -> ServiceAccountToken {
     }
 }
 
-/// A token that stays behind would be used for the next credentials.
+/// A token that stays behind would be used for new credentials of the
+/// same client.
 #[test]
 fn set_of_service_account_credentials_removes_the_stored_token() {
     let name = profile_name("p");
@@ -508,4 +509,16 @@ fn the_error_of_a_config_file_that_is_not_toml_shows_nothing_of_the_file() {
         .unwrap_err();
 
     assert!(!crate::test_files::shows_the_secret(&error));
+}
+
+#[test]
+fn delete_rejects_a_config_file_that_is_not_toml() {
+    let file = file_with("version = ");
+
+    let deleted = LegacySecretStore::new(file.path()).delete(&profile_name("default"));
+
+    assert!(matches!(
+        deleted,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
 }

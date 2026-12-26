@@ -8,9 +8,9 @@
 //!   as a Bearer token, automatically refreshing it at the dedicated
 //!   Authorization Server when expired.
 //! - **UserAccountLegacy** (OAuth2 Bearer + refresh token): Tokens of the
-//!   device flow that predates config version 3. Their expiry is not known,
-//!   so the access token is used until the server rejects it, and is then
-//!   refreshed at the device-flow token endpoint.
+//!   device flow that predates config version 3. The expiry of a stored
+//!   token is not known, so it is used until the server rejects it, and is
+//!   then refreshed at the device-flow token endpoint.
 //! - **ServiceAccount** (OAuth2 Client Credentials): Acquires an access token
 //!   using client_id/client_secret, caching it until expiry.
 //! - **ApiKeys** (HTTP Digest): Performs the digest challenge-response protocol
@@ -145,6 +145,8 @@ impl AuthenticationLayer {
     ///   [`AtlasCLIConfig::auth_code_client_id`](crate::config::AtlasCLIConfig::auth_code_client_id)).
     /// * `persistence` - Where refreshed tokens are kept for the next CLI
     ///   invocation.
+    ///   They are not written over the tokens of another login, so a caller
+    ///   that logged in itself stores its tokens first.
     /// * `session_store` - Persists the session of refreshed tokens.
     pub fn user_account(
         account: UserAccount,
@@ -168,11 +170,7 @@ impl AuthenticationLayer {
         Self::bearer(
             Some(cached_token),
             BearerKind::UserAccount {
-                tokens: UserTokens {
-                    refresh_token: account.refresh_token,
-                    client_id: client_id.into(),
-                    persistence,
-                },
+                tokens: UserTokens::new(account.refresh_token, client_id.into(), persistence),
                 issuer,
                 metadata: session.auth_server_metadata.map(Box::new),
                 session_store,
@@ -182,8 +180,8 @@ impl AuthenticationLayer {
 
     /// Create a layer for **UserAccountLegacy** authentication.
     ///
-    /// Uses OAuth2 Bearer tokens with refresh token support. The expiry of a
-    /// device-flow access token is not known, so it is used until the server
+    /// Uses OAuth2 Bearer tokens with refresh token support. The expiry of
+    /// the stored access token is not known, so it is used until the server
     /// rejects it. The middleware then refreshes it by POSTing the refresh
     /// token to the device-flow token endpoint via the inner Tower service.
     ///
@@ -196,6 +194,8 @@ impl AuthenticationLayer {
     ///   [`AtlasCLIConfig::cli_client_id`](crate::config::AtlasCLIConfig::cli_client_id)).
     /// * `persistence` - Where refreshed tokens are kept for the next CLI
     ///   invocation.
+    ///   They are not written over the tokens of another login, so a caller
+    ///   that logged in itself stores its tokens first.
     pub fn user_account_legacy(
         account: UserAccount,
         base_url: &BaseUrl,
@@ -205,11 +205,7 @@ impl AuthenticationLayer {
         Self::bearer(
             Some(CachedToken::new(account.access_token)),
             BearerKind::UserAccountLegacy {
-                tokens: UserTokens {
-                    refresh_token: account.refresh_token,
-                    client_id: client_id.into(),
-                    persistence,
-                },
+                tokens: UserTokens::new(account.refresh_token, client_id.into(), persistence),
                 token_endpoint: token_endpoint(base_url, USER_ACCOUNT_LEGACY_TOKEN_PATH),
             },
         )
@@ -230,7 +226,7 @@ impl AuthenticationLayer {
     /// * `base_url` - The base URL the token endpoint is under (see
     ///   [`AtlasCLIConfig::base_url`](crate::config::AtlasCLIConfig::base_url)).
     /// * `persistence` - Where an acquired token is kept for the next
-    ///   process. Without it the token only lives as long as this layer.
+    ///   process. Without it the token is only kept in memory.
     pub fn service_account(
         account: ServiceAccount,
         cached_token: Option<ServiceAccountToken>,

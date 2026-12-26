@@ -88,13 +88,14 @@ pub(crate) fn fresh_metadata() -> CachedAuthServerMetadata {
     }
 }
 
-/// A secret store that expects one `set` with these tokens, for the default
+/// An empty secret store that expects one `set` with these tokens, for the default
 /// profile.
 pub(crate) fn store_expecting_tokens(
     access_token: &'static str,
     refresh_token: &'static str,
 ) -> MockSecretStore {
     let mut store = MockSecretStore::new();
+    store.expect_get().returning(|_, _| Ok(None));
     store
         .expect_set()
         .withf(move |profile, secret| {
