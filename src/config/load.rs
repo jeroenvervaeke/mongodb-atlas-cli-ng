@@ -1,6 +1,7 @@
 //! Loading the config of a profile: the profile, under the global properties
 //! of the file, under the environment.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use config::{Config, Environment};
@@ -113,7 +114,8 @@ const LEGACY_PREFIX: &str = "MCLI";
 /// set. Then only `MCLI_*` is read. An empty variable counts as not set.
 ///
 /// A variable whose name the `config` crate would read as a path into
-/// another property is left out, as in the config file.
+/// another property is left out, as in the config file. Of two names that
+/// only differ in case, the upper-case one is read.
 ///
 /// `variables` is the environment of the process.
 fn environment_source(mut variables: config::Map<String, String>) -> Environment {
@@ -124,10 +126,26 @@ fn environment_source(mut variables: config::Map<String, String>) -> Environment
         PREFIX
     };
     variables.retain(|name, _| !is_path(name));
+    keep_one_spelling(&mut variables);
 
     Environment::with_prefix(prefix)
         .ignore_empty(true)
         .source(Some(variables))
+}
+
+/// Keeps one of the names that only differ in case: the `config` crate
+/// lowercases every name, and which of them it reads last depends on the
+/// order of the map. The first in byte order stays, which is the upper-case
+/// one.
+fn keep_one_spelling(variables: &mut config::Map<String, String>) {
+    let mut names: Vec<String> = variables.keys().cloned().collect();
+    names.sort();
+    let mut read = HashSet::new();
+    for name in names {
+        if !read.insert(name.to_lowercase()) {
+            variables.remove(&name);
+        }
+    }
 }
 
 /// The variables of the process whose name and value are text. The `config`
@@ -215,6 +233,10 @@ mod tests {
     #[case::any_name_that_starts_with_mcli_counts(
         &[("MCLIENT", "x"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         GLOBAL
+    )]
+    #[case::of_two_spellings_the_upper_case_one_is_read(
+        &[("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS), ("mongodb_atlas_org_id", MCLI)],
+        MONGODB_ATLAS
     )]
     #[case::an_empty_variable_is_not_set(&[("MONGODB_ATLAS_ORG_ID", "")], GLOBAL)]
     fn the_highest_layer_that_sets_a_property_wins(

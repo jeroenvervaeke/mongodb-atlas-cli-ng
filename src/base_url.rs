@@ -9,9 +9,10 @@ use crate::url_rules::{has_no_credentials, shown};
 ///
 /// An absolute `http://` or `https://` URL with a host, and without a
 /// username, password, query or fragment. Credentials are refused because
-/// the URL is logged and printed as it is. `http` is allowed for Ops Manager and local test servers. It
-/// never ends in `/`. It is kept in the normalised form of the `url` crate:
-/// surrounding whitespace is gone and a space in the path is percent-encoded.
+/// the URL is logged and printed as it is. `http` is allowed for Ops Manager
+/// and local test servers. It never ends in `/`. It is kept in the
+/// normalised form of the `url` crate: surrounding whitespace is gone and a
+/// space in the path is percent-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct BaseUrl {

@@ -217,12 +217,7 @@ impl BearerState {
         now: DateTime<Utc>,
     ) -> Result<(), PersistTokenError> {
         let written = self.write(response, now);
-        self.unpersisted = match (&written, &self.kind) {
-            (Err(_), BearerKind::UserAccount { .. } | BearerKind::UserAccountLegacy { .. }) => {
-                Some((response.clone(), now))
-            }
-            _ => None,
-        };
+        self.unpersisted = written.is_err().then(|| (response.clone(), now));
         written
     }
 

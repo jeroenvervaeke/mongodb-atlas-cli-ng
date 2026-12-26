@@ -165,7 +165,9 @@ mod tests {
 
     use super::*;
     use crate::client::test_support::metadata_document;
-    use crate::test_http::{MockHttpService, TransportError, broken_body_service, response};
+    use crate::test_http::{
+        CapturedRequest, MockHttpService, TransportError, broken_body_service, response,
+    };
 
     const ISSUER: &str = "https://authorize.mongodb.com";
 
@@ -174,13 +176,13 @@ mod tests {
     }
 
     /// Discovers [`ISSUER`] at a server that answers with `status` and `body`
-    /// and `Cache-Control: max-age=60`. Also returns the URI it was asked for.
+    /// and `Cache-Control: max-age=60`. Also returns the request it sent.
     async fn discover_with(
         status: StatusCode,
         body: String,
     ) -> (
         Result<CachedAuthServerMetadata, DiscoverError<TransportError>>,
-        http::Uri,
+        CapturedRequest,
     ) {
         let mut answer = response(status, body);
         answer
@@ -190,7 +192,7 @@ mod tests {
 
         let result = discover(&mut service, &Issuer::new(ISSUER).unwrap(), now()).await;
 
-        let requested = service.take_captured_requests().remove(0).uri;
+        let requested = service.take_captured_requests().remove(0);
         (result, requested)
     }
 
@@ -263,9 +265,10 @@ mod tests {
         let cached = result.unwrap();
 
         assert_eq!(
-            requested,
+            requested.uri,
             "https://authorize.mongodb.com/.well-known/oauth-authorization-server"
         );
+        assert_eq!(requested.headers[ACCEPT], "application/json");
         assert_eq!(
             cached.metadata.token_endpoint.as_str(),
             "https://authorize.mongodb.com/token"

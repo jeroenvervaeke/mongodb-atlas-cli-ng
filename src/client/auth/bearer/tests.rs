@@ -179,7 +179,7 @@ async fn an_acquired_service_account_token_is_persisted_with_its_client_and_expi
             let Secret::ServiceAccountToken(token) = secret else {
                 return false;
             };
-            profile == "default"
+            profile.as_str() == "default"
                 && token.issued_to.as_str() == "my-client-id"
                 && token.token.expose() == "service-token"
                 && token.expires_at.is_some()
@@ -279,6 +279,7 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
 }
 
 /// A store that fails `failures` times and then stores what it is given.
+/// It expects exactly `writes` writes.
 fn store_failing(failures: usize, writes: usize) -> MockSecretStore {
     let mut store = MockSecretStore::new();
     let mut calls = 0;
@@ -370,7 +371,7 @@ fn session_store_expecting(
     let mut store = MockUserAccountSessionStore::new();
     store
         .expect_save()
-        .withf(move |profile, session| profile == "default" && check(session))
+        .withf(move |profile, session| profile.as_str() == "default" && check(session))
         .times(1)
         .returning(|_, _| Ok(()));
     store

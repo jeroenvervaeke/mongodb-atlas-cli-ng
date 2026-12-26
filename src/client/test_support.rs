@@ -78,7 +78,7 @@ pub(crate) fn store_expecting_tokens(
     store
         .expect_set()
         .withf(move |profile, secret| {
-            profile == "default"
+            profile.as_str() == "default"
                 && *secret
                     == Secret::UserAccount(UserAccount::new(
                         access_token.parse().unwrap(),

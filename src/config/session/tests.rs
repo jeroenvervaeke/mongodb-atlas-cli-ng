@@ -4,7 +4,7 @@ use tempfile::NamedTempFile;
 
 use super::*;
 use crate::config::{AtlasCLIConfig, AuthType, EnvironmentVariables, load_config_from_file};
-use crate::test_files::{content, file_with};
+use crate::test_files::{content, file_with, io_error, profile_name, serialize_error};
 
 const PROFILE: &str = "profile_with_user_account";
 
@@ -19,10 +19,6 @@ auth_server_issuer = 'https://authorize.mongodb.com'
 auth_server_metadata = '{"metadata":{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token"},"cache_expiry":"2026-11-25T10:00:00Z"}'
 "#;
 
-fn profile_name(name: &str) -> ProfileName {
-    name.parse().expect("a valid profile name")
-}
-
 fn load(config_file: &NamedTempFile) -> AtlasCLIConfig {
     load_config_from_file(
         config_file.path(),
@@ -34,6 +30,21 @@ fn load(config_file: &NamedTempFile) -> AtlasCLIConfig {
 
 fn session(toml: &str) -> Result<UserAccountSession, toml::de::Error> {
     toml::from_str(toml)
+}
+
+#[test]
+fn reads_the_session_of_a_profile() {
+    let expected = UserAccountSession {
+        token_expiry: Some("2026-11-18T10:00:00Z".parse().unwrap()),
+        auth_server_issuer: Some("https://authorize.mongodb.com".parse().unwrap()),
+        auth_server_metadata: Some(
+            r#"{"metadata":{"issuer":"https://authorize.mongodb.com","authorization_endpoint":"https://authorize.mongodb.com/authorize","token_endpoint":"https://authorize.mongodb.com/token"},"cache_expiry":"2026-11-25T10:00:00Z"}"#
+                .parse()
+                .unwrap(),
+        ),
+    };
+
+    assert_eq!(expected, load(&file_with(FIXTURE)).user_account_session);
 }
 
 #[test]
@@ -184,17 +195,6 @@ fn saving_to_a_config_file_that_is_not_toml_fails_and_leaves_the_file_as_it_is()
         Err(SaveUserAccountSessionError::InvalidFormat { .. })
     ));
     assert_eq!(original, content(&config_file));
-}
-
-fn io_error() -> std::io::Error {
-    std::io::ErrorKind::PermissionDenied.into()
-}
-
-fn serialize_error() -> WriteTomlFileError {
-    WriteTomlFileError::Serialize(
-        PathBuf::new(),
-        <toml::ser::Error as serde::ser::Error>::custom("x"),
-    )
 }
 
 #[rstest]

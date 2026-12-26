@@ -44,7 +44,8 @@ fn parse_find_output(output: &Output) -> Result<Option<String>, SecretStoreError
 
 impl From<DecodePasswordError> for SecretStoreError {
     fn from(error: DecodePasswordError) -> Self {
-        SecretStoreError::Serialization {
+        // Stored data that is not valid, like a value that is not UTF-8.
+        SecretStoreError::InvalidKeyStoreFormat {
             reason: error.to_string(),
         }
     }
@@ -152,7 +153,10 @@ mod tests {
     #[test]
     fn test_parse_find_output_rejects_a_password_that_cannot_be_decoded() {
         let err = parse_find_output(&output(0, "go-keyring-base64:!!!\n", "")).unwrap_err();
-        assert!(matches!(err, SecretStoreError::Serialization { .. }));
+        assert!(matches!(
+            err,
+            SecretStoreError::InvalidKeyStoreFormat { .. }
+        ));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use syn::{Attribute, Ident, ItemStruct, LitStr, Token, Type};
 
 const INVALID_VERSION: &str = "version must be YYYY-MM-DD, YYYY-MM-DD.upcoming or preview";
 const DOT_SEGMENT: &str = "url must not have a `.` or `..` segment";
+const UNNAMED_REQUEST: &str = "the struct needs a name in front of `Request`";
 const REWRITTEN_CHARACTER: &str = "url must not contain a `\\`, a tab or a line break";
 
 /// The generated struct that holds the URL parameters.
@@ -315,6 +316,10 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
     let struct_name = item.ident.to_string();
     // Base name for generated types: strip "Request" suffix if present.
     let base = struct_name.strip_suffix("Request").unwrap_or(&struct_name);
+    // Without a name the generated `Operation` would clash with the trait.
+    if base.is_empty() {
+        return Err(syn::Error::new_spanned(&item.ident, UNNAMED_REQUEST));
+    }
     let url_params = (!url_param_names.is_empty()).then(|| UrlParams {
         struct_name: format_ident!("{base}OperationUrlParams"),
         names: url_param_names,
@@ -557,6 +562,11 @@ mod tests {
         VALID_ATTR,
         r#"#[url("/a\nb")] #[response(T)] struct R {}"#,
         REWRITTEN_CHARACTER
+    )]
+    #[case::struct_named_request(
+        VALID_ATTR,
+        r#"#[url("/x")] #[response(T)] struct Request {}"#,
+        UNNAMED_REQUEST
     )]
     #[case::operation_twice(
         VALID_ATTR,

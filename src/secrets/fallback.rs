@@ -9,7 +9,8 @@ use crate::profile_name::ProfileName;
 ///
 /// `set` writes to `primary`. If `fallback` already holds a secret of that
 /// kind, `set` then replaces it there too; otherwise `fallback` is not
-/// written. `primary` goes first: when its write fails nothing has changed,
+/// written. A copy in `fallback` that cannot be read as that kind counts as
+/// one to replace: otherwise it would stop every write. `primary` goes first: when its write fails nothing has changed,
 /// and when the write to `fallback` fails `get` still reads the new secret.
 /// `delete` deletes from `fallback` first, then from `primary`: when the
 /// delete from `fallback` fails, `primary` still holds the secret, instead
@@ -42,7 +43,11 @@ impl<P: SecretStore, F: SecretStore> SecretStore for FallbackSecretStore<P, F> {
     }
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
-        let fallback_has_a_copy = self.fallback.get(profile_name, secret.kind())?.is_some();
+        let fallback_has_a_copy = match self.fallback.get(profile_name, secret.kind()) {
+            Ok(found) => found.is_some(),
+            Err(SecretStoreError::InvalidKeyStoreFormat { .. }) => true,
+            Err(error) => return Err(error),
+        };
         self.primary.set(profile_name, secret.clone())?;
         if fallback_has_a_copy {
             self.fallback.set(profile_name, secret)?;
@@ -150,6 +155,21 @@ mod tests {
         );
 
         store.set(&ProfileName::default(), secret("new")).unwrap();
+    }
+
+    #[test]
+    fn a_copy_in_the_fallback_that_cannot_be_read_is_replaced() {
+        let unreadable = SecretStoreError::InvalidKeyStoreFormat {
+            reason: "not a string".to_string(),
+        };
+        let mut store = FallbackSecretStore::new(
+            expect_set(MockSecretStore::new()),
+            expect_set(store_with(Err(unreadable))),
+        );
+
+        store
+            .set(&ProfileName::default(), secret("new"))
+            .expect("both stores are written");
     }
 
     #[test]

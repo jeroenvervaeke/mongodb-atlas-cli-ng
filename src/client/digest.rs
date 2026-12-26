@@ -277,6 +277,16 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_that_does_not_fit_in_a_header_is_an_error() {
+        let mut challenge =
+            digest_auth::parse("Digest realm=\"\u{e9}\", qop=\"auth\", nonce=\"n\"").unwrap();
+
+        let result = compute_authorization_header(&mut challenge, &keys(), &Method::GET, "/x");
+
+        assert!(matches!(result, Err(DigestError::InvalidHeader(_))));
+    }
+
+    #[test]
     fn the_authorization_header_is_sensitive() {
         let mut challenge = digest_auth::parse(DIGEST_CHALLENGE).unwrap();
         let keys = keys();

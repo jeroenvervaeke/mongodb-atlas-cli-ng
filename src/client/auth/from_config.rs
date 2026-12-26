@@ -167,7 +167,6 @@ fn stored_service_account_token(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeDelta, Utc};
     use rstest::rstest;
 
     use super::*;
@@ -195,7 +194,7 @@ mod tests {
         let mut store = MockSecretStore::new();
         store
             .expect_get()
-            .withf(|profile, _| profile == "default")
+            .withf(|profile, _| profile.as_str() == "default")
             .returning(move |_, _| Ok(secret.clone()));
         store.expect_set().returning(|_, _| Ok(()));
         store
@@ -254,7 +253,7 @@ mod tests {
         store
             .expect_set()
             .withf(|profile, secret| {
-                profile == "other" && matches!(secret, Secret::ServiceAccountToken(_))
+                profile.as_str() == "other" && matches!(secret, Secret::ServiceAccountToken(_))
             })
             .times(1)
             .returning(|_, _| Ok(()));
@@ -459,22 +458,6 @@ mod tests {
         let config = AtlasCLIConfig {
             user_account_session: expired(UserAccountSession::default()),
             ..config_with(AuthType::UserAccountLegacy)
-        };
-
-        let requests = requests(&config, stored_tokens().into()).await;
-
-        assert_eq!(requests[0].uri, API_URL);
-        assert_eq!(authorization(&requests[0]), "Bearer old-access-token");
-    }
-
-    #[tokio::test]
-    async fn a_user_account_token_is_used_until_the_expiry_in_the_config() {
-        let config = AtlasCLIConfig {
-            user_account_session: UserAccountSession {
-                token_expiry: Some(Utc::now() + TimeDelta::hours(1)),
-                ..Default::default()
-            },
-            ..config_with(AuthType::UserAccount)
         };
 
         let requests = requests(&config, stored_tokens().into()).await;

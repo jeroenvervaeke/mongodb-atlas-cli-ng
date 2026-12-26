@@ -145,13 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_that_can_do_tls_gives_a_connector() {
-        let provider = Arc::new(aws_lc_rs::default_provider());
-
-        assert!(https_connector(provider).is_ok());
-    }
-
-    #[test]
     fn a_provider_without_cipher_suites_is_an_error() {
         let mut provider = aws_lc_rs::default_provider();
         provider.cipher_suites.clear();

@@ -47,8 +47,9 @@ impl ProfileName {
 
 /// `text` in lowercase the way Go's `strings.ToLower` writes it: character
 /// by character. `str::to_lowercase` also looks at the place of a character
-/// in its word (a final `Σ` becomes `ς`), which would name another profile
-/// than the Go Atlas CLI does.
+/// in its word (a final `Σ` becomes `ς`) and writes some characters as more
+/// than one (`İ` becomes `i` plus a combining dot), where Go keeps only the
+/// first. Either would name another profile than the Go Atlas CLI does.
 pub(crate) fn go_lowercase(text: &str) -> String {
     text.chars()
         .map(|c| c.to_lowercase().next().unwrap_or(c))
@@ -76,12 +77,6 @@ impl fmt::Display for ProfileName {
     }
 }
 
-impl PartialEq<str> for ProfileName {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -95,8 +90,8 @@ mod tests {
         assert_eq!(ProfileName::new(name).unwrap().as_str(), name);
     }
 
-    /// The last case is where `str::to_lowercase` differs from Go: it
-    /// would end the name in `ς`.
+    /// The last two cases are where `str::to_lowercase` differs from Go: it
+    /// would end `ΟΔΟΣ` in `ς`, and write `İ` as `i` plus a combining dot.
     #[rstest]
     #[case("Prod", "prod")]
     #[case("ΟΔΟΣ", "οδοσ")]

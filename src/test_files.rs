@@ -1,6 +1,11 @@
 //! Temp files for the unit tests of what reads and writes the config file.
 
+use std::path::PathBuf;
+
 use tempfile::NamedTempFile;
+
+use crate::profile_name::ProfileName;
+use crate::toml_file::WriteTomlFileError;
 
 /// A temp file with `content`.
 pub(crate) fn file_with(content: &str) -> NamedTempFile {
@@ -25,4 +30,21 @@ pub(crate) const NOT_TOML_WITH_A_SECRET: &str =
 /// Whether the message or the `Debug` output of `error` shows [`SECRET`].
 pub(crate) fn shows_the_secret(error: &(impl std::fmt::Display + std::fmt::Debug)) -> bool {
     error.to_string().contains(SECRET) || format!("{error:?}").contains(SECRET)
+}
+
+pub(crate) fn profile_name(name: &str) -> ProfileName {
+    name.parse().expect("a valid profile name")
+}
+
+/// Why a file could not be locked, read or written.
+pub(crate) fn io_error() -> std::io::Error {
+    std::io::ErrorKind::PermissionDenied.into()
+}
+
+/// A config that could not be written as TOML.
+pub(crate) fn serialize_error() -> WriteTomlFileError {
+    WriteTomlFileError::Serialize(
+        PathBuf::new(),
+        <toml::ser::Error as serde::ser::Error>::custom("x"),
+    )
 }
