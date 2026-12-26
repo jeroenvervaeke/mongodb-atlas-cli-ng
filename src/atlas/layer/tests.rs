@@ -215,8 +215,8 @@ fn request_fails_when_the_url_of_the_operation_is_too_long_for_a_uri() {
     assert!(matches!(error, HttpRequestError::BuildRequest(_)));
 }
 
-#[test]
-fn request_fails_when_the_body_cannot_be_serialized() {
+#[tokio::test]
+async fn nothing_is_sent_when_the_body_cannot_be_serialized() {
     struct Unserializable;
 
     impl Operation for Unserializable {
@@ -244,9 +244,12 @@ fn request_fails_when_the_body_cannot_be_serialized() {
         }
     }
 
-    let error = http_request(&base_url(), &Unserializable).unwrap_err();
+    // Panics when it gets a request, as it has no answer.
+    let service = layer().layer(MockHttpService::new(vec![]));
 
-    assert!(matches!(error, HttpRequestError::SerializeBody(_)));
+    let error = service.oneshot(Unserializable).await.unwrap_err();
+
+    assert!(matches!(error, OperationError::SerializeBody(_)));
 }
 
 #[test]

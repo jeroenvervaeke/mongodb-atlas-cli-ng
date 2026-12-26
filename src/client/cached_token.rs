@@ -48,20 +48,12 @@ impl CachedToken {
 
     /// The form the token of the service account `issued_to` has in a
     /// secret store.
-    ///
-    /// `None` when its expiry is before the Unix epoch, which a secret store
-    /// cannot hold: that token expired long ago, so there is nothing to keep.
-    pub(crate) fn to_stored(&self, issued_to: &ClientId) -> Option<ServiceAccountToken> {
-        let expires_at = self
-            .expires_at
-            .map(UnixTimestamp::try_from)
-            .transpose()
-            .ok()?;
-        Some(ServiceAccountToken {
+    pub(crate) fn to_stored(&self, issued_to: &ClientId) -> ServiceAccountToken {
+        ServiceAccountToken {
             issued_to: issued_to.clone(),
             token: self.access_token.clone(),
-            expires_at,
-        })
+            expires_at: self.expires_at.map(UnixTimestamp::from),
+        }
     }
 }
 
@@ -142,7 +134,7 @@ mod tests {
     fn the_stored_form_keeps_the_expiry_to_the_second() {
         let token = expiring(at("2023-11-14T22:13:20.500Z"));
 
-        let stored = token.to_stored(&client_id()).unwrap();
+        let stored = token.to_stored(&client_id());
 
         assert_eq!(
             stored.expires_at,
@@ -160,18 +152,11 @@ mod tests {
 
         assert_eq!(
             stored,
-            Some(ServiceAccountToken {
+            ServiceAccountToken {
                 issued_to: client_id(),
                 token: access_token(),
                 expires_at: None
-            })
+            }
         );
-    }
-
-    #[test]
-    fn a_token_that_expired_before_the_unix_epoch_has_no_stored_form() {
-        let token = expiring(at("1969-12-31T23:59:59Z"));
-
-        assert_eq!(token.to_stored(&client_id()), None);
     }
 }

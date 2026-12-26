@@ -247,6 +247,7 @@ mod tests {
         let mut store = MockSecretStore::new();
         store
             .expect_get()
+            .withf(|profile, _| profile.as_str() == "other")
             .returning(|_, _| Ok(Some(service_account())));
         store
             .expect_set()

@@ -26,10 +26,11 @@ where
         .transpose()
 }
 
-/// A property as it is in the file: text, or something that is not text.
+/// A property as it is in the file or the environment.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Property {
+    Bool(bool),
     Text(String),
     Other(de::IgnoredAny),
 }
@@ -46,7 +47,7 @@ where
     let value = match Option::<Property>::deserialize(deserializer)? {
         Some(Property::Text(value)) if !value.is_empty() => value,
         Some(Property::Text(_)) | None => return Ok(None),
-        Some(Property::Other(_)) => {
+        Some(Property::Bool(_) | Property::Other(_)) => {
             warn!("ignoring a profile property that is not text");
             return Ok(None);
         }
@@ -63,15 +64,6 @@ const GO_TRUE: [&str; 11] = [
     "t", "T", "true", "True", "TRUE", "y", "Y", "yes", "Yes", "YES", "1",
 ];
 
-/// A yes/no property as it is in the file or the environment.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Flag {
-    Bool(bool),
-    Text(String),
-    Other(de::IgnoredAny),
-}
-
 /// A yes/no property, read the way the Go Atlas CLI reads it: it never
 /// fails on a text, so that a variable like `MONGODB_ATLAS_SKIP_UPDATE_CHECK=y`
 /// does not stop the config from loading. A value that is neither a boolean
@@ -80,10 +72,10 @@ pub(super) fn go_bool<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<bool>, D::Error> {
     Ok(
-        Option::<Flag>::deserialize(deserializer)?.and_then(|flag| match flag {
-            Flag::Bool(value) => Some(value),
-            Flag::Text(text) => Some(GO_TRUE.contains(&text.as_str())),
-            Flag::Other(_) => {
+        Option::<Property>::deserialize(deserializer)?.and_then(|flag| match flag {
+            Property::Bool(value) => Some(value),
+            Property::Text(text) => Some(GO_TRUE.contains(&text.as_str())),
+            Property::Other(_) => {
                 warn!("ignoring a yes/no property that is not a boolean or text");
                 None
             }

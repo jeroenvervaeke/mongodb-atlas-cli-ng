@@ -195,4 +195,24 @@ mod tests {
 
         assert!(https_connector(Arc::new(provider)).is_err());
     }
+
+    /// Linux drops a connection to a listener whose backlog is full.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_does_not_accept_the_connection_is_an_error_after_the_dial_timeout() {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = socket.listen(0).unwrap();
+        let address = listener.local_addr().unwrap();
+        let _backlog = std::net::TcpStream::connect(address).unwrap();
+        let request = Request::get(format!("http://{address}/"))
+            .body(Full::default())
+            .unwrap();
+        let start = tokio::time::Instant::now();
+
+        let result = http_client().unwrap().oneshot(request).await;
+
+        assert!(result.is_err());
+        assert!(start.elapsed() < DIAL_TIMEOUT * 2);
+    }
 }

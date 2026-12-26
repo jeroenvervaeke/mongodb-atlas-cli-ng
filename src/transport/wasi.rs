@@ -119,4 +119,13 @@ mod tests {
 
         assert_eq!(request.headers().get(CONTENT_LENGTH).unwrap(), length);
     }
+
+    #[test]
+    fn the_timeouts_are_in_nanoseconds() {
+        let options = timeouts().unwrap();
+
+        assert_eq!(options.get_connect_timeout(), Some(15_000_000_000));
+        assert_eq!(options.get_first_byte_timeout(), Some(300_000_000_000));
+        assert_eq!(options.get_between_bytes_timeout(), Some(300_000_000_000));
+    }
 }

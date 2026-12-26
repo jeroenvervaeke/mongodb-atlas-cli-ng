@@ -311,13 +311,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_variable_of_an_enum_property_is_not_an_error() {
-        let config = built_under(&[("MONGODB_ATLAS_SERVICE", "")]);
-
-        assert_eq!(config.service, Some(Service::CloudGov));
-    }
-
-    #[test]
     fn a_flag_in_the_environment_does_not_have_to_be_true_or_false() {
         let config = built_under(&[("MONGODB_ATLAS_SKIP_UPDATE_CHECK", "y")]);
 

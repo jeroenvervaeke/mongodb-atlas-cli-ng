@@ -217,4 +217,11 @@ mod tests {
 
         assert!(!error.to_string().contains("hunter2"));
     }
+
+    #[test]
+    fn is_displayed_without_its_trailing_slash() {
+        let base_url = BaseUrl::new("https://example.com/ops/").unwrap();
+
+        assert_eq!(base_url.to_string(), "https://example.com/ops");
+    }
 }

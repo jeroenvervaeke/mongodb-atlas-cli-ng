@@ -1,5 +1,8 @@
 use std::path::Path;
+use std::process::Command;
 
+#[cfg(unix)]
+use mongodb_atlas_cli::atlas::client::AtlasClient;
 use mongodb_atlas_cli::config::{self, EnvironmentVariables};
 use mongodb_atlas_cli::profile_name::ProfileName;
 use pretty_assertions::assert_eq;
@@ -290,33 +293,42 @@ fn a_global_property_wins_over_the_one_of_a_profile() {
     );
 }
 
-/// The test runs itself again in a child process that has the variable:
-/// changing the environment of a process with several threads is unsafe.
-/// `MCLI_` wins over any `MONGODB_ATLAS_` variable the developer has set. A
-/// variable that is not text must not stop the load.
+/// Set in the child process of [`passes_in_a_child_process`]. `MCLI_` wins
+/// over any `MONGODB_ATLAS_` variable the developer has set.
+const VARIABLE: &str = "MCLI_ORG_ID";
+const ORG_ID: &str = "689eebca5ebb720663a2d123";
+
+fn is_child_process() -> bool {
+    std::env::var(VARIABLE).as_deref() == Ok(ORG_ID)
+}
+
+/// Runs a test of this file again in a child process that has the variable
+/// and what `prepare` adds: changing the environment of a process with several
+/// threads is unsafe.
+fn passes_in_a_child_process(test: &str, prepare: impl FnOnce(&mut Command)) {
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child.args(["--exact", test]).env(VARIABLE, ORG_ID);
+    prepare(&mut child);
+    let child = child.output().unwrap();
+    // The runner also succeeds when no test has the name.
+    let output = String::from_utf8_lossy(&child.stdout);
+    assert!(output.contains("1 passed"), "{output}");
+}
+
+/// A variable that is not text must not stop the load.
 #[test]
 fn environment_variables_are_a_layer_only_when_asked_for() {
-    const VARIABLE: &str = "MCLI_ORG_ID";
-    const ORG_ID: &str = "689eebca5ebb720663a2d123";
-    if std::env::var(VARIABLE).as_deref() != Ok(ORG_ID) {
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        #[cfg(unix)]
-        child.env(
-            "NOT_TEXT",
-            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"),
+    if !is_child_process() {
+        return passes_in_a_child_process(
+            "environment_variables_are_a_layer_only_when_asked_for",
+            |_child| {
+                #[cfg(unix)]
+                _child.env(
+                    "NOT_TEXT",
+                    <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"),
+                );
+            },
         );
-        let child = child
-            .args([
-                "--exact",
-                "environment_variables_are_a_layer_only_when_asked_for",
-            ])
-            .env(VARIABLE, ORG_ID)
-            .output()
-            .unwrap();
-        // The runner also succeeds when no test has the name above.
-        let output = String::from_utf8_lossy(&child.stdout);
-        assert!(output.contains("1 passed"), "{output}");
-        return;
     }
     let org_id = |variables| {
         let path = fixture_path("02-user-account.toml");
@@ -333,6 +345,37 @@ fn environment_variables_are_a_layer_only_when_asked_for() {
         org_id(EnvironmentVariables::Ignore),
         Some("689eeba6559f4608e426b000".parse().unwrap())
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_default_config_file_is_read_with_the_environment_variables() {
+    if !is_child_process() {
+        let home = tempfile::tempdir().unwrap();
+        return passes_in_a_child_process(
+            "the_default_config_file_is_read_with_the_environment_variables",
+            |child| {
+                child
+                    .env("HOME", home.path())
+                    .env("XDG_CONFIG_HOME", home.path());
+            },
+        );
+    }
+    let profile = profile_name("default-config-test");
+    let path = mongodb_atlas_cli::path::config_file().unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        "version = 3\n[default-config-test]\nauth_type = 'api_keys'\n\
+         public_api_key = 'public'\nprivate_api_key = 'private'\n",
+    )
+    .unwrap();
+
+    let config = config::load_config(&profile).unwrap();
+    let client = AtlasClient::with_profile(&profile).unwrap();
+
+    assert_eq!(config.org_id, Some(ORG_ID.parse().unwrap()));
+    assert_eq!(client.config(), &config);
 }
 
 #[test]

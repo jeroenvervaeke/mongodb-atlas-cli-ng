@@ -257,7 +257,7 @@ pub(crate) fn test_service_account() -> Secret {
 
 /// A token of [`test_service_account`].
 #[cfg(test)]
-pub(crate) fn test_service_account_token(expires_at: Option<u64>) -> Secret {
+pub(crate) fn test_service_account_token(expires_at: Option<i64>) -> Secret {
     Secret::ServiceAccountToken(ServiceAccountToken {
         issued_to: "CLIENT".parse().unwrap(),
         token: "T0K3N".parse().unwrap(),

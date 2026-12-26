@@ -301,6 +301,21 @@ mod tests {
     }
 
     #[test]
+    fn a_value_that_is_not_utf8_is_an_error() {
+        memory_keyring();
+        let (service, account) = item("not-utf8");
+        let stored = entry(&service, account).unwrap();
+        stored.set_secret(b"\xff").unwrap();
+
+        let value = KeyringCrate.get(&service, account);
+
+        assert!(matches!(
+            value,
+            Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+        ));
+    }
+
+    #[test]
     fn a_locked_keyring_is_an_error_for_every_operation() {
         memory_keyring();
         let (service, account) = item("locked");
@@ -397,9 +412,14 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn another_attribute_over_its_limit_is_not_a_secret_that_is_too_large() {
-        let error = write_error(keyring::Error::TooLong("target".to_string(), 32_767), 3000);
+    #[rstest::rstest]
+    #[case::a_smaller_secret(3000)]
+    #[case::a_secret_as_long_as_the_limit(32_767)]
+    fn another_attribute_over_its_limit_is_not_a_secret_that_is_too_large(#[case] actual: usize) {
+        let error = write_error(
+            keyring::Error::TooLong("target".to_string(), 32_767),
+            actual,
+        );
 
         assert!(matches!(
             error,

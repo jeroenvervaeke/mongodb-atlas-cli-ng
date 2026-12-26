@@ -221,4 +221,11 @@ mod tests {
 
         assert!(!error.to_string().contains("hunter2"));
     }
+
+    #[test]
+    fn an_issuer_is_displayed_as_it_was_passed_in() {
+        let issuer = Issuer::new("https://Example.com").unwrap();
+
+        assert_eq!(issuer.to_string(), "https://Example.com");
+    }
 }

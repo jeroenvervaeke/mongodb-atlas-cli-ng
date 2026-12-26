@@ -28,15 +28,16 @@ const AUTH_SERVER_METADATA: &str = "auth_server_metadata";
 /// An unreadable issuer is an error: falling back to another issuer would
 /// send the refresh token to a server that did not issue it.
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct UserAccountSession {
     /// When the access token expires.
-    #[serde(default, deserialize_with = "absent_if_unreadable")]
+    #[serde(deserialize_with = "absent_if_unreadable")]
     pub token_expiry: Option<DateTime<Utc>>,
     /// The Authorization Server that issued the tokens.
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub auth_server_issuer: Option<Issuer>,
     /// The cached discovery document of the Authorization Server.
-    #[serde(default, deserialize_with = "absent_if_unreadable")]
+    #[serde(deserialize_with = "absent_if_unreadable")]
     pub auth_server_metadata: Option<CachedAuthServerMetadata>,
 }
 

@@ -317,4 +317,15 @@ mod tests {
 
         assert_eq!(global.keys().collect::<Vec<_>>(), ["skip_update_check"]);
     }
+
+    /// The secret stores do not read them, so they must not decide how every
+    /// profile authenticates.
+    #[test]
+    fn credentials_at_the_top_level_give_no_auth_type() {
+        let file = parse("public_api_key = 'a'\nprivate_api_key = 'b'");
+
+        let global = file.global().collect().unwrap();
+
+        assert!(!global.contains_key("auth_type"));
+    }
 }

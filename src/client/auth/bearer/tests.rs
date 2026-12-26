@@ -72,7 +72,7 @@ fn stored_token(expires_in: TimeDelta) -> ServiceAccountToken {
     ServiceAccountToken {
         issued_to: "my-client-id".parse().unwrap(),
         token: "stored-token".parse().unwrap(),
-        expires_at: Some(UnixTimestamp::try_from(Utc::now() + expires_in).unwrap()),
+        expires_at: Some(UnixTimestamp::from(Utc::now() + expires_in)),
     }
 }
 

@@ -47,35 +47,36 @@ const AUTH_CODE_CLIENT_ID: &str = "https://mongodb.com/products/tools/atlas-cli"
 /// properties of the config file and the environment variables, each winning
 /// over the one before it, as in the Go Atlas CLI.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct AtlasCLIConfig {
     /// The image to use for local deployments
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub local_deployment_image: Option<String>,
     /// The path to the mongosh binary
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub mongosh_path: Option<PathBuf>,
     /// Whether telemetry is enabled or not
-    #[serde(default, deserialize_with = "go_bool")]
+    #[serde(deserialize_with = "go_bool")]
     pub telemetry_enabled: Option<bool>,
     /// Whether to skip the update check
-    #[serde(default, deserialize_with = "go_bool")]
+    #[serde(deserialize_with = "go_bool")]
     pub skip_update_check: Option<bool>,
 
     /// The authentication type to use. Absent when it is not set or
     /// `no_auth`.
-    #[serde(default, deserialize_with = "absent_if_no_auth")]
+    #[serde(deserialize_with = "absent_if_no_auth")]
     pub auth_type: Option<AuthType>,
     /// The organization ID to use
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub org_id: Option<OrgId>,
     /// The project ID to use
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub project_id: Option<ProjectId>,
     /// The service to use
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub service: Option<Service>,
     /// The output format to use
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub output: Option<OutputFormat>,
 
     /// Custom base URL for the Atlas API
@@ -84,7 +85,7 @@ pub struct AtlasCLIConfig {
     /// requests and for the token endpoints of `user_account_legacy` and
     /// `service_account`. `user_account` tokens come from the Authorization
     /// Server (see `auth_server_url`). Used for dev/staging environments.
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub ops_manager_url: Option<BaseUrl>,
 
     /// OAuth2 client ID override for `user_account_legacy` logins (the device
@@ -96,18 +97,18 @@ pub struct AtlasCLIConfig {
     /// account, so a `service_account` profile that keeps its credentials in
     /// the config file has that ID here.
     /// [`cli_client_id`](Self::cli_client_id) decides which of the two it is.
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub client_id: Option<ClientId>,
 
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub auth_server_url: Option<Issuer>,
 
     /// OAuth2 client ID override for `user_account` logins. Set through
     /// `MONGODB_ATLAS_AUTH_CLIENT_ID`. Not `client_id`, which is also the
     /// service account client ID.
-    #[serde(default, deserialize_with = "absent_if_empty")]
+    #[serde(deserialize_with = "absent_if_empty")]
     pub auth_client_id: Option<AuthCodeClientId>,
 
     /// What the profile records about the tokens of a `user_account` login.

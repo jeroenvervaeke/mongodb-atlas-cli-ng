@@ -768,4 +768,20 @@ mod tests {
             Err(UpdateTomlFileError::Write(WriteTomlFileError::Write(..)))
         ));
     }
+
+    /// The new file could be closed to users who could read the old one.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_whose_permissions_cannot_be_read_is_not_replaced() {
+        let dir = TempDir::new().unwrap();
+        let not_a_directory = dir.path().join("file");
+        fs::write(&not_a_directory, "").unwrap();
+
+        let created = permissions::create(
+            &dir.path().join("config.toml.tmp"),
+            &not_a_directory.join("config.toml"),
+        );
+
+        assert!(created.is_err());
+    }
 }

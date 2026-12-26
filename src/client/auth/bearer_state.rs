@@ -321,10 +321,7 @@ impl BearerState {
             } => {
                 // Only the token: the credentials in the store may have been
                 // replaced since they were read, and must not be put back.
-                let Some(token) = CachedToken::from_response(response, now).to_stored(client_id)
-                else {
-                    return Ok(());
-                };
+                let token = CachedToken::from_response(response, now).to_stored(client_id);
                 let stored = persistence
                     .secret_store
                     .set(&persistence.profile_name, token.into());
