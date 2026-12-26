@@ -97,12 +97,13 @@ fn request_accepts_the_version_in_the_format_of_the_operation(
 #[rstest::rstest]
 #[case("", None)]
 #[case("{}", Some("application/vnd.atlas.preview+json"))]
-fn request_has_a_content_type_only_with_a_body(
+fn request_has_a_json_content_type_only_with_a_body(
     #[case] body: &'static str,
     #[case] expected: Option<&str>,
+    #[values(ResponseType::Json, ResponseType::Gzip)] response_type: ResponseType,
 ) {
     let request = request(&TestOperation {
-        response_type: ResponseType::Json,
+        response_type,
         body,
     });
 
@@ -303,9 +304,12 @@ async fn success_is_the_parsed_response_of_one_request(#[case] status: StatusCod
     );
 }
 
+#[rstest::rstest]
+#[case::redirect(StatusCode::FOUND)]
+#[case::server_error(StatusCode::BAD_GATEWAY)]
 #[tokio::test]
-async fn error_status_is_not_parsed_as_a_response() {
-    let server = MockHttpService::new(vec![response(StatusCode::BAD_GATEWAY, "oops")]);
+async fn a_status_that_is_no_success_is_not_parsed_as_a_response(#[case] status: StatusCode) {
+    let server = MockHttpService::new(vec![response(status, "oops")]);
 
     let error = execute(&server).await.unwrap_err();
 

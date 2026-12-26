@@ -369,6 +369,29 @@ mod tests {
         assert!(!crate::test_files::shows_the_secret(&error));
     }
 
+    #[test]
+    fn a_parse_error_at_the_start_of_a_line_names_that_line() {
+        let file = crate::test_files::file_with("version = 3\n= 1\n");
+
+        let error = read(file.path()).unwrap_err();
+
+        assert!(error.to_string().contains("line 2"), "{error}");
+    }
+
+    /// Two versions of this crate only exclude each other with the same name.
+    #[test]
+    fn an_update_locks_the_file_name_with_lock_added() {
+        let dir = TempDir::new().unwrap();
+        // The lock file cannot be opened where a directory is in the way.
+        fs::create_dir(dir.path().join("config.toml.lock")).unwrap();
+
+        let result = update(&dir.path().join("config.toml"), |_| {
+            Ok::<_, Infallible>(None)
+        });
+
+        assert!(matches!(result, Err(UpdateTomlFileError::Lock(..))));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_write_through_a_symlink_replaces_its_target() {

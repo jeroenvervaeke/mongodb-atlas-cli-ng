@@ -163,6 +163,13 @@ fn url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
                 "`{{{name}}}` is not a valid url parameter name"
             )));
         }
+        // Every parameter is a setter of the builder of the URL parameters.
+        if name == "build" {
+            return Err(error(
+                "`{build}` cannot be a url parameter: the builder has its own `build` method"
+                    .to_string(),
+            ));
+        }
         let ident = Ident::new(name, template.span());
         if !names.contains(&ident) {
             names.push(ident);
@@ -377,6 +384,7 @@ mod tests {
 
     #[rstest]
     #[case::strips_request_suffix("ListGroupClusterRequest", "ListGroupClusterOperation")]
+    #[case::strips_it_once("AccessRequestRequest", "AccessRequestOperation")]
     #[case::keeps_other_names("ListClusters", "ListClustersOperation")]
     fn names_the_operation_after_the_struct(#[case] struct_name: &str, #[case] expected: &str) {
         let item = format!(r#"#[url("/api/clusters")] #[response(T)] struct {struct_name} {{}}"#);
@@ -524,6 +532,11 @@ mod tests {
         VALID_ATTR,
         r#"#[url("/x/{r#type}")] #[response(T)] struct R {}"#,
         "`{r#type}` is not a valid url parameter name"
+    )]
+    #[case::url_param_named_as_the_build_method(
+        VALID_ATTR,
+        r#"#[url("/x/{build}")] #[response(T)] struct R {}"#,
+        "`{build}` cannot be a url parameter: the builder has its own `build` method"
     )]
     #[case::url_param_with_spaces(
         VALID_ATTR,

@@ -98,6 +98,15 @@ mod tests {
 
     use super::*;
 
+    /// `config.tmp` could be a file of the user.
+    #[test]
+    fn the_temp_file_has_the_whole_file_name_with_tmp_added() {
+        assert_eq!(
+            temp_path(Path::new("config.toml")),
+            Path::new("config.toml.tmp")
+        );
+    }
+
     #[test]
     fn a_failed_write_leaves_the_original_intact() {
         let dir = TempDir::new().unwrap();

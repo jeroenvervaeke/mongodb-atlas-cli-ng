@@ -149,6 +149,7 @@ mod tests {
     #[case("//evil.example/x", "https://example.com/ops/evil.example/x")]
     #[case("/x?y=1#z", "https://example.com/ops/x%3Fy=1%23z")]
     #[case("/x/", "https://example.com/ops/x/")]
+    #[case("/x/a%2Fb%20c", "https://example.com/ops/x/a%2Fb%20c")]
     fn endpoint_keeps_the_path_a_path_under_the_base_url(
         #[case] path: &str,
         #[case] expected: &str,

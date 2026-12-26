@@ -178,6 +178,18 @@ mod tests {
         ConfigFile::from_root(toml::from_str(content).unwrap()).unwrap()
     }
 
+    /// Left out, a wrong `org_id` would be absent instead of an error.
+    #[test]
+    fn a_property_that_is_a_number_is_kept() {
+        let global = parse("org_id = 1\nservice = 1.5")
+            .global()
+            .collect()
+            .unwrap();
+
+        assert_eq!(global["org_id"].kind, ValueKind::I64(1));
+        assert_eq!(global["service"].kind, ValueKind::Float(1.5));
+    }
+
     fn auth_type(file: &str, profile_name: &str) -> Option<String> {
         let profile = parse(file).profile(&profile_name.parse().unwrap()).unwrap();
         profile

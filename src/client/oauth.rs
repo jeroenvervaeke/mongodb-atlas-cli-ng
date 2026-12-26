@@ -342,20 +342,26 @@ mod tests {
     }
 
     #[rstest]
-    #[case::error_document(r#"{"error":"invalid_grant"}"#, Some(TokenErrorCode::InvalidGrant))]
-    #[case::unknown_code(r#"{"error":"slow_down"}"#, None)]
-    #[case::not_a_document("invalid_grant", None)]
+    #[case::error_document(
+        StatusCode::BAD_REQUEST,
+        r#"{"error":"invalid_grant"}"#,
+        Some(TokenErrorCode::InvalidGrant)
+    )]
+    #[case::unknown_code(StatusCode::BAD_REQUEST, r#"{"error":"slow_down"}"#, None)]
+    #[case::not_a_document(StatusCode::BAD_REQUEST, "invalid_grant", None)]
+    #[case::redirect(StatusCode::FOUND, "moved", None)]
     #[tokio::test]
-    async fn an_error_status_is_a_token_endpoint_error_with_its_code_and_body(
+    async fn a_status_that_is_no_success_is_a_token_endpoint_error_with_its_code_and_body(
+        #[case] status: StatusCode,
         #[case] body: &'static str,
         #[case] expected_code: Option<TokenErrorCode>,
     ) {
-        let answer = response(StatusCode::BAD_REQUEST, body);
+        let answer = response(status, body);
 
         let (result, _) = acquire_with(client_credentials_request(), answer).await;
 
         let Err(AcquireTokenError::OAuth(OAuthError::TokenEndpointError {
-            status,
+            status: actual_status,
             code,
             body: actual_body,
         })) = result
@@ -363,8 +369,8 @@ mod tests {
             panic!("expected a token endpoint error");
         };
         assert_eq!(
-            (status, code, actual_body.as_str()),
-            (StatusCode::BAD_REQUEST, expected_code, body)
+            (actual_status, code, actual_body.as_str()),
+            (status, expected_code, body)
         );
     }
 

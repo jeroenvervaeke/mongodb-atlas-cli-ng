@@ -302,17 +302,17 @@ mod tests {
         assert_eq!(*actual, Issuer::new("https://evil.example").unwrap());
     }
 
+    #[rstest]
+    #[case::redirect(StatusCode::FOUND)]
+    #[case::client_error(StatusCode::NOT_FOUND)]
     #[tokio::test]
-    async fn discover_rejects_an_error_status() {
-        let (result, _) =
-            discover_with(StatusCode::NOT_FOUND, metadata_document(ISSUER).to_string()).await;
+    async fn discover_rejects_a_status_that_is_no_success(#[case] status: StatusCode) {
+        let (result, _) = discover_with(status, metadata_document(ISSUER).to_string()).await;
 
-        assert!(matches!(
-            result,
-            Err(DiscoverError::Discovery(DiscoveryError::Status(
-                StatusCode::NOT_FOUND
-            )))
-        ));
+        let Err(DiscoverError::Discovery(DiscoveryError::Status(actual))) = result else {
+            panic!("expected a status error, got {result:?}");
+        };
+        assert_eq!(actual, status);
     }
 
     #[tokio::test]

@@ -89,6 +89,9 @@ pub enum LinkRelation {
     Current,
     Next,
     Previous,
+    /// A relation this crate does not know. The page can still be read.
+    #[serde(other)]
+    Other,
 }
 
 impl<T> PaginatedResponse<T> {
@@ -194,6 +197,22 @@ mod tests {
 
         assert_eq!(response.total_count, None);
         assert!(response.links.is_empty());
+    }
+
+    #[test]
+    fn a_page_with_a_link_of_an_unknown_relation_can_be_read() {
+        let response = response(
+            r#"{"results":["a"],"links":[
+                {"rel":"last","href":"https://example.com/page9"},
+                {"rel":"next","href":"https://example.com/page2"}]}"#,
+        );
+
+        assert_eq!(response.results, ["a"]);
+        assert_eq!(response.links[0].rel, LinkRelation::Other);
+        assert_eq!(
+            response.next_link().map(Url::as_str),
+            Some("https://example.com/page2")
+        );
     }
 
     const MIDDLE_PAGE: &str = r#"{"results":[],"links":[

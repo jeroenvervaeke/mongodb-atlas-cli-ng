@@ -147,10 +147,12 @@ mod tests {
             tokio::time::pause();
         });
 
+        let start = tokio::time::Instant::now();
         let result = within_twice_the_timeout(http_client().unwrap().oneshot(request)).await;
 
         assert!(paused.is_finished(), "the request arrives first");
         assert!(matches!(result, Err(TransportError(_))));
+        assert!(start.elapsed() >= RESPONSE_TIMEOUT, "it gives up too early");
     }
 
     #[tokio::test]
@@ -161,9 +163,11 @@ mod tests {
         let response = http_client().unwrap().oneshot(request).await.unwrap();
         tokio::time::pause();
 
+        let start = tokio::time::Instant::now();
         let body = within_twice_the_timeout(response.into_body().collect()).await;
 
         assert!(body.is_err());
+        assert!(start.elapsed() >= RESPONSE_TIMEOUT, "it gives up too early");
     }
 
     /// The Atlas API is only reachable over https.
