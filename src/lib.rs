@@ -14,13 +14,14 @@ compile_error!("on WASI, only the wasm32-wasip3 target with the `wasi` feature i
 
 pub mod atlas;
 pub mod base_url;
+mod body;
 pub mod client;
 pub mod config;
 pub mod https_url;
 pub mod path;
 pub mod profile_name;
 pub mod secrets;
-// `tempfile` does not build for WASI.
+// WASI has no temp directory: `tempfile::tempdir()` and `NamedTempFile::new()` panic there.
 #[cfg(all(test, not(target_os = "wasi")))]
 mod test_files;
 #[cfg(test)]

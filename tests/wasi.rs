@@ -15,14 +15,13 @@ use std::sync::mpsc::channel;
 
 use http::header::CONTENT_LENGTH;
 use http::{Method, Request, StatusCode};
-use mongodb_atlas_cli::atlas::client::{AtlasClient, TransportError};
-use mongodb_atlas_cli::atlas::{OperationError, operation};
+use mongodb_atlas_cli::atlas::client::AtlasClient;
+use mongodb_atlas_cli::atlas::operation;
 use mongodb_atlas_cli::base_url::BaseUrl;
-use mongodb_atlas_cli::client::AuthError;
 use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
 use mongodb_atlas_cli::path;
 use mongodb_atlas_cli::profile_name::ProfileName;
-use mongodb_atlas_cli::secrets::{Secret, get_secret_store};
+use mongodb_atlas_cli::secrets::get_secret_store;
 use serde::Deserialize;
 use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
 use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
@@ -32,7 +31,7 @@ mod http_stub;
 mod operations;
 mod scenarios;
 use http_stub::{Answer, parse_request};
-use operations::{get_cluster, parameter};
+use operations::parameter;
 use scenarios::Requests;
 
 const CONFIG: &str = include_str!("fixtures/wasi.toml");
@@ -109,24 +108,18 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE_WITHOUT_TOKEN, &atlas.base_url());
 
-        scenarios::service_account_without_a_token_acquires_one(&client, |answers| {
-            atlas.answer(answers)
-        })
-        .await;
-
         let profile = ProfileName::new(PROFILE_WITHOUT_TOKEN).unwrap();
-        let stored = get_secret_store()
-            .unwrap()
-            .get(&profile, AuthType::ServiceAccount.into())
-            .unwrap();
-        match stored {
-            Some(Secret::ServiceAccount(account)) => {
-                let token = account.cached_token.expect("the token is persisted");
-                assert_eq!(token.token.expose(), "new-token");
-                assert!(token.expires_at.is_some());
-            }
-            other => panic!("expected a service account, got {other:?}"),
-        }
+        scenarios::service_account_without_a_token_acquires_one(
+            &client,
+            |answers| atlas.answer(answers),
+            || {
+                get_secret_store()
+                    .unwrap()
+                    .get(&profile, AuthType::ServiceAccount.into())
+                    .unwrap()
+            },
+        )
+        .await;
     });
 }
 
@@ -159,17 +152,7 @@ fn unreachable_server_is_a_service_error() {
         let atlas = AtlasStub::bind();
         let client = client_for(PROFILE, &atlas.base_url());
 
-        let cluster = client.execute(get_cluster()).await;
-
-        assert!(
-            matches!(
-                cluster,
-                Err(OperationError::Service(AuthError::Inner(
-                    TransportError { .. }
-                )))
-            ),
-            "cluster = {cluster:?}"
-        );
+        scenarios::unreachable_server_is_a_service_error(&client).await;
     });
 }
 

@@ -12,8 +12,8 @@ pub struct LegacySecretStore {
 }
 
 impl LegacySecretStore {
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
     }
 }
 
@@ -136,6 +136,6 @@ impl From<WriteTomlFileError> for SecretStoreError {
     }
 }
 
-// `tempfile` does not build for WASI.
+// WASI has no temp directory: `tempfile::tempdir()` and `NamedTempFile::new()` panic there.
 #[cfg(all(test, not(target_os = "wasi")))]
 mod tests;

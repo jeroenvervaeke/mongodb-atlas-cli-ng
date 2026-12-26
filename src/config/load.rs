@@ -149,6 +149,10 @@ mod tests {
     /// in the profile and an empty global `service` above the one of the
     /// profile, under these environment variables.
     fn built_under(variables: &[(&str, &str)]) -> AtlasCLIConfig {
+        try_built_under(variables).unwrap()
+    }
+
+    fn try_built_under(variables: &[(&str, &str)]) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
         let root = toml::from_str(&format!(
             "org_id = '{GLOBAL}'\nservice = ''\n[default]\norg_id = '{PROFILE}'\nproject_id = '{PROFILE}'\nservice = 'cloudgov'\n"
         ))
@@ -164,7 +168,16 @@ mod tests {
             &ProfileName::default(),
             Some(environment_source(Some(variables))),
         )
-        .unwrap()
+    }
+
+    #[test]
+    fn a_variable_that_is_not_valid_fails_the_load() {
+        let result = try_built_under(&[("MONGODB_ATLAS_SERVICE", "moon")]);
+
+        assert!(matches!(
+            result,
+            Err(LoadCLIConfigError::FailedToBuildConfig(_))
+        ));
     }
 
     #[rstest]

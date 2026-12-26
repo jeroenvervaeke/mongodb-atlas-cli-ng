@@ -39,7 +39,6 @@
 
 pub mod auth;
 mod auth_server;
-pub(crate) mod body;
 mod cached_token;
 mod digest;
 pub mod error;

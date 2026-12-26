@@ -1,4 +1,4 @@
-//! Reading the body of a response the middleware handles itself.
+//! Reading the whole body of a response.
 
 use bytes::Bytes;
 use http_body::Body;

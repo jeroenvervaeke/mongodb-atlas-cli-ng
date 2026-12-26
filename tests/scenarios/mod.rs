@@ -8,7 +8,10 @@ use std::sync::mpsc::Receiver;
 
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, USER_AGENT};
 use http::{Method, Request, StatusCode};
-use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient};
+use mongodb_atlas_cli::atlas::OperationError;
+use mongodb_atlas_cli::atlas::client::{AtlasClient, TransportError};
+use mongodb_atlas_cli::client::AuthError;
+use mongodb_atlas_cli::secrets::Secret;
 
 use crate::http_stub::{Answer, GZIPPED_CLUSTER};
 use crate::operations::{Cluster, create_cluster, get_cluster};
@@ -95,11 +98,12 @@ pub async fn atlas_error_response_is_an_atlas_error(
     }
 }
 
-/// `client` is for a service account without a token. What it stores
-/// afterwards is for the caller to check: each target has its own store.
+/// `client` is for a service account without a token. `stored` reads what
+/// its profile holds afterwards: each target has its own store.
 pub async fn service_account_without_a_token_acquires_one(
     client: &AtlasClient,
     answer: impl FnOnce(Vec<Answer>) -> Requests,
+    stored: impl FnOnce() -> Option<Secret>,
 ) {
     let requests = answer(vec![
         Answer::json(
@@ -121,6 +125,29 @@ pub async fn service_account_without_a_token_acquires_one(
     );
     let api_request = requests.try_recv().unwrap();
     assert_eq!(api_request.headers()[AUTHORIZATION], "Bearer new-token");
+    match stored() {
+        Some(Secret::ServiceAccount(account)) => {
+            let token = account.cached_token.expect("the token is persisted");
+            assert_eq!(token.token.expose(), "new-token");
+            assert!(token.expires_at.is_some());
+        }
+        other => panic!("expected a service account, got {other:?}"),
+    }
+}
+
+/// `client` talks to an address that refuses connections.
+pub async fn unreachable_server_is_a_service_error(client: &AtlasClient) {
+    let cluster = client.execute(get_cluster()).await;
+
+    assert!(
+        matches!(
+            cluster,
+            Err(OperationError::Service(AuthError::Inner(
+                TransportError { .. }
+            )))
+        ),
+        "cluster = {cluster:?}"
+    );
 }
 
 /// `client` is for API keys with the public key `public`.

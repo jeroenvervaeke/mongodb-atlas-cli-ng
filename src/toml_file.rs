@@ -129,26 +129,6 @@ fn write(target: &Path, table: &Table) -> Result<(), WriteTomlFileError> {
         .map_err(|e| WriteTomlFileError::Write(target.to_path_buf(), e))
 }
 
-/// Sets `key` to `value`, or removes it when there is no value.
-pub(crate) fn set_or_remove(table: &mut Table, key: &str, value: Option<String>) {
-    match value {
-        Some(value) => {
-            table.insert(key.to_string(), value.into());
-        }
-        None => {
-            table.remove(key);
-        }
-    }
-}
-
-/// The table under `key`, created when it is missing. `None` when `key` holds
-/// something else.
-pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Table> {
-    root.entry(key)
-        .or_insert_with(|| Value::Table(Table::new()))
-        .as_table_mut()
-}
-
 /// The file `path` stands for: the target when it is a symlink.
 fn resolve(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
@@ -206,6 +186,28 @@ fn remove_temp_file(temp_path: &Path) {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => warn!(path = %temp_path.display(), error = %e, "failed to remove temp file"),
     }
+}
+
+// Edits of a table that was read.
+
+/// Sets `key` to `value`, or removes it when there is no value.
+pub(crate) fn set_or_remove(table: &mut Table, key: &str, value: Option<String>) {
+    match value {
+        Some(value) => {
+            table.insert(key.to_string(), value.into());
+        }
+        None => {
+            table.remove(key);
+        }
+    }
+}
+
+/// The table under `key`, created when it is missing. `None` when `key` holds
+/// something else.
+pub(crate) fn table_mut<'a>(root: &'a mut Table, key: &str) -> Option<&'a mut Table> {
+    root.entry(key)
+        .or_insert_with(|| Value::Table(Table::new()))
+        .as_table_mut()
 }
 
 #[cfg(unix)]
@@ -292,7 +294,7 @@ mod lock {
     }
 }
 
-// `tempfile` does not build for WASI.
+// WASI has no temp directory: `tempfile::tempdir()` and `NamedTempFile::new()` panic there.
 #[cfg(all(test, not(target_os = "wasi")))]
 mod tests {
     use std::convert::Infallible;

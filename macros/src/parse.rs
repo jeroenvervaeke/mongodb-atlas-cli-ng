@@ -139,16 +139,11 @@ fn parse_digits(part: &str, len: usize) -> Option<u32> {
     is_digits.then(|| part.parse().ok()).flatten()
 }
 
-/// Checks that the template is a path (leading `/`, no `?` or `#`, no `.` or
-/// `..` segment, no `\`, tab or line break, balanced braces) and returns its parameter names, e.g.
-/// "/groups/{group_id}/x" -> [group_id]. A name that is used twice is
-/// returned once.
-fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
+/// The parameter names of the template, e.g. "/groups/{group_id}/x" ->
+/// [group_id]. A name that is used twice is returned once.
+fn url_param_names(template: &LitStr) -> syn::Result<Vec<Ident>> {
     let error = |message: String| syn::Error::new(template.span(), message);
     let value = template.value();
-    if !value.starts_with('/') {
-        return Err(error("url must start with `/`".to_string()));
-    }
     let mut names: Vec<Ident> = Vec::new();
     let mut rest = value.as_str();
     while let Some((before, after)) = rest.split_once('{') {
@@ -176,11 +171,21 @@ fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
     if rest.contains('}') {
         return Err(error("unmatched `}` in url template".to_string()));
     }
+    Ok(names)
+}
+
+/// Checks that the template is only a path that a URL keeps as it is written.
+fn check_is_path(template: &LitStr) -> syn::Result<()> {
+    let error = |message: &str| syn::Error::new(template.span(), message);
+    let value = template.value();
+    if !value.starts_with('/') {
+        return Err(error("url must start with `/`"));
+    }
     // The template is only the path: a `?` or `#` in it would be sent
     // percent-encoded, as a part of the path.
     if value.contains(['?', '#']) {
         return Err(error(
-            "url must be a path, without a `?` query or a `#` fragment".to_string(),
+            "url must be a path, without a `?` query or a `#` fragment",
         ));
     }
     // A dot segment would be resolved against the base URL, so the request
@@ -189,14 +194,14 @@ fn parse_url_template(template: &LitStr) -> syn::Result<Vec<Ident>> {
         .split('/')
         .any(|segment| matches!(segment, "." | ".."))
     {
-        return Err(error(DOT_SEGMENT.to_string()));
+        return Err(error(DOT_SEGMENT));
     }
     // A URL reads a `\` as a `/` and drops a tab or a line break, so the
     // request would go to another path than the one that is written.
     if value.contains(['\\', '\t', '\n', '\r']) {
-        return Err(error(REWRITTEN_CHARACTER.to_string()));
+        return Err(error(REWRITTEN_CHARACTER));
     }
-    Ok(names)
+    Ok(())
 }
 
 /// The `#[response]` attribute accepts one of:
@@ -297,7 +302,9 @@ pub fn parse(attr: proc_macro2::TokenStream, item: &ItemStruct) -> syn::Result<P
         .ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[url(\"...\")]"))?;
     let response =
         response.ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[response(...)]"))?;
-    let url_param_names = parse_url_template(&url_template)?;
+    // The names first: `{r#type}` is a bad parameter name, not a `#` fragment.
+    let url_param_names = url_param_names(&url_template)?;
+    check_is_path(&url_template)?;
 
     let struct_name = item.ident.to_string();
     // Base name for generated types: strip "Request" suffix if present.
@@ -442,7 +449,6 @@ mod tests {
     #[case::missing_url(VALID_ATTR, "#[response(T)] struct R {}", "missing #[url(\"...\")]")]
     #[case::missing_response(VALID_ATTR, r#"#[url("/x")] struct R {}"#, "missing #[response(...)]")]
     #[case::unknown_key(r#"method = GET, verb = "x""#, ITEM, "unknown operation attribute")]
-    #[case::version_not_a_string("method = GET, version = 1", ITEM, "expected string literal")]
     #[case::missing_method(r#"version = "preview""#, ITEM, "missing method = ... in #[operation]")]
     #[case::missing_version("method = GET", ITEM, "missing version = \"...\" in #[operation]")]
     #[case::method_twice(
@@ -467,11 +473,6 @@ mod tests {
     #[case::version_signed(r#"method = GET, version = "+024-08-05""#, ITEM, INVALID_VERSION)]
     #[case::method_head(r#"method = HEAD, version = "preview""#, ITEM, INVALID_METHOD)]
     #[case::method_lowercase(r#"method = get, version = "preview""#, ITEM, INVALID_METHOD)]
-    #[case::url_not_a_string(
-        VALID_ATTR,
-        "#[url(123)] #[response(T)] struct R {}",
-        "expected string literal"
-    )]
     #[case::url_empty_param(
         VALID_ATTR,
         r#"#[url("/x/{}")] #[response(T)] struct R {}"#,
@@ -590,5 +591,13 @@ mod tests {
     fn rejects_invalid_input(#[case] attr: &str, #[case] item: &str, #[case] message: &str) {
         let error = parse_source(attr, item).expect_err("the input is invalid");
         assert_eq!(error.to_string(), message);
+    }
+
+    /// syn words these errors, so only that they are errors is checked.
+    #[rstest]
+    #[case::version_not_a_string("method = GET, version = 1", ITEM)]
+    #[case::url_not_a_string(VALID_ATTR, "#[url(123)] #[response(T)] struct R {}")]
+    fn rejects_a_value_that_is_not_a_string_literal(#[case] attr: &str, #[case] item: &str) {
+        assert!(parse_source(attr, item).is_err());
     }
 }

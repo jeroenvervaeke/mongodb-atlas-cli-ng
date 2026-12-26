@@ -20,6 +20,12 @@ use tower_http::timeout::ResponseBodyTimeout;
 
 use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT, TransportError};
 
+/// Why the default HTTP client could not be built: the crypto provider the
+/// application installed cannot do TLS 1.2 or 1.3.
+#[derive(Debug, thiserror::Error)]
+#[error("the crypto provider of the process cannot be used for TLS: {0}")]
+pub struct HttpClientError(#[source] BoxError);
+
 type Stack = MapErr<
     Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>,
     fn(BoxError) -> TransportError,
@@ -48,27 +54,36 @@ impl Service<Request<Full<Bytes>>> for HttpClient {
     }
 }
 
-pub(crate) fn http_client() -> HttpClient {
-    let mut http_connector = HttpConnector::new();
-    http_connector.set_connect_timeout(Some(DIAL_TIMEOUT));
-    // The HTTPS connector on top decides which schemes are allowed.
-    http_connector.enforce_http(false);
+pub(crate) fn http_client() -> Result<HttpClient, HttpClientError> {
+    let client = Client::builder(TokioExecutor::new()).build(https_connector(crypto_provider())?);
 
-    let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_provider_and_webpki_roots(crypto_provider())
-        .expect("the crypto provider supports TLS 1.2 or 1.3")
-        .https_or_http()
-        .enable_http1()
-        .wrap_connector(http_connector);
-    let client = Client::builder(TokioExecutor::new()).build(https_connector);
-
-    HttpClient(MapErr::new(
+    // `Timeout` limits the wait for the start of the response,
+    // `ResponseBodyTimeout` the wait for each next part of its body.
+    Ok(HttpClient(MapErr::new(
         Timeout::new(
             ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
             RESPONSE_TIMEOUT,
         ),
         TransportError::from,
-    ))
+    )))
+}
+
+/// The connector of the client. The provider is whatever the application
+/// installed, so one that cannot do TLS is an error and not a panic.
+fn https_connector(
+    provider: Arc<CryptoProvider>,
+) -> Result<HttpsConnector<HttpConnector>, HttpClientError> {
+    let mut http_connector = HttpConnector::new();
+    http_connector.set_connect_timeout(Some(DIAL_TIMEOUT));
+    // The HTTPS connector on top decides which schemes are allowed.
+    http_connector.enforce_http(false);
+
+    Ok(hyper_rustls::HttpsConnectorBuilder::new()
+        .with_provider_and_webpki_roots(provider)
+        .map_err(|e| HttpClientError(e.into()))?
+        .https_or_http()
+        .enable_http1()
+        .wrap_connector(http_connector))
 }
 
 /// The provider the application installed, or aws-lc-rs when there is none.
@@ -76,4 +91,24 @@ fn crypto_provider() -> Arc<CryptoProvider> {
     CryptoProvider::get_default()
         .cloned()
         .unwrap_or_else(|| Arc::new(aws_lc_rs::default_provider()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_provider_that_can_do_tls_gives_a_connector() {
+        let provider = Arc::new(aws_lc_rs::default_provider());
+
+        assert!(https_connector(provider).is_ok());
+    }
+
+    #[test]
+    fn a_provider_without_cipher_suites_is_an_error() {
+        let mut provider = aws_lc_rs::default_provider();
+        provider.cipher_suites.clear();
+
+        assert!(https_connector(Arc::new(provider)).is_err());
+    }
 }

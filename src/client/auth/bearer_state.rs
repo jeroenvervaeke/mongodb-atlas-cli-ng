@@ -235,7 +235,7 @@ impl BearerState {
                     ServiceAccount {
                         client_id: client_id.clone(),
                         client_secret: client_secret.clone(),
-                        cached_token: self.cached_token.as_ref().and_then(CachedToken::to_stored),
+                        cached_token: CachedToken::from_response(response, now).to_stored(),
                     }
                     .into(),
                 )?;

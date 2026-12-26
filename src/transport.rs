@@ -1,9 +1,9 @@
 //! The HTTP client that carries requests to the Atlas API.
 //!
 //! Every backend exposes the same two items: `HttpClient`, a Tower service
-//! for `Request<Full<Bytes>>`, and `http_client()` to build one. Both fail
-//! with [`TransportError`], so the error of the default client is the same
-//! type on every target.
+//! for `Request<Full<Bytes>>`, and `http_client()` to build one. The
+//! `HttpClient` of every backend fails with [`TransportError`], so the error
+//! of the default client is the same type on every target.
 
 use std::time::Duration;
 
@@ -27,6 +27,8 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(not(target_os = "wasi"))]
 mod native;
+#[cfg(not(target_os = "wasi"))]
+pub use native::HttpClientError;
 #[cfg(not(target_os = "wasi"))]
 pub(crate) use native::{HttpClient, http_client};
 

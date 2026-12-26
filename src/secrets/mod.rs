@@ -18,7 +18,7 @@ mod unix_timestamp;
 
 pub use credentials::{
     AccessToken, AuthCodeClientId, ClientId, ClientSecret, DeviceFlowClientId, EmptyCredential,
-    InvalidAccessToken, PrivateApiKey, PublicApiKey, RefreshToken,
+    InvalidAccessToken, InvalidPublicApiKey, PrivateApiKey, PublicApiKey, RefreshToken,
 };
 pub use error::SecretStoreError;
 pub(crate) use key::SecretKey;
@@ -46,4 +46,31 @@ pub fn secret_store_at(config_file: PathBuf) -> Box<dyn SecretStore> {
         return Box::new(fallback::FallbackSecretStore::new(keyring, config_file));
     }
     Box::new(config_file)
+}
+
+// The keyring here is the mock of the `keyring` crate, which macOS does not
+// use; the test files need a temp directory, which WASI does not have.
+#[cfg(all(test, not(any(target_os = "macos", target_os = "wasi"))))]
+mod tests {
+    use super::*;
+    use crate::profile_name::ProfileName;
+    use crate::test_files::file_with;
+
+    #[test]
+    fn credentials_the_keyring_does_not_have_are_read_from_the_config_file() {
+        ::keyring::set_default_credential_builder(::keyring::mock::default_credential_builder());
+        let file = file_with("[default]\npublic_api_key = 'public'\nprivate_api_key = 'private'\n");
+
+        let secret = secret_store_at(file.path().to_path_buf())
+            .get(&ProfileName::default(), SecretKind::ApiKeys)
+            .unwrap();
+
+        assert_eq!(
+            secret,
+            Some(Secret::ApiKeys(ApiKeys::new(
+                "public".parse().unwrap(),
+                "private".parse().unwrap()
+            )))
+        );
+    }
 }

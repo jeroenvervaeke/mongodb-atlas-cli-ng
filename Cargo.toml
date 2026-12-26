@@ -100,10 +100,10 @@ httparse = "1.10.1"
 # The go-keyring decoding is tested on every OS.
 hex = "0.4.3"
 
-# Neither builds for WASI as it is used here. tempfile takes getrandom 0.3 or
-# 0.4, and Cargo picks the 0.3 that other dependencies already use. Only
-# getrandom 0.4 knows WASI 0.3. tokio's `full` has features that do not compile
-# on wasm: only `sync`, `macros`, `io-util`, `rt` and `time` do.
+# Neither is used like this on WASI. tempfile has no temp directory there:
+# `tempdir()` and `NamedTempFile::new()` panic in `std::env::temp_dir`. tokio's
+# `full` has features that do not compile on wasm: only `sync`, `macros`,
+# `io-util`, `rt` and `time` do.
 [target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
 tempfile = "3.27.0"
 tokio = { version = "1", features = ["full"] }

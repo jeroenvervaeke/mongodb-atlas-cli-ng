@@ -17,10 +17,9 @@ use chrono::Utc;
 use http::header::USER_AGENT;
 use http::{Request, Response, StatusCode};
 use http_body_util::Full;
-use mongodb_atlas_cli::atlas::OperationError;
-use mongodb_atlas_cli::atlas::client::{AtlasClient, TransportError};
+use mongodb_atlas_cli::atlas::client::AtlasClient;
 use mongodb_atlas_cli::base_url::BaseUrl;
-use mongodb_atlas_cli::client::{AuthError, AuthenticationLayer};
+use mongodb_atlas_cli::client::AuthenticationLayer;
 use mongodb_atlas_cli::config::{
     ConfigFileSessionStore, EnvironmentVariables, load_config_from_file,
 };
@@ -88,19 +87,12 @@ async fn service_account_without_a_token_acquires_one_and_stores_it_in_the_confi
     let atlas = AtlasStub::bind().await;
     let client = TestClient::new(PROFILE_WITHOUT_TOKEN, &atlas.base_url());
 
-    scenarios::service_account_without_a_token_acquires_one(&client.atlas, |answers| {
-        atlas.answer(answers)
-    })
+    scenarios::service_account_without_a_token_acquires_one(
+        &client.atlas,
+        |answers| atlas.answer(answers),
+        || client.stored_secret(PROFILE_WITHOUT_TOKEN),
+    )
     .await;
-
-    match client.stored_secret(PROFILE_WITHOUT_TOKEN) {
-        Some(Secret::ServiceAccount(account)) => {
-            let token = account.cached_token.expect("the token is persisted");
-            assert_eq!(token.token.expose(), "new-token");
-            assert!(token.expires_at.is_some());
-        }
-        other => panic!("expected a service account, got {other:?}"),
-    }
 }
 
 #[tokio::test]
@@ -132,17 +124,7 @@ async fn unreachable_server_is_a_service_error() {
     let base_url = format!("http://{}", socket.local_addr().unwrap());
     let client = TestClient::new(PROFILE, &base_url);
 
-    let cluster = client.atlas.execute(get_cluster()).await;
-
-    assert!(
-        matches!(
-            cluster,
-            Err(OperationError::Service(AuthError::Inner(
-                TransportError { .. }
-            )))
-        ),
-        "cluster = {cluster:?}"
-    );
+    scenarios::unreachable_server_is_a_service_error(&client.atlas).await;
 }
 
 /// A `user_account` login is refreshed at its Authorization Server, which is
@@ -160,7 +142,7 @@ async fn user_account_refresh_stores_the_new_tokens_and_the_session_in_the_confi
     let auth_layer = AuthenticationLayer::from_config(
         &config,
         &profile,
-        Box::new(LegacySecretStore::new(path.to_path_buf())),
+        Box::new(LegacySecretStore::new(path)),
         Box::new(ConfigFileSessionStore::new(path, profile.clone())),
     )
     .unwrap();
@@ -176,7 +158,7 @@ async fn user_account_refresh_stores_the_new_tokens_and_the_session_in_the_confi
 
     client.execute(get_cluster()).await.unwrap();
 
-    let stored = LegacySecretStore::new(path.to_path_buf())
+    let stored = LegacySecretStore::new(path)
         .get(&profile, SecretKind::UserAccount)
         .unwrap();
     match stored {
@@ -242,7 +224,7 @@ impl TestClient {
         let atlas = AtlasClient::new(
             config,
             &profile,
-            Box::new(LegacySecretStore::new(config_file.path().to_path_buf())),
+            Box::new(LegacySecretStore::new(config_file.path())),
             Box::new(ConfigFileSessionStore::new(
                 config_file.path(),
                 profile.clone(),
@@ -254,7 +236,7 @@ impl TestClient {
     }
 
     fn stored_secret(&self, profile: &str) -> Option<Secret> {
-        LegacySecretStore::new(self.config_file.path().to_path_buf())
+        LegacySecretStore::new(self.config_file.path())
             .get(&profile_name(profile), SecretKind::ServiceAccount)
             .unwrap()
     }

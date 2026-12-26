@@ -133,6 +133,20 @@ mod tests {
     use crate::profile_name::ProfileName;
     use crate::secrets::SecretKey;
 
+    /// The mock keyring of the `keyring` crate: it is empty and keeps
+    /// nothing, so only what an item that is not there gives can be checked.
+    #[test]
+    fn an_item_that_is_not_in_the_keyring_is_none_and_deleting_it_is_not_an_error() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let service = KeychainService::for_profile(&ProfileName::default());
+        let account = KeychainAccount::from(SecretKey::AccessToken);
+
+        assert!(KeyringCrate.is_available(&service, account));
+        assert!(matches!(KeyringCrate.get(&service, account), Ok(None)));
+        assert!(KeyringCrate.delete(&service, account).is_ok());
+        assert!(KeyringCrate.set(&service, account, "v").is_ok());
+    }
+
     #[test]
     fn test_windows_target_name_matches_go_keyring_cred_name() {
         assert_eq!(

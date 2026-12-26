@@ -148,6 +148,6 @@ impl From<UpdateTomlFileError<SaveUserAccountSessionError>> for SaveUserAccountS
     }
 }
 
-// `tempfile` does not build for WASI.
+// WASI has no temp directory: `tempfile::tempdir()` and `NamedTempFile::new()` panic there.
 #[cfg(all(test, not(target_os = "wasi")))]
 mod tests;

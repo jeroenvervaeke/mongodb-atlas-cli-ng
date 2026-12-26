@@ -19,7 +19,7 @@ use tracing::{debug, warn};
 use url::Url;
 use url::form_urlencoded::{self, Serializer};
 
-use super::body;
+use crate::body;
 use crate::secrets::{AccessToken, ClientId, ClientSecret, RefreshToken};
 
 /// The response of an OAuth2 token endpoint.

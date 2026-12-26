@@ -102,9 +102,6 @@ credential!(secret
     /// The secret of a service account.
     ClientSecret);
 credential!(public
-    /// The public half of an API key pair: the digest username.
-    PublicApiKey);
-credential!(public
     /// An OAuth2 client id, as it is sent to a token endpoint: of a service
     /// account, or of the Atlas CLI itself for a user account login.
     ClientId);
@@ -186,6 +183,46 @@ impl Eq for AccessToken {}
 
 credential!(@from_str AccessToken, InvalidAccessToken);
 
+/// The public half of an API key pair: the digest username.
+///
+/// It is not empty and fits in an `Authorization` header, where the Digest
+/// answer carries it as it is: a key that could never be sent is refused
+/// where it is read.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PublicApiKey(String);
+
+/// Why a value cannot be a [`PublicApiKey`].
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum InvalidPublicApiKey {
+    #[error(transparent)]
+    Empty(#[from] EmptyCredential),
+
+    #[error("PublicApiKey must only contain characters that are valid in a header")]
+    NotAHeaderValue,
+}
+
+impl PublicApiKey {
+    pub fn new(value: impl Into<String>) -> Result<Self, InvalidPublicApiKey> {
+        let value = non_empty(value.into(), "PublicApiKey")?;
+        if HeaderValue::from_str(&value).is_err() {
+            return Err(InvalidPublicApiKey::NotAHeaderValue);
+        }
+        Ok(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for PublicApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+credential!(@from_str PublicApiKey, InvalidPublicApiKey);
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -207,12 +244,11 @@ mod tests {
     }
 
     /// Every credential whose only rule is that it is not empty.
-    fn parse_all(value: &str) -> [Parsed; 7] {
+    fn parse_all(value: &str) -> [Parsed; 6] {
         [
             parsed(value, RefreshToken::expose),
             parsed(value, PrivateApiKey::expose),
             parsed(value, ClientSecret::expose),
-            parsed(value, PublicApiKey::as_str),
             parsed(value, ClientId::as_str),
             parsed(value, DeviceFlowClientId::as_str),
             parsed(value, AuthCodeClientId::as_str),
@@ -235,7 +271,6 @@ mod tests {
             "RefreshToken",
             "PrivateApiKey",
             "ClientSecret",
-            "PublicApiKey",
             "ClientId",
             "DeviceFlowClientId",
             "AuthCodeClientId",
@@ -272,6 +307,31 @@ mod tests {
     fn an_access_token_rejects_what_cannot_be_sent(#[case] value: &str, #[case] expected: &str) {
         assert_eq!(
             parsed(value, AccessToken::expose),
+            Err(expected.to_string())
+        );
+    }
+
+    #[test]
+    fn a_public_api_key_accepts_what_fits_in_a_header() {
+        assert_eq!(
+            parsed("abcdefgh", PublicApiKey::as_str),
+            Ok("abcdefgh".to_string())
+        );
+    }
+
+    #[rstest]
+    #[case("", "PublicApiKey must not be empty")]
+    #[case(
+        "a\nb",
+        "PublicApiKey must only contain characters that are valid in a header"
+    )]
+    #[case(
+        "ké",
+        "PublicApiKey must only contain characters that are valid in a header"
+    )]
+    fn a_public_api_key_rejects_what_cannot_be_sent(#[case] value: &str, #[case] expected: &str) {
+        assert_eq!(
+            parsed(value, PublicApiKey::as_str),
             Err(expected.to_string())
         );
     }

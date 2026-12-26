@@ -98,7 +98,7 @@ fn delete_removes_the_secrets_and_keeps_the_profile() {
     let file = file_with(
         "[default]\norg_id = 'org'\npublic_api_key = 'public'\nprivate_api_key = 'private'\n",
     );
-    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let mut legacy_store = LegacySecretStore::new(file.path());
 
     legacy_store.delete(&profile_name("default")).unwrap();
 
@@ -124,8 +124,8 @@ fn delete_without_a_config_file_does_nothing() {
 fn a_config_file_that_cannot_be_read_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
 
-    let result = LegacySecretStore::new(dir.path().to_path_buf())
-        .get(&profile_name("default"), SecretKind::ApiKeys);
+    let result =
+        LegacySecretStore::new(dir.path()).get(&profile_name("default"), SecretKind::ApiKeys);
 
     assert!(matches!(
         result,
@@ -137,8 +137,8 @@ fn a_config_file_that_cannot_be_read_is_unavailable() {
 fn has_no_secret_when_the_profile_is_not_a_table() {
     let file = file_with("default = 'cloud'\n");
 
-    let secret = LegacySecretStore::new(file.path().to_path_buf())
-        .get(&profile_name("default"), SecretKind::ApiKeys);
+    let secret =
+        LegacySecretStore::new(file.path()).get(&profile_name("default"), SecretKind::ApiKeys);
 
     assert_eq!(secret.unwrap(), None);
 }
@@ -148,7 +148,7 @@ fn delete_of_a_profile_that_is_not_a_table_leaves_the_file_as_it_is() {
     let original = "default = 'cloud'\n";
     let file = file_with(original);
 
-    LegacySecretStore::new(file.path().to_path_buf())
+    LegacySecretStore::new(file.path())
         .delete(&profile_name("default"))
         .unwrap();
 
@@ -160,7 +160,7 @@ fn delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
     let original = "[other]\npublic_api_key = 'public'\n";
     let file = file_with(original);
 
-    LegacySecretStore::new(file.path().to_path_buf())
+    LegacySecretStore::new(file.path())
         .delete(&profile_name("default"))
         .unwrap();
 
@@ -175,7 +175,7 @@ fn delete_of_a_profile_that_is_not_in_the_file_leaves_the_file_as_it_is() {
 fn has_no_secret_when_the_go_cli_cleared_it(#[case] content: &str) {
     let file = file_with(content);
 
-    let actual = LegacySecretStore::new(file.path().to_path_buf())
+    let actual = LegacySecretStore::new(file.path())
         .get(&profile_name("default"), SecretKind::UserAccount)
         .expect("a cleared secret is not an error");
 
@@ -187,7 +187,7 @@ fn delete_does_not_rewrite_a_profile_without_secrets() {
     let original = "# mine\n[default]\norg_id = 'org'\n";
     let file = file_with(original);
 
-    LegacySecretStore::new(file.path().to_path_buf())
+    LegacySecretStore::new(file.path())
         .delete(&profile_name("default"))
         .unwrap();
 
@@ -200,8 +200,8 @@ fn delete_does_not_rewrite_a_profile_without_secrets() {
 fn rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
     let file = file_with(content);
 
-    let result = LegacySecretStore::new(file.path().to_path_buf())
-        .get(&profile_name("default"), SecretKind::UserAccount);
+    let result =
+        LegacySecretStore::new(file.path()).get(&profile_name("default"), SecretKind::UserAccount);
 
     assert!(matches!(
         result,
@@ -218,7 +218,7 @@ fn rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
 )]
 fn reads_the_secret_of_a_profile(#[case] profile: &str, #[case] expected: Secret) {
     let fixture = file_with(FIXTURE);
-    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+    let legacy_store = LegacySecretStore::new(fixture.path());
 
     let actual = legacy_store
         .get(&profile_name(profile), expected.kind())
@@ -230,7 +230,7 @@ fn reads_the_secret_of_a_profile(#[case] profile: &str, #[case] expected: Secret
 #[test]
 fn get_profile_not_found() {
     let fixture = file_with(FIXTURE);
-    let legacy_store = LegacySecretStore::new(fixture.path().to_path_buf());
+    let legacy_store = LegacySecretStore::new(fixture.path());
 
     assert!(
         legacy_store
@@ -252,7 +252,7 @@ fn get_profile_not_found() {
 #[case::new_profile("new_profile", user_account("new-access", "new-refresh"))]
 fn set_replaces_the_secret_of_a_profile(#[case] name: &str, #[case] secret: Secret) {
     let file = file_with(FIXTURE);
-    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let mut legacy_store = LegacySecretStore::new(file.path());
 
     legacy_store
         .set(&profile_name(name), secret.clone())
@@ -322,8 +322,8 @@ fn set_rejects_a_profile_that_is_not_a_table() {
     let original = "default = 'cloud'\n";
     let file = file_with(original);
 
-    let result = LegacySecretStore::new(file.path().to_path_buf())
-        .set(&profile_name("default"), fixture_api_keys());
+    let result =
+        LegacySecretStore::new(file.path()).set(&profile_name("default"), fixture_api_keys());
 
     assert!(matches!(
         result,
@@ -336,7 +336,7 @@ fn set_rejects_a_profile_that_is_not_a_table() {
 fn set_stores_the_cached_token_of_a_service_account_with_its_expiry() {
     let name = profile_name("profile_with_service_account");
     let file = file_with(FIXTURE);
-    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let mut legacy_store = LegacySecretStore::new(file.path());
     let with_token = ServiceAccount {
         cached_token: Some(CachedAccessToken {
             token: "token".parse().unwrap(),
@@ -361,7 +361,7 @@ fn set_without_a_cached_token_removes_the_stored_one() {
          service_account_token_expires_at = '1700000000'\n\
          service_account_token_client_id = 'id'\n",
     );
-    let mut legacy_store = LegacySecretStore::new(file.path().to_path_buf());
+    let mut legacy_store = LegacySecretStore::new(file.path());
     let without_token = service_account("id", "secret");
 
     legacy_store
@@ -380,7 +380,7 @@ fn set_keeps_the_other_properties_of_the_profile() {
     let file =
         file_with("[default]\norg_id = 'org'\npublic_api_key = 'old'\nprivate_api_key = 'old'\n");
 
-    LegacySecretStore::new(file.path().to_path_buf())
+    LegacySecretStore::new(file.path())
         .set(&profile_name("default"), api_keys("new", "new"))
         .unwrap();
 
@@ -397,7 +397,7 @@ fn set_keeps_the_other_properties_of_the_profile() {
 fn rejects_a_config_file_that_is_not_toml() {
     let original = "version = ";
     let file = file_with(original);
-    let mut store = LegacySecretStore::new(file.path().to_path_buf());
+    let mut store = LegacySecretStore::new(file.path());
 
     let read = store.get(&profile_name("default"), SecretKind::ApiKeys);
     let written = store.set(&profile_name("default"), fixture_api_keys());

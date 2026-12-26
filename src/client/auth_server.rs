@@ -12,7 +12,7 @@ use tower::{BoxError, Service, ServiceExt};
 use tracing::debug;
 use url::Url;
 
-use super::body;
+use crate::body;
 use crate::{
     config::auth_server::{AuthServerMetadata, CachedAuthServerMetadata},
     https_url::HttpsUrl,

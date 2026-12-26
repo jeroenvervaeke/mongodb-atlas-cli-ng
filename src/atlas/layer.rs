@@ -9,7 +9,7 @@ use http_body_util::Full;
 use tower::{BoxError, Layer, Service};
 
 use super::Operation;
-use crate::base_url::BaseUrl;
+use crate::base_url::{BaseUrl, InvalidEndpointPath};
 
 use super::error::{AtlasApiError, OperationError};
 
@@ -84,7 +84,7 @@ where
                 .map_err(OperationError::Service)?;
 
             let status = response.status();
-            let body = crate::client::body::read(response.into_body())
+            let body = crate::body::read(response.into_body())
                 .await
                 .map_err(OperationError::Body)?;
 
@@ -97,17 +97,38 @@ where
     }
 }
 
+/// Why an operation could not be turned into an HTTP request.
+#[derive(Debug, thiserror::Error)]
+enum HttpRequestError {
+    #[error(transparent)]
+    SerializeBody(serde_json::Error),
+    #[error(transparent)]
+    InvalidPath(InvalidEndpointPath),
+    #[error(transparent)]
+    BuildRequest(http::Error),
+}
+
+impl<E> From<HttpRequestError> for OperationError<E> {
+    fn from(error: HttpRequestError) -> Self {
+        match error {
+            HttpRequestError::SerializeBody(e) => OperationError::SerializeBody(e),
+            HttpRequestError::InvalidPath(e) => OperationError::InvalidPath(e),
+            HttpRequestError::BuildRequest(e) => OperationError::BuildRequest(e),
+        }
+    }
+}
+
 /// The HTTP request of an operation. `Content-Type` is only sent with a body.
-fn http_request<O: Operation, E>(
+fn http_request<O: Operation>(
     base_url: &BaseUrl,
     op: &O,
-) -> Result<Request<Full<Bytes>>, OperationError<E>> {
+) -> Result<Request<Full<Bytes>>, HttpRequestError> {
     let version = op.version();
-    let body = op.request_body().map_err(OperationError::SerializeBody)?;
+    let body = op.request_body().map_err(HttpRequestError::SerializeBody)?;
 
     let mut url = base_url
         .endpoint(&op.path())
-        .map_err(OperationError::InvalidPath)?;
+        .map_err(HttpRequestError::InvalidPath)?;
     let query = op.query();
     // `query_pairs_mut` adds the `?` by itself, also when no pair follows.
     if !query.is_empty() {
@@ -128,7 +149,7 @@ fn http_request<O: Operation, E>(
 
     builder
         .body(Full::new(body))
-        .map_err(OperationError::BuildRequest)
+        .map_err(HttpRequestError::BuildRequest)
 }
 
 /// The error of a response that is not a success. Atlas describes its errors

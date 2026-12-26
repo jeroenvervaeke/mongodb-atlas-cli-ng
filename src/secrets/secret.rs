@@ -247,7 +247,7 @@ where
     }
 }
 
-/// The service account every secrets test uses.
+/// The service account the tests of `Secret` and of the keyring store use.
 #[cfg(test)]
 pub(crate) fn test_service_account(cached_token: Option<CachedAccessToken>) -> Secret {
     Secret::ServiceAccount(ServiceAccount {

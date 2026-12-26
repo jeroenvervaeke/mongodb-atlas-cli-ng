@@ -30,6 +30,15 @@ pub struct InvalidBaseUrl(String);
 #[error("invalid path {0:?}: must not have a `.` or `..` segment, a `\\`, a tab or a line break")]
 pub struct InvalidEndpointPath(String);
 
+/// How a rejected URL is shown in an error message. One with an `@` may hold
+/// a password, which must stay out of messages and logs, so it is not shown.
+pub(crate) fn shown(rejected: String) -> String {
+    if rejected.contains('@') {
+        return "<not shown: it may hold a password>".to_string();
+    }
+    rejected
+}
+
 /// Whether the URL has no username and no password.
 pub(crate) fn has_no_credentials(url: &Url) -> bool {
     url.username().is_empty() && url.password().is_none()
@@ -50,7 +59,7 @@ impl BaseUrl {
                 parsed.set_path(&path);
                 Ok(Self { parsed })
             }
-            _ => Err(InvalidBaseUrl(raw)),
+            _ => Err(InvalidBaseUrl(shown(raw))),
         }
     }
 
@@ -207,6 +216,20 @@ mod tests {
     #[case("https://user:pw@example.com")]
     #[case("https://user@example.com")]
     fn rejects_everything_else(#[case] url: &str) {
-        assert_eq!(BaseUrl::new(url), Err(InvalidBaseUrl(url.to_string())));
+        assert!(BaseUrl::new(url).is_err());
+    }
+
+    #[test]
+    fn the_error_names_the_rejected_value() {
+        let error = BaseUrl::new("ftp://example.com").unwrap_err();
+
+        assert!(error.to_string().contains("ftp://example.com"));
+    }
+
+    #[test]
+    fn the_error_does_not_show_a_password() {
+        let error = BaseUrl::new("https://user:hunter2@example.com").unwrap_err();
+
+        assert!(!error.to_string().contains("hunter2"));
     }
 }

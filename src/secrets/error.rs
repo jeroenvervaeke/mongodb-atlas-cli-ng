@@ -7,7 +7,7 @@ pub enum SecretStoreError {
     InvalidKeyStoreFormat { reason: String },
     #[error("Failed to serialize key store: {reason}")]
     Serialization { reason: String },
-    #[error("Secret too large for the key store: {actual} bytes, max {max}")]
+    #[error("Secret too large for the key store: storing it takes {actual} bytes, max {max}")]
     SecretTooLarge { actual: usize, max: usize },
 }
 

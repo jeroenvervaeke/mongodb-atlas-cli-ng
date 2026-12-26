@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::base_url::has_no_credentials;
+use crate::base_url::{has_no_credentials, shown};
 
 /// An absolute `https://` URL, without a username or password: it is logged
 /// and printed as it is.
@@ -31,7 +31,7 @@ impl HttpsUrl {
         // `Url::parse` drops or rewrites these, and the spelling that was
         // passed in has to be the URL that was parsed.
         if raw.bytes().any(|b| b == b' ' || b.is_ascii_control()) {
-            return Err(InvalidHttpsUrl(raw));
+            return Err(InvalidHttpsUrl(shown(raw)));
         }
         match Url::parse(&raw) {
             Ok(parsed)
@@ -41,7 +41,7 @@ impl HttpsUrl {
             {
                 Ok(Self { raw, parsed })
             }
-            _ => Err(InvalidHttpsUrl(raw)),
+            _ => Err(InvalidHttpsUrl(shown(raw))),
         }
     }
 
@@ -110,6 +110,13 @@ mod tests {
     #[case("https://user:pw@example.com")]
     #[case("https://user@example.com")]
     fn rejects_everything_else(#[case] url: &str) {
-        assert_eq!(HttpsUrl::new(url), Err(InvalidHttpsUrl(url.to_string())));
+        assert!(HttpsUrl::new(url).is_err());
+    }
+
+    #[test]
+    fn the_error_does_not_show_a_password() {
+        let error = HttpsUrl::new("https://user:hunter2@example.com").unwrap_err();
+
+        assert!(!error.to_string().contains("hunter2"));
     }
 }

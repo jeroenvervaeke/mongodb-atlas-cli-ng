@@ -69,8 +69,8 @@ fn fallback_store(
     fallback: &Path,
 ) -> FallbackSecretStore<LegacySecretStore, LegacySecretStore> {
     FallbackSecretStore::new(
-        LegacySecretStore::new(primary.to_path_buf()),
-        LegacySecretStore::new(fallback.to_path_buf()),
+        LegacySecretStore::new(primary),
+        LegacySecretStore::new(fallback),
     )
 }
 
@@ -107,7 +107,7 @@ fn fallback_store_reads_replaces_and_deletes_a_secret_in_the_fallback(
     );
     assert_eq!(
         Some(new),
-        LegacySecretStore::new(fallback.path().to_path_buf())
+        LegacySecretStore::new(fallback.path())
             .get(&profile_name("default"), kind)
             .unwrap()
     );

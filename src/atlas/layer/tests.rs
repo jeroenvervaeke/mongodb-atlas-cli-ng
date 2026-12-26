@@ -64,7 +64,7 @@ impl Operation for TestOperation {
 }
 
 fn request(op: &TestOperation) -> Request<Full<Bytes>> {
-    http_request::<_, TransportError>(&base_url(), op).unwrap()
+    http_request(&base_url(), op).unwrap()
 }
 
 #[test]
@@ -167,7 +167,7 @@ impl Operation for NumberAt {
 
 #[test]
 fn request_without_a_query_has_no_question_mark() {
-    let request = http_request::<_, TransportError>(&base_url(), &NumberAt::path("/x")).unwrap();
+    let request = http_request(&base_url(), &NumberAt::path("/x")).unwrap();
 
     assert_eq!(request.uri(), "https://example.com/x");
 }
@@ -179,7 +179,7 @@ fn a_query_value_cannot_add_a_parameter() {
         filter: Some("a&b=c d"),
     };
 
-    let request = http_request::<_, TransportError>(&base_url(), &operation).unwrap();
+    let request = http_request(&base_url(), &operation).unwrap();
 
     assert_eq!(request.uri(), "https://example.com/x?filter=a%26b%3Dc+d");
 }
@@ -191,7 +191,7 @@ fn a_query_value_cannot_add_a_parameter() {
 #[case("/groups#top", "https://example.com/groups%23top")]
 #[case("/groups?a=b", "https://example.com/groups%3Fa=b")]
 fn the_path_of_an_operation_is_only_a_path(#[case] path: &str, #[case] expected: &str) {
-    let request = http_request::<_, TransportError>(&base_url(), &NumberAt::path(path)).unwrap();
+    let request = http_request(&base_url(), &NumberAt::path(path)).unwrap();
 
     assert_eq!(request.uri(), expected);
 }
@@ -201,18 +201,18 @@ fn the_path_of_an_operation_is_only_a_path(#[case] path: &str, #[case] expected:
 #[case("/groups/%2e%2e/x")]
 #[case("/groups\\..\\x")]
 fn request_fails_when_the_path_of_the_operation_has_a_dot_segment(#[case] path: &str) {
-    let error = http_request::<_, TransportError>(&base_url(), &NumberAt::path(path)).unwrap_err();
+    let error = http_request(&base_url(), &NumberAt::path(path)).unwrap_err();
 
-    assert!(matches!(error, OperationError::InvalidPath(_)));
+    assert!(matches!(error, HttpRequestError::InvalidPath(_)));
 }
 
 #[test]
 fn request_fails_when_the_url_of_the_operation_is_too_long_for_a_uri() {
     let path = format!("/{}", "a".repeat(usize::from(u16::MAX)));
 
-    let error = http_request::<_, TransportError>(&base_url(), &NumberAt::path(&path)).unwrap_err();
+    let error = http_request(&base_url(), &NumberAt::path(&path)).unwrap_err();
 
-    assert!(matches!(error, OperationError::BuildRequest(_)));
+    assert!(matches!(error, HttpRequestError::BuildRequest(_)));
 }
 
 #[test]
@@ -244,9 +244,9 @@ fn request_fails_when_the_body_cannot_be_serialized() {
         }
     }
 
-    let error = http_request::<_, TransportError>(&base_url(), &Unserializable).unwrap_err();
+    let error = http_request(&base_url(), &Unserializable).unwrap_err();
 
-    assert!(matches!(error, OperationError::SerializeBody(_)));
+    assert!(matches!(error, HttpRequestError::SerializeBody(_)));
 }
 
 #[test]
