@@ -505,6 +505,19 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn an_update_through_a_loop_of_symlinks_is_an_error() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("a.toml", &link).unwrap();
+        std::os::unix::fs::symlink("config.toml", dir.path().join("a.toml")).unwrap();
+
+        let result = update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4"))));
+
+        assert!(matches!(result, Err(UpdateTomlFileError::Lock(..))));
+    }
+
     #[test]
     fn update_writes_what_the_change_returns() {
         let dir = TempDir::new().unwrap();

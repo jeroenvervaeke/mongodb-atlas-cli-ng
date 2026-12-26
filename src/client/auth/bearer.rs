@@ -84,6 +84,7 @@ where
     // wait here and find the new token in the cache.
     let mut state = state.lock().await;
 
+    state.persist_pending();
     if let Some(rejected) = rejected {
         state.invalidate(rejected);
     }

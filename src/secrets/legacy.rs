@@ -59,8 +59,14 @@ impl SecretStore for LegacySecretStore {
                 return Ok(None);
             };
             // Only the secrets: the rest of the profile is not ours to delete.
+            // `client_id` is a secret next to a `client_secret`; without one
+            // it is the client id override of a device-flow login.
+            let is_service_account = profile.contains_key(SecretKey::ClientSecret.as_str());
             let mut held_a_secret = false;
             for key in SecretKey::ALL {
+                if *key == SecretKey::ClientId && !is_service_account {
+                    continue;
+                }
                 held_a_secret |= profile.remove(key.as_str()).is_some();
             }
             // Saving re-serialises the whole file and drops its comments and

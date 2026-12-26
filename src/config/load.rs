@@ -212,6 +212,10 @@ mod tests {
         &[("MCLI_SKIP_UPDATE_CHECK", "true"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         GLOBAL
     )]
+    #[case::any_name_that_starts_with_mcli_counts(
+        &[("MCLIENT", "x"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+        GLOBAL
+    )]
     #[case::an_empty_variable_is_not_set(&[("MONGODB_ATLAS_ORG_ID", "")], GLOBAL)]
     fn the_highest_layer_that_sets_a_property_wins(
         #[case] variables: &[(&str, &str)],

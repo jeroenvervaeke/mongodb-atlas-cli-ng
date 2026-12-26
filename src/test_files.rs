@@ -14,7 +14,7 @@ pub(crate) fn content(file: &NamedTempFile) -> String {
     std::fs::read_to_string(file.path()).expect("should be able to read temp file")
 }
 
-/// A secret in [`NOT_TOML_WITH_A_SECRET`].
+/// What both credentials in [`NOT_TOML_WITH_A_SECRET`] start with.
 pub(crate) const SECRET: &str = "S3CR3T";
 
 /// A config file with a credential on the line that is not TOML, and one on

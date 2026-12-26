@@ -36,6 +36,9 @@ pub struct TokenPersistence {
 /// auth type needs to get a new token.
 pub(super) struct BearerState {
     cached_token: Option<CachedToken>,
+    /// The token response of a user account that is in use but could not be
+    /// written to the stores yet, and when it was received.
+    unpersisted: Option<(OAuthTokenResponse, DateTime<Utc>)>,
     kind: BearerKind,
 }
 
@@ -106,7 +109,11 @@ impl UserTokens {
 
 impl BearerState {
     pub(super) fn new(cached_token: Option<CachedToken>, kind: BearerKind) -> Self {
-        Self { cached_token, kind }
+        Self {
+            cached_token,
+            unpersisted: None,
+            kind,
+        }
     }
 
     /// The cached access token, if it can be used for a request sent at `now`.
@@ -201,7 +208,44 @@ impl BearerState {
     /// to the stores, for the next CLI invocation. A store that cannot be
     /// written is an error for a user account, whose refresh token may have
     /// been rotated; for a service account it is only logged.
+    ///
+    /// The tokens of a user account that could not be written are kept for
+    /// [`persist_pending`](Self::persist_pending).
     pub(super) fn persist(
+        &mut self,
+        response: &OAuthTokenResponse,
+        now: DateTime<Utc>,
+    ) -> Result<(), PersistTokenError> {
+        let written = self.write(response, now);
+        self.unpersisted = match (&written, &self.kind) {
+            (Err(_), BearerKind::UserAccount { .. } | BearerKind::UserAccountLegacy { .. }) => {
+                Some((response.clone(), now))
+            }
+            _ => None,
+        };
+        written
+    }
+
+    /// Tries once more to write the tokens that an earlier request could not
+    /// write: until they are stored, the next process starts with a refresh
+    /// token the server no longer accepts.
+    ///
+    /// The request that got those tokens already failed with the error of the
+    /// store. A store that still fails is only logged here, so that it does
+    /// not stop requests the cached token can serve.
+    pub(super) fn persist_pending(&mut self) {
+        let Some((response, received_at)) = self.unpersisted.take() else {
+            return;
+        };
+        if let Err(error) = self.persist(&response, received_at) {
+            warn!(
+                error = %error,
+                "the refreshed tokens are still not stored, the next request tries again"
+            );
+        }
+    }
+
+    fn write(
         &mut self,
         response: &OAuthTokenResponse,
         now: DateTime<Utc>,

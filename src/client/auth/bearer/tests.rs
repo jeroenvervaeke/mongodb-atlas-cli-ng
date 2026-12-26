@@ -278,19 +278,34 @@ async fn a_refused_token_request_is_an_error_and_nothing_is_persisted() {
     );
 }
 
-#[tokio::test]
-async fn a_token_that_cannot_be_persisted_is_an_error_but_is_used_from_then_on() {
+/// A store that fails `failures` times and then stores what it is given.
+fn store_failing(failures: usize, writes: usize) -> MockSecretStore {
     let mut store = MockSecretStore::new();
+    let mut calls = 0;
+    store.expect_set().times(writes).returning(move |_, _| {
+        calls += 1;
+        if calls <= failures {
+            Err(SecretStoreError::unavailable("locked"))
+        } else {
+            Ok(())
+        }
+    });
     store
-        .expect_set()
-        .times(1)
-        .returning(|_, _| Err(SecretStoreError::unavailable("locked")));
-    let layer = legacy_layer(store);
-    let mock_svc = MockHttpService::new(vec![
+}
+
+fn rotating_refresh() -> MockHttpService {
+    MockHttpService::new(vec![
         unauthorized_response(),
         token_endpoint_response("fresh", Some("rotated"), None),
         ok_response(),
-    ]);
+        ok_response(),
+    ])
+}
+
+#[tokio::test]
+async fn a_token_that_cannot_be_persisted_is_an_error_but_is_used_from_then_on() {
+    let layer = legacy_layer(store_failing(usize::MAX, 2));
+    let mock_svc = rotating_refresh();
 
     let error = call_api(&layer, &mock_svc).await.unwrap_err();
     let status = call_api(&layer, &mock_svc).await.unwrap();
@@ -299,6 +314,23 @@ async fn a_token_that_cannot_be_persisted_is_an_error_but_is_used_from_then_on()
     assert_eq!(status, StatusCode::OK);
     let captured = mock_svc.take_captured_requests();
     assert_eq!(authorization(&captured[2]), "Bearer fresh");
+}
+
+/// The rotated refresh token must reach the store: without it the next
+/// process starts with one the server no longer accepts.
+#[tokio::test]
+async fn a_token_that_could_not_be_persisted_is_written_by_the_next_request() {
+    // One failed write, the retry of the second request, and no third one.
+    let layer = legacy_layer(store_failing(1, 2));
+    let mock_svc = rotating_refresh();
+
+    let first = call_api(&layer, &mock_svc).await;
+    let second = call_api(&layer, &mock_svc).await;
+    let third = call_api(&layer, &mock_svc).await;
+
+    assert!(first.is_err(), "{first:?}");
+    assert_eq!(second.unwrap(), StatusCode::OK);
+    assert_eq!(third.unwrap(), StatusCode::OK);
 }
 
 /// A connection that breaks during the token request is the error of the
@@ -525,7 +557,8 @@ async fn a_discovery_that_gets_no_answer_is_an_inner_error_and_nothing_is_persis
 #[tokio::test]
 async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_then_on() {
     let mut session_store = MockUserAccountSessionStore::new();
-    session_store.expect_save().times(1).returning(|_, _| {
+    // The request that refreshed, and the retry of the next request.
+    session_store.expect_save().times(2).returning(|_, _| {
         Err(SaveUserAccountSessionError::Unavailable {
             reason: "read-only".to_string(),
         })
@@ -535,7 +568,7 @@ async fn a_session_that_cannot_be_saved_is_an_error_but_the_token_is_used_from_t
             auth_server_metadata: Some(fresh_metadata()),
             ..Default::default()
         }),
-        store_expecting_tokens("new-access-token", "old-refresh-token"),
+        any_store(),
         session_store,
     );
     let mock_svc = MockHttpService::new(vec![

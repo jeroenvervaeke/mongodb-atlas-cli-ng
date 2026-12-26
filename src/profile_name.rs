@@ -100,6 +100,7 @@ mod tests {
     #[rstest]
     #[case("Prod", "prod")]
     #[case("ΟΔΟΣ", "οδοσ")]
+    #[case("İ", "i")]
     fn a_name_is_kept_in_lowercase_as_go_writes_it(#[case] name: &str, #[case] expected: &str) {
         assert_eq!(ProfileName::new(name).unwrap().as_str(), expected);
     }

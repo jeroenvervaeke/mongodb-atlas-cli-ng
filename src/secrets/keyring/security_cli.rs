@@ -74,15 +74,16 @@ fn build_add_command(
 
 /// Quotes a token for `security -i`, as go-keyring's shellescape.Quote does.
 ///
-/// A quote or a backslash is refused. go-keyring escapes them as a shell
-/// does, but whether the tokenizer of `security -i` reads that the same way
-/// is not certain, and reading it differently would write to the service of
-/// another profile. Only a profile name can hold one: the account is a fixed
-/// name and the value is base64.
+/// A single quote or a backslash is refused. go-keyring escapes them as a
+/// shell does, but whether the tokenizer of `security -i` reads that the same
+/// way is not certain, and reading it differently would write to the service
+/// of another profile. A line break or a NUL is refused too: `security -i`
+/// ends a command at a line break, quoted or not. Only a profile name could
+/// hold one of these: the account is a fixed name and the value is base64.
 fn quote(s: &str) -> Result<String, SecretStoreError> {
-    if s.contains(['\'', '\\']) {
+    if s.contains(['\'', '\\', '\n', '\r', '\0']) {
         return Err(SecretStoreError::KeyStoreUnavailable {
-            reason: "the macOS keychain cannot hold a profile whose name contains a quote or a backslash".to_string(),
+            reason: "the macOS keychain cannot hold a profile whose name contains a quote, a backslash or a line break".to_string(),
         });
     }
     let is_safe = |c: char| c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c);
@@ -243,7 +244,7 @@ mod tests {
             build_add_command(&service(profile), KeychainAccount::for_test("a"), "v").unwrap_err();
 
         assert!(
-            matches!(err, SecretStoreError::KeyStoreUnavailable { reason } if reason.contains("quote or a backslash"))
+            matches!(err, SecretStoreError::KeyStoreUnavailable { reason } if reason.contains("a quote, a backslash or a line break"))
         );
     }
 
@@ -279,9 +280,18 @@ mod tests {
     #[case("my profile", "'my profile'")]
     #[case("!lead", "'!lead'")]
     #[case("trail!", "'trail!'")]
-    #[case("a\nb", "'a\nb'")]
     #[case("é", "'é'")]
     fn test_quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(quote(input).unwrap(), expected);
+    }
+
+    /// `security -i` ends a command at a line break, also inside quotes. No
+    /// profile name holds one, so only `quote` itself can be asked.
+    #[rstest::rstest]
+    #[case::line_feed("a\nb")]
+    #[case::carriage_return("a\rb")]
+    #[case::nul("a\0b")]
+    fn test_quote_refuses_what_would_end_the_command(#[case] input: &str) {
+        assert!(quote(input).is_err());
     }
 }

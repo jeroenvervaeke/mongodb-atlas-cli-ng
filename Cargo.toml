@@ -49,7 +49,9 @@ bytes = "1.11.1"
 # layering and the environment source are used.
 config = { version = "0.15.23", default-features = false }
 digest_auth = "0.4"
-http = "1.4.1"
+# 1.6.0 is the first `HeaderValue::from_str` that refuses non-ASCII text, which
+# the header rule of `AccessToken` and `PublicApiKey` relies on.
+http = "1.6.0"
 http-body = "1.0.1"
 http-body-util = "0.1.3"
 secrecy = "0.10.3"

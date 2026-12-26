@@ -95,6 +95,38 @@ fn delete_removes_the_secrets_and_keeps_the_profile() {
     );
 }
 
+/// Without a `client_secret`, `client_id` is the client id override of a
+/// device-flow login, not a credential.
+#[test]
+fn delete_keeps_a_client_id_that_is_not_a_service_account_credential() {
+    let file = file_with(
+        "[default]\nclient_id = 'custom'\naccess_token = 'access'\nrefresh_token = 'refresh'\n",
+    );
+
+    LegacySecretStore::new(file.path())
+        .delete(&profile_name("default"))
+        .unwrap();
+
+    assert_eq!(
+        toml::toml! { [default] client_id = "custom" },
+        content(&file).parse::<toml::Table>().unwrap()
+    );
+}
+
+#[test]
+fn delete_removes_the_client_id_of_a_service_account() {
+    let file = file_with("[default]\norg_id = 'org'\nclient_id = 'id'\nclient_secret = 'secret'\n");
+
+    LegacySecretStore::new(file.path())
+        .delete(&profile_name("default"))
+        .unwrap();
+
+    assert_eq!(
+        profile_with_only_an_org_id(),
+        content(&file).parse::<toml::Table>().unwrap()
+    );
+}
+
 #[test]
 fn delete_without_a_config_file_does_nothing() {
     let dir = tempfile::tempdir().unwrap();

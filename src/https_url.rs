@@ -25,16 +25,16 @@ pub struct HttpsUrl {
 )]
 pub struct InvalidHttpsUrl(String);
 
-/// What an [`HttpsUrl`] starts with, in any case.
+/// What an [`HttpsUrl`] starts with, in upper or lower case.
 const SCHEME: &str = "https://";
 
 impl HttpsUrl {
     pub fn new(url: impl Into<String>) -> Result<Self, InvalidHttpsUrl> {
         let raw = url.into();
         // The spelling that was passed in has to be the URL that was parsed,
-        // and `Url::parse` rewrites these: it drops spaces and control
-        // characters, reads a backslash as a slash, adds the slashes that are
-        // missing after the scheme and drops extra ones.
+        // and `Url::parse` rewrites these: it drops or percent-encodes spaces
+        // and control characters, reads a backslash as a slash, adds the
+        // slashes that are missing after the scheme and drops extra ones.
         let is_rewritten = raw
             .bytes()
             .any(|b| b == b' ' || b == b'\\' || b.is_ascii_control())
@@ -188,6 +188,7 @@ mod tests {
     #[rstest]
     #[case("https://authorize.mongodb.com")]
     #[case("https://example.com/tenant/")]
+    #[case("HTTPS://Example.com")]
     fn accepts_absolute_https_urls_and_keeps_their_spelling(#[case] url: &str) {
         assert_eq!(HttpsUrl::new(url).unwrap().as_str(), url);
     }
