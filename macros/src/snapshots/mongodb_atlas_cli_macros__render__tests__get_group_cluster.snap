@@ -2,50 +2,47 @@
 source: macros/src/render.rs
 expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
 ---
-mod __generated {
-    #[allow(dead_code)]
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct GetGroupClusterRequest {}
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
-    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct GetGroupClusterOperationUrlParams {
-        pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
-        pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetGroupClusterRequest {}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+#[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+pub struct GetGroupClusterOperationUrlParams {
+    pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
+    pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+#[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+pub struct GetGroupClusterOperation {
+    pub url_parameters: GetGroupClusterOperationUrlParams,
+}
+impl ::mongodb_atlas_cli::atlas::Operation for GetGroupClusterOperation {
+    type Response = ClusterDescription20240805;
+    fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+        ::mongodb_atlas_cli::atlas::__private::http::Method::GET
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
-    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    pub struct GetGroupClusterOperation {
-        pub url_parameters: GetGroupClusterOperationUrlParams,
+    fn path(&self) -> ::std::string::String {
+        format!(
+            "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id = self
+            .url_parameters.group_id, cluster_name = self.url_parameters.cluster_name
+        )
     }
-    impl ::mongodb_atlas_cli::atlas::Operation for GetGroupClusterOperation {
-        type Response = ClusterDescription20240805;
-        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
-            ::mongodb_atlas_cli::atlas::__private::http::Method::GET
+    fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+        {
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__private::date(2024i32, 8u32, 5u32),
+            );
+            VERSION
         }
-        fn path(&self) -> ::std::string::String {
-            format!(
-                "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
-                self.url_parameters.group_id, cluster_name = self.url_parameters
-                .cluster_name
-            )
-        }
-        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            {
-                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
-                    ::mongodb_atlas_cli::atlas::__private::date(2024i32, 8u32, 5u32),
-                );
-                VERSION
-            }
-        }
-        fn parse_response(
-            bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
-        ) -> ::std::result::Result<
-            Self::Response,
-            ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
-        > {
-            ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
-        }
+    }
+    fn parse_response(
+        bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
+    ) -> ::std::result::Result<
+        Self::Response,
+        ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
+    > {
+        ::mongodb_atlas_cli::atlas::__private::serde_json::from_slice(&bytes)
     }
 }

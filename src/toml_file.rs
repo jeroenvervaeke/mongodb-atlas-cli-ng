@@ -15,6 +15,10 @@ use crate::profile_name::go_lowercase;
 pub(crate) enum ReadTomlFileError {
     #[error("failed to read {0}: {1}")]
     Read(PathBuf, io::Error),
+    /// Without a source: the error of the conversion holds the bytes of the
+    /// file, which can be a credential.
+    #[error("{0} is not valid UTF-8")]
+    NotUtf8(PathBuf),
     /// The source never holds text of the file: that can be a credential.
     #[error("failed to parse {path}, line {line}: {source}")]
     Parse {
@@ -38,11 +42,13 @@ pub(crate) enum WriteTomlFileError {
 /// of a profile are read in lowercase: the Go Atlas CLI ignores their case,
 /// so `[Prod]` is the profile `prod`.
 pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
-    let content = match fs::read_to_string(path) {
+    let content = match fs::read(path) {
         Ok(content) => content,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ReadTomlFileError::Read(path.to_path_buf(), e)),
     };
+    let content =
+        String::from_utf8(content).map_err(|_| ReadTomlFileError::NotUtf8(path.to_path_buf()))?;
     let root: Table = toml::from_str(&content).map_err(|e| parse_error(path, &content, e))?;
 
     Ok(Some(
@@ -408,6 +414,18 @@ mod tests {
         let dir = TempDir::new().unwrap();
 
         assert!(matches!(read(dir.path()), Err(ReadTomlFileError::Read(..))));
+    }
+
+    #[test]
+    fn a_file_that_is_not_utf8_is_an_error_without_its_bytes() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, b"private_api_key = 'S3CR3T\xff'").unwrap();
+
+        let error = read(&path).unwrap_err();
+
+        assert!(matches!(error, ReadTomlFileError::NotUtf8(_)));
+        assert!(!format!("{error} {error:?}").contains("S3CR3T"));
     }
 
     #[test]

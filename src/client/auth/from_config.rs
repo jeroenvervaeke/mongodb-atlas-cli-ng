@@ -177,7 +177,7 @@ mod tests {
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::Issuer;
-    use crate::secrets::{ApiKeys, MockSecretStore, ServiceAccount};
+    use crate::secrets::{MockSecretStore, ServiceAccount};
     use crate::test_http::{
         CapturedRequest, MockHttpService, ok_response, response, unauthorized_response,
     };
@@ -221,7 +221,7 @@ mod tests {
     }
 
     fn api_keys() -> Secret {
-        ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap()).into()
+        crate::client::test_support::api_keys().into()
     }
 
     /// The `client_id` in the form of a token request.
@@ -312,16 +312,6 @@ mod tests {
         let result = from_config(&config_with(AuthType::ApiKeys), store);
 
         assert!(matches!(result, Err(FromConfigError::SecretStoreError(_))));
-    }
-
-    #[test]
-    fn reads_the_kind_of_secret_of_the_auth_type() {
-        let layer = from_config(
-            &config_with(AuthType::ServiceAccount),
-            service_account_store(Ok(None)),
-        );
-
-        assert!(layer.is_ok());
     }
 
     /// A store that holds the service account, and answers with `token`

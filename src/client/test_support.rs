@@ -12,7 +12,7 @@ use crate::client::error::AuthError;
 use crate::config::UserAccountSession;
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::https_url::Issuer;
-use crate::secrets::{MockSecretStore, Secret, UserAccount};
+use crate::secrets::{ApiKeys, MockSecretStore, Secret, ServiceAccount, UserAccount};
 use crate::test_http::{CapturedRequest, MockHttpService, TransportError, response};
 
 pub(crate) const API_URL: &str = "http://api.example.com/test";
@@ -45,6 +45,16 @@ pub(crate) fn stored_tokens() -> UserAccount {
         "old-access-token".parse().unwrap(),
         "old-refresh-token".parse().unwrap(),
     )
+}
+
+/// The API keys of the tests that only need some.
+pub(crate) fn api_keys() -> ApiKeys {
+    ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap())
+}
+
+/// The service account of the tests that only need one.
+pub(crate) fn service_account() -> ServiceAccount {
+    ServiceAccount::new("id".parse().unwrap(), "secret".parse().unwrap())
 }
 
 pub(crate) fn issuer() -> Issuer {

@@ -2,10 +2,10 @@
 
 use std::str::FromStr;
 
-use serde::Deserialize;
-use serde::de::IntoDeserializer;
+use serde::de::{self, IntoDeserializer};
+use serde::{Deserialize, Deserializer};
 
-use super::property::{UnknownVariant, from_str_by_name};
+use super::property::{UnknownVariant, from_str_by_name, non_empty_string};
 use crate::secrets::SecretKind;
 
 /// How a profile authenticates: its `auth_type` property.
@@ -23,6 +23,21 @@ pub enum AuthType {
 }
 
 from_str_by_name!(AuthType);
+
+/// What the Go Atlas CLI writes as the `auth_type` of a profile that is not
+/// logged in.
+const NO_AUTH: &str = "no_auth";
+
+/// An `auth_type` that is absent when it is cleared or says the profile is
+/// not logged in. Any other value has to parse.
+pub(super) fn absent_if_no_auth<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AuthType>, D::Error> {
+    non_empty_string(deserializer)?
+        .filter(|value| value != NO_AUTH)
+        .map(|value| value.parse().map_err(de::Error::custom))
+        .transpose()
+}
 
 impl From<AuthType> for SecretKind {
     fn from(auth_type: AuthType) -> Self {

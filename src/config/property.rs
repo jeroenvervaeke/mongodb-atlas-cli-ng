@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, de};
 use tracing::warn;
 
 /// The Go Atlas CLI clears a property by writing an empty string.
-fn non_empty_string<'de, D: Deserializer<'de>>(
+pub(super) fn non_empty_string<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
@@ -56,24 +56,6 @@ where
         .parse()
         .inspect_err(|e| warn!(error = %e, "ignoring unreadable profile property"))
         .ok())
-}
-
-/// What the Go Atlas CLI writes as the `auth_type` of a profile that is not
-/// logged in.
-const NO_AUTH: &str = "no_auth";
-
-/// An `auth_type` that is absent when it is cleared or says the profile is
-/// not logged in. Any other value has to parse.
-pub(super) fn absent_if_no_auth<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: FromStr,
-    T::Err: fmt::Display,
-{
-    non_empty_string(deserializer)?
-        .filter(|value| value != NO_AUTH)
-        .map(|value| value.parse().map_err(de::Error::custom))
-        .transpose()
 }
 
 /// The texts the Go Atlas CLI reads as true. Every other text is false.

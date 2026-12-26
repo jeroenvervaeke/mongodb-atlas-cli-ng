@@ -2,50 +2,47 @@
 source: macros/src/render.rs
 expression: "expand(attr, &format!(\"{DERIVES} {item}\"))"
 ---
-mod __generated {
-    #[allow(dead_code)]
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct DeleteGroupClusterRequest {}
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
-    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    struct DeleteGroupClusterOperationUrlParams {
-        pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
-        pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeleteGroupClusterRequest {}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+#[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+struct DeleteGroupClusterOperationUrlParams {
+    pub group_id: ::mongodb_atlas_cli::atlas::PathParameter,
+    pub cluster_name: ::mongodb_atlas_cli::atlas::PathParameter,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
+#[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
+struct DeleteGroupClusterOperation {
+    pub url_parameters: DeleteGroupClusterOperationUrlParams,
+}
+impl ::mongodb_atlas_cli::atlas::Operation for DeleteGroupClusterOperation {
+    type Response = ();
+    fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
+        ::mongodb_atlas_cli::atlas::__private::http::Method::DELETE
     }
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    #[derive(::mongodb_atlas_cli::atlas::__private::typed_builder::TypedBuilder)]
-    #[builder(crate_module_path = ::mongodb_atlas_cli::atlas::__private::typed_builder)]
-    struct DeleteGroupClusterOperation {
-        pub url_parameters: DeleteGroupClusterOperationUrlParams,
+    fn path(&self) -> ::std::string::String {
+        format!(
+            "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id = self
+            .url_parameters.group_id, cluster_name = self.url_parameters.cluster_name
+        )
     }
-    impl ::mongodb_atlas_cli::atlas::Operation for DeleteGroupClusterOperation {
-        type Response = ();
-        fn method(&self) -> ::mongodb_atlas_cli::atlas::__private::http::Method {
-            ::mongodb_atlas_cli::atlas::__private::http::Method::DELETE
+    fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+        {
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__private::date(2023i32, 2u32, 1u32),
+            );
+            VERSION
         }
-        fn path(&self) -> ::std::string::String {
-            format!(
-                "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
-                self.url_parameters.group_id, cluster_name = self.url_parameters
-                .cluster_name
-            )
-        }
-        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            {
-                const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
-                    ::mongodb_atlas_cli::atlas::__private::date(2023i32, 2u32, 1u32),
-                );
-                VERSION
-            }
-        }
-        fn parse_response(
-            _bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
-        ) -> ::std::result::Result<
-            Self::Response,
-            ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
-        > {
-            ::std::result::Result::Ok(())
-        }
+    }
+    fn parse_response(
+        _bytes: ::mongodb_atlas_cli::atlas::__private::bytes::Bytes,
+    ) -> ::std::result::Result<
+        Self::Response,
+        ::mongodb_atlas_cli::atlas::__private::serde_json::Error,
+    > {
+        ::std::result::Result::Ok(())
     }
 }

@@ -301,13 +301,7 @@ mod tests {
     fn expand(attr: &str, item: &str) -> String {
         let (parsed, item) = parse_source(attr, item).expect("the input is valid");
         let tokens = render(&parsed, &item);
-        // Wrap in a mod so we have a single parseable item (File expects top-level items).
-        let wrapped = quote! {
-            mod __generated {
-                #tokens
-            }
-        };
-        let file = syn::parse2::<syn::File>(wrapped).expect("generated code should be valid Rust");
+        let file = syn::parse2::<syn::File>(tokens).expect("generated code should be valid Rust");
         prettyplease::unparse(&file)
     }
 

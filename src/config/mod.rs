@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::{
     base_url::BaseUrl,
     https_url::Issuer,
-    secrets::{AuthCodeClientId, DeviceFlowClientId},
+    secrets::{AuthCodeClientId, ClientId, DeviceFlowClientId},
 };
 
 pub mod auth_server;
@@ -32,7 +32,8 @@ pub use property::UnknownVariant;
 pub use service::Service;
 pub use version::InvalidConfigVersion;
 
-use property::{absent_if_empty, absent_if_no_auth, go_bool};
+use auth_type::absent_if_no_auth;
+use property::{absent_if_empty, go_bool};
 pub use session::{
     ConfigFileSessionStore, SaveUserAccountSessionError, UserAccountSession,
     UserAccountSessionStore, get_session_store,
@@ -93,10 +94,10 @@ pub struct AtlasCLIConfig {
     ///
     /// The Go Atlas CLI uses the same key for the client ID of a service
     /// account, so a `service_account` profile that keeps its credentials in
-    /// the config file has that ID here. Only read this field for a
-    /// `user_account_legacy` login.
+    /// the config file has that ID here.
+    /// [`cli_client_id`](Self::cli_client_id) decides which of the two it is.
     #[serde(default, deserialize_with = "absent_if_empty")]
-    pub client_id: Option<DeviceFlowClientId>,
+    pub client_id: Option<ClientId>,
 
     /// Authorization Server issuer for `user_account` logins that are not
     /// bound to an issuer yet. Set through `MONGODB_ATLAS_AUTH_SERVER_URL`.
@@ -130,13 +131,16 @@ impl AtlasCLIConfig {
     /// Returns the OAuth2 client ID for device-flow authentication.
     ///
     /// Priority (matching the Go CLI):
-    /// 1. `client_id` from the config
+    /// 1. `client_id` from the config, unless the profile is a service
+    ///    account: there it is the client ID of the service account
     /// 2. The client of the environment `ops_manager_url` points at, when it
     ///    is one of the known MongoDB environments
     /// 3. Hardcoded per-service default (production Cloud / CloudGov)
     pub fn cli_client_id(&self) -> DeviceFlowClientId {
         self.client_id
             .clone()
+            .filter(|_| self.auth_type != Some(AuthType::ServiceAccount))
+            .map(DeviceFlowClientId::from)
             .or_else(|| {
                 let base_url = self.ops_manager_url.as_ref()?;
                 service::device_flow_client_id_of(base_url)
@@ -326,6 +330,17 @@ mod tests {
         };
 
         assert_eq!(config.cli_client_id().as_str(), "custom-client");
+    }
+
+    #[test]
+    fn the_client_id_of_a_service_account_is_not_the_device_flow_client() {
+        let config = AtlasCLIConfig {
+            auth_type: Some(AuthType::ServiceAccount),
+            client_id: Some("service-account-client".parse().unwrap()),
+            ..Default::default()
+        };
+
+        assert_eq!(config.cli_client_id().as_str(), "0oabtxactgS3gHIR0297");
     }
 
     #[rstest]

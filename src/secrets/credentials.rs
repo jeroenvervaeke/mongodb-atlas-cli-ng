@@ -42,14 +42,7 @@ macro_rules! credential {
             }
         }
 
-        impl PartialEq for $name {
-            fn eq(&self, other: &Self) -> bool {
-                self.expose() == other.expose()
-            }
-        }
-
-        impl Eq for $name {}
-
+        credential!(@eq $name);
         credential!(@from_str $name, EmptyCredential);
     };
     (public $(#[$doc:meta])* $name:ident) => {
@@ -62,6 +55,22 @@ macro_rules! credential {
                 non_empty(value.into(), stringify!($name)).map(Self)
             }
 
+        }
+
+        credential!(@text $name);
+        credential!(@from_str $name, EmptyCredential);
+    };
+    (@eq $name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.expose() == other.expose()
+            }
+        }
+
+        impl Eq for $name {}
+    };
+    (@text $name:ident) => {
+        impl $name {
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -72,8 +81,6 @@ macro_rules! credential {
                 f.write_str(&self.0)
             }
         }
-
-        credential!(@from_str $name, EmptyCredential);
     };
     (@from_str $name:ident, $error:ty) => {
         impl FromStr for $name {
@@ -117,6 +124,14 @@ credential!(public
 
 impl From<DeviceFlowClientId> for ClientId {
     fn from(client_id: DeviceFlowClientId) -> Self {
+        Self(client_id.0)
+    }
+}
+
+/// For the `client_id` property of a profile, which is the device-flow client
+/// unless the profile is a service account.
+impl From<ClientId> for DeviceFlowClientId {
+    fn from(client_id: ClientId) -> Self {
         Self(client_id.0)
     }
 }
@@ -173,14 +188,7 @@ impl AccessToken {
     }
 }
 
-impl PartialEq for AccessToken {
-    fn eq(&self, other: &Self) -> bool {
-        self.expose() == other.expose()
-    }
-}
-
-impl Eq for AccessToken {}
-
+credential!(@eq AccessToken);
 credential!(@from_str AccessToken, InvalidAccessToken);
 
 /// The public half of an API key pair: the digest username.
@@ -209,18 +217,9 @@ impl PublicApiKey {
         }
         Ok(Self(value))
     }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
 }
 
-impl fmt::Display for PublicApiKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
+credential!(@text PublicApiKey);
 credential!(@from_str PublicApiKey, InvalidPublicApiKey);
 
 #[cfg(test)]

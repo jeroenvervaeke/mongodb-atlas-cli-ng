@@ -79,8 +79,10 @@ fn build_add_command(
 /// shell does, but whether the tokenizer of `security -i` reads that the same
 /// way is not certain, and reading it differently would write to the service
 /// of another profile. A line break or a NUL is refused too: `security -i`
-/// ends a command at a line break, quoted or not. Only a profile name could
-/// hold one of these: the account is a fixed name and the value is base64.
+/// ends a command at a line break, quoted or not. Only a profile name can
+/// hold a quote or a backslash, and nothing holds a line break or a NUL:
+/// `ProfileName` refuses those, the account is a fixed name and the value is
+/// base64.
 fn quote(s: &str) -> Result<String, SecretStoreError> {
     if s.contains(['\'', '\\', '\n', '\r', '\0']) {
         return Err(SecretStoreError::KeyStoreUnavailable {

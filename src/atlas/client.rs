@@ -165,7 +165,7 @@ mod tests {
 
     use super::*;
     use crate::atlas::Version;
-    use crate::secrets::{ApiKeys, ServiceAccount};
+    use crate::client::test_support::{api_keys, service_account};
     use crate::test_http::{MockHttpService, response};
 
     struct GetText;
@@ -192,7 +192,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_operation_is_executed_through_the_given_service() {
-        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        let keys = api_keys();
         // API keys send the request once without credentials: no challenge
         // comes back, so that answer is the response.
         let server = MockHttpService::new(vec![response(StatusCode::OK, "hello")]);
@@ -219,7 +219,7 @@ mod tests {
             0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xcb, 0x48, 0xcd, 0xc9,
             0xc9, 0x07, 0x00, 0x86, 0xa6, 0x10, 0x36, 0x05, 0x00, 0x00, 0x00,
         ];
-        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        let keys = api_keys();
         let gzipped = Response::builder()
             .header(http::header::CONTENT_ENCODING, "gzip")
             .body(Full::new(Bytes::from_static(&GZIPPED_HELLO)))
@@ -240,7 +240,7 @@ mod tests {
     #[tokio::test]
     async fn every_request_names_the_client_in_its_user_agent() {
         let config = AtlasCLIConfig::default();
-        let account = ServiceAccount::new("id".parse().unwrap(), "secret".parse().unwrap());
+        let account = service_account();
         let server = MockHttpService::new(vec![
             response(StatusCode::OK, r#"{"access_token":"token"}"#),
             response(StatusCode::OK, "hello"),
@@ -265,7 +265,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_login_can_be_told_from_the_error() {
         let config = AtlasCLIConfig::default();
-        let account = ServiceAccount::new("id".parse().unwrap(), "secret".parse().unwrap());
+        let account = service_account();
         let refused = response(StatusCode::BAD_REQUEST, r#"{"error":"invalid_client"}"#);
         let client = AtlasClient::with_service(
             config.clone(),

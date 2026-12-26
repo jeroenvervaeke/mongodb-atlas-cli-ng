@@ -184,8 +184,8 @@ fn a_query_value_cannot_add_a_parameter() {
     assert_eq!(request.uri(), "https://example.com/x?filter=a%26b%3Dc+d");
 }
 
-/// A hand-written operation cannot reach another host or lose its query to
-/// a fragment.
+/// A hand-written operation cannot reach another host, and a `?` or `#` in
+/// its path starts no query or fragment.
 #[rstest::rstest]
 #[case(".evil.example/x", "https://example.com/.evil.example/x")]
 #[case("/groups#top", "https://example.com/groups%23top")]

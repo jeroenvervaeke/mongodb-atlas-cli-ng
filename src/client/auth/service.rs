@@ -89,11 +89,12 @@ mod tests {
 
     use super::*;
     use crate::client::auth::AuthenticationLayer;
+    use crate::client::test_support::api_keys;
     use crate::test_http::NeverReady;
 
     #[tokio::test]
     async fn an_inner_service_that_is_not_ready_is_an_inner_error() {
-        let keys = ApiKeys::new("public".parse().unwrap(), "private".parse().unwrap());
+        let keys = api_keys();
         let request = Request::new(Full::new(Bytes::new()));
 
         let result = AuthenticationLayer::api_keys(keys)

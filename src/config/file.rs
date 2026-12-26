@@ -43,7 +43,7 @@ impl From<ReadTomlFileError> for ReadConfigFileError {
     fn from(error: ReadTomlFileError) -> Self {
         match error {
             ReadTomlFileError::Read(path, e) => ReadConfigFileError::ReadFile(path, e),
-            error @ ReadTomlFileError::Parse { .. } => {
+            error @ (ReadTomlFileError::NotUtf8(_) | ReadTomlFileError::Parse { .. }) => {
                 ReadConfigFileError::InvalidToml(error.into())
             }
         }

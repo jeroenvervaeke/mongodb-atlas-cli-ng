@@ -123,12 +123,20 @@ mod tests {
             .unwrap()
     }
 
+    /// Without it, a client that lost its timeout would hang the test run
+    /// instead of failing the test.
+    async fn within_twice_the_timeout<F: Future>(client: F) -> F::Output {
+        tokio::time::timeout(RESPONSE_TIMEOUT * 2, client)
+            .await
+            .expect("the client gives up on its own")
+    }
+
     // The clock is paused: the timeout passes without waiting for it.
     #[tokio::test(start_paused = true)]
     async fn a_server_that_never_answers_is_a_transport_error() {
         let request = request_to_a_server_that_goes_silent_after("").await;
 
-        let result = http_client().unwrap().oneshot(request).await;
+        let result = within_twice_the_timeout(http_client().unwrap().oneshot(request)).await;
 
         assert!(matches!(result, Err(TransportError(_))));
     }
@@ -139,7 +147,7 @@ mod tests {
         let request = request_to_a_server_that_goes_silent_after(head_and_a_part).await;
         let response = http_client().unwrap().oneshot(request).await.unwrap();
 
-        let body = response.into_body().collect().await;
+        let body = within_twice_the_timeout(response.into_body().collect()).await;
 
         assert!(body.is_err());
     }

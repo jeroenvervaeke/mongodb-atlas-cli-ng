@@ -91,13 +91,16 @@ fn delete_removes_the_secrets_and_keeps_the_profile() {
     );
 }
 
-/// Without a `client_secret`, `client_id` is the client id override of a
-/// device-flow login, not a credential.
-#[test]
-fn delete_keeps_a_client_id_that_is_not_a_service_account_credential() {
-    let file = file_with(
-        "[default]\nclient_id = 'custom'\naccess_token = 'access'\nrefresh_token = 'refresh'\n",
-    );
+/// Without a `client_secret`, or with one that is cleared, `client_id` is
+/// the client id override of a device-flow login, not a credential.
+#[rstest]
+#[case::no_client_secret("")]
+#[case::cleared_client_secret("client_secret = ''\n")]
+#[case::client_secret_moved_to_the_keyring("[default.client_secret]\n")]
+fn delete_keeps_a_client_id_that_is_not_a_service_account_credential(#[case] client_secret: &str) {
+    let file = file_with(&format!(
+        "[default]\nclient_id = 'custom'\naccess_token = 'access'\nrefresh_token = 'refresh'\n{client_secret}"
+    ));
 
     LegacySecretStore::new(file.path())
         .delete(&profile_name("default"))
@@ -428,18 +431,26 @@ fn set_keeps_the_other_properties_of_the_profile() {
 }
 
 #[test]
-fn rejects_a_config_file_that_is_not_toml() {
-    let original = "version = ";
-    let file = file_with(original);
-    let mut store = LegacySecretStore::new(file.path());
+fn get_rejects_a_config_file_that_is_not_toml() {
+    let file = file_with("version = ");
 
-    let read = store.get(&profile_name("default"), SecretKind::ApiKeys);
-    let written = store.set(&profile_name("default"), fixture_api_keys());
+    let read =
+        LegacySecretStore::new(file.path()).get(&profile_name("default"), SecretKind::ApiKeys);
 
     assert!(matches!(
         read,
         Err(SecretStoreError::InvalidKeyStoreFormat { .. })
     ));
+}
+
+#[test]
+fn set_rejects_a_config_file_that_is_not_toml_and_leaves_it_as_it_is() {
+    let original = "version = ";
+    let file = file_with(original);
+
+    let written =
+        LegacySecretStore::new(file.path()).set(&profile_name("default"), fixture_api_keys());
+
     assert!(matches!(
         written,
         Err(SecretStoreError::InvalidKeyStoreFormat { .. })

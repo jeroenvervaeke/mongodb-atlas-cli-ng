@@ -190,11 +190,13 @@ fn check_is_path(template: &LitStr) -> syn::Result<()> {
         ));
     }
     // A dot segment would be resolved against the base URL, so the request
-    // could leave the path it is written under.
-    if value
-        .split('/')
-        .any(|segment| matches!(segment, "." | ".."))
-    {
+    // could leave the path it is written under. A URL reads `%2e` as a dot.
+    if value.split('/').any(|segment| {
+        matches!(
+            segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
+            "." | ".."
+        )
+    }) {
         return Err(error(DOT_SEGMENT));
     }
     // A URL reads a `\` as a `/` and drops a tab or a line break, so the
@@ -546,6 +548,21 @@ mod tests {
     #[case::url_with_current_segment(
         VALID_ATTR,
         r#"#[url("/api/./x")] #[response(T)] struct R {}"#,
+        DOT_SEGMENT
+    )]
+    #[case::url_with_encoded_parent_segment(
+        VALID_ATTR,
+        r#"#[url("/api/%2e%2e/x")] #[response(T)] struct R {}"#,
+        DOT_SEGMENT
+    )]
+    #[case::url_with_half_encoded_parent_segment(
+        VALID_ATTR,
+        r#"#[url("/api/.%2E/x")] #[response(T)] struct R {}"#,
+        DOT_SEGMENT
+    )]
+    #[case::url_with_encoded_current_segment(
+        VALID_ATTR,
+        r#"#[url("/api/%2e/x")] #[response(T)] struct R {}"#,
         DOT_SEGMENT
     )]
     #[case::url_with_backslash(
