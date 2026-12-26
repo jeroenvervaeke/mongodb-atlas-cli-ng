@@ -421,6 +421,7 @@ mod tests {
     #[case::single("/api/groups/{group_id}/clusters", &["group_id"])]
     #[case::multiple("/groups/{group_id}/clusters/{cluster_id}", &["group_id", "cluster_id"])]
     #[case::repeated("/groups/{id}/clusters/{id}", &["id"])]
+    #[case::repeated_after_another("/{id}/{other}/{id}", &["id", "other"])]
     fn extracts_url_param_names(#[case] template: &str, #[case] expected: &[&str]) {
         assert_eq!(url_param_names(template), expected);
     }

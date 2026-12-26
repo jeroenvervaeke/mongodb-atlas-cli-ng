@@ -3,10 +3,13 @@ use http::{Request, StatusCode};
 use http_body_util::Full;
 use rstest::rstest;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tower::ServiceExt;
 
 use super::super::http_client_with;
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::transport::DIAL_TIMEOUT;
 
 const TLS_HANDSHAKE_RECORD: u8 = 0x16;
 /// `user:pass`, as Basic authentication sends it.
@@ -60,6 +63,11 @@ fn proxy_for(vars: &[(&str, &str)], destination: &'static str) -> Option<String>
     &[("HTTPS_PROXY", "socks5://p")],
     "https://a.example/",
     "socks5://p:1080/"
+)]
+#[case::socks5h_without_a_port(
+    &[("HTTPS_PROXY", "socks5h://p")],
+    "https://a.example/",
+    "socks5h://p:1080/"
 )]
 #[case::https_in_a_cgi_program(
     &[("HTTPS_PROXY", "http://p:1"), ("REQUEST_METHOD", "GET")],
@@ -223,6 +231,35 @@ fn an_https_request_does_not_carry_the_password_of_the_proxy() {
     let authorization = proxies.authorization(&Uri::from_static("https://a.example/"));
 
     assert_eq!(authorization, None);
+}
+
+/// It goes to the host itself, which must not see the password either.
+#[rstest]
+#[case::excluded("http://a.example/")]
+#[case::loopback("http://127.0.0.1:8080/")]
+fn a_request_that_skips_the_proxy_does_not_carry_its_password(#[case] destination: &'static str) {
+    let proxies = proxies(&[
+        ("HTTP_PROXY", "http://user:pass@p"),
+        ("NO_PROXY", "a.example"),
+    ]);
+
+    let authorization = proxies.authorization(&Uri::from_static(destination));
+
+    assert_eq!(authorization, None);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn a_proxy_that_does_not_accept_the_connection_is_an_error_after_the_dial_timeout() {
+    let (address, _sockets) = super::super::tests::host_that_does_not_accept();
+    let proxy_url = format!("http://{address}");
+    let start = tokio::time::Instant::now();
+
+    let result = send(&[("HTTPS_PROXY", &proxy_url)], "https://atlas.invalid/").await;
+
+    assert!(result.is_err());
+    assert!(start.elapsed() >= DIAL_TIMEOUT, "it gives up too early");
+    assert!(start.elapsed() < DIAL_TIMEOUT * 2);
 }
 
 #[tokio::test]

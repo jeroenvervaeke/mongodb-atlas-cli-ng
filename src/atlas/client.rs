@@ -41,9 +41,17 @@ pub enum AtlasClientError {
 /// Wraps the Tower middleware stack (HTTPS, auth, decompression, operation layer)
 /// so callers can pass an [`Operation`] and get back the typed response directly.
 ///
-/// `S` is the service that sends the HTTP requests. The default one needs,
-/// on a native target, a tokio runtime with the I/O and time drivers
-/// (`enable_all`).
+/// `S` is the service that sends the HTTP requests. On a native target the
+/// default one:
+///
+/// - needs a tokio runtime with the I/O and time drivers (`enable_all`).
+/// - belongs to one runtime. It keeps connections open, and each only makes
+///   progress on the runtime that opened it: on another one a request can hang
+///   until it times out, or fail.
+/// - uses the proxy of the environment (`HTTPS_PROXY`, `HTTP_PROXY`,
+///   `NO_PROXY`) and trusts what the system trusts, like the Go Atlas CLI. A
+///   request that has to go through a proxy fails when its variable holds no
+///   usable one.
 ///
 /// # Construction
 ///

@@ -20,9 +20,11 @@ use tower::util::MapErr;
 use tower::{BoxError, Service};
 use tower_http::timeout::ResponseBodyTimeout;
 
-use self::proxy::{Proxies, ProxyConnector};
+use self::connector::ProxyConnector;
+use self::proxy::Proxies;
 use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT, TransportError};
 
+mod connector;
 mod proxy;
 
 /// Why the default HTTP client could not be built: the crypto provider the
@@ -336,15 +338,24 @@ mod tests {
         assert!(tls_config(Arc::new(provider)).is_err());
     }
 
-    /// Linux drops a connection to a listener whose backlog is full.
+    /// The address of a host that never accepts a connection, as long as the
+    /// sockets live: Linux drops a connection to a listener whose backlog is
+    /// full.
     #[cfg(target_os = "linux")]
-    #[tokio::test(start_paused = true)]
-    async fn a_host_that_does_not_accept_the_connection_is_an_error_after_the_dial_timeout() {
+    pub(super) fn host_that_does_not_accept()
+    -> (std::net::SocketAddr, (TcpListener, std::net::TcpStream)) {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let listener = socket.listen(0).unwrap();
         let address = listener.local_addr().unwrap();
-        let _backlog = std::net::TcpStream::connect(address).unwrap();
+        let backlog = std::net::TcpStream::connect(address).unwrap();
+        (address, (listener, backlog))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_does_not_accept_the_connection_is_an_error_after_the_dial_timeout() {
+        let (address, _sockets) = host_that_does_not_accept();
         let request = Request::get(format!("http://{address}/"))
             .body(Full::default())
             .unwrap();
@@ -353,6 +364,7 @@ mod tests {
         let result = http_client().unwrap().oneshot(request).await;
 
         assert!(result.is_err());
+        assert!(start.elapsed() >= DIAL_TIMEOUT, "it gives up too early");
         assert!(start.elapsed() < DIAL_TIMEOUT * 2);
     }
 }

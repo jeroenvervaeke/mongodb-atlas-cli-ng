@@ -328,4 +328,11 @@ mod tests {
 
         assert_eq!(config.skip_update_check, Some(true));
     }
+
+    #[test]
+    fn a_text_in_the_environment_that_looks_like_a_number_is_kept_as_it_is() {
+        let config = built_under(&[("MONGODB_ATLAS_CLIENT_ID", "007")]);
+
+        assert_eq!(config.client_id, Some("007".parse().unwrap()));
+    }
 }

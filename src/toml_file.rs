@@ -442,15 +442,17 @@ mod tests {
     fn a_write_through_a_chain_of_dangling_symlinks_creates_the_last_target() {
         let dir = TempDir::new().unwrap();
         let link = dir.path().join("config.toml");
-        let second_link = dir.path().join("a.toml");
-        std::os::unix::fs::symlink("a.toml", &link).unwrap();
+        let dotfiles = dir.path().join("dotfiles");
+        let second_link = dotfiles.join("a.toml");
+        fs::create_dir(&dotfiles).unwrap();
+        std::os::unix::fs::symlink("dotfiles/a.toml", &link).unwrap();
         std::os::unix::fs::symlink("real.toml", &second_link).unwrap();
 
         update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4")))).unwrap();
 
         assert!(fs::symlink_metadata(&second_link).unwrap().is_symlink());
         assert_eq!(
-            fs::read_to_string(dir.path().join("real.toml")).unwrap(),
+            fs::read_to_string(dotfiles.join("real.toml")).unwrap(),
             "version = 4\n"
         );
     }
