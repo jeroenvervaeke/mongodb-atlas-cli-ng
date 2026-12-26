@@ -72,7 +72,7 @@ pub fn load_config_from_file(
 ) -> Result<AtlasCLIConfig, LoadCLIConfigError> {
     let config_file = ConfigFile::read(config_file_path.as_ref())?;
     let environment = match environment_variables {
-        EnvironmentVariables::Load => Some(environment_source(None)),
+        EnvironmentVariables::Load => Some(environment_source(process_environment())),
         EnvironmentVariables::Ignore => None,
     };
 
@@ -115,9 +115,8 @@ const LEGACY_PREFIX: &str = "MCLI";
 /// A variable whose name the `config` crate would read as a path into
 /// another property is left out, as in the config file.
 ///
-/// `variables` stands in for the environment of the process, for tests.
-fn environment_source(variables: Option<config::Map<String, String>>) -> Environment {
-    let mut variables = variables.unwrap_or_else(process_environment);
+/// `variables` is the environment of the process.
+fn environment_source(mut variables: config::Map<String, String>) -> Environment {
     let has_legacy_variables = variables.keys().any(|name| name.starts_with(LEGACY_PREFIX));
     let prefix = if has_legacy_variables {
         LEGACY_PREFIX
@@ -174,7 +173,7 @@ mod tests {
         build(
             &config_file,
             &ProfileName::default(),
-            Some(environment_source(Some(variables))),
+            Some(environment_source(variables)),
         )
     }
 

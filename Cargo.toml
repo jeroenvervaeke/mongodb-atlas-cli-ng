@@ -109,7 +109,7 @@ hex = "0.4.3"
 # `io-util`, `rt` and `time` do.
 [target.'cfg(not(target_os = "wasi"))'.dev-dependencies]
 tempfile = "3.27.0"
-tokio = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["full", "test-util"] }
 
 [target.'cfg(target_os = "wasi")'.dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }

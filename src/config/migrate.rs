@@ -12,7 +12,7 @@
 use toml::{Table, Value};
 
 use super::version::ConfigVersion;
-use crate::secrets::{SecretKey, legacy};
+use crate::secrets::SecretKey;
 
 const AUTH_TYPE: &str = "auth_type";
 const USER_ACCOUNT: &str = "user_account";
@@ -59,11 +59,24 @@ pub(super) fn global_to_latest(version: ConfigVersion, global: &mut Table) {
 fn set_auth_type_from_credentials(profile: &mut Table) {
     let auth_type = AUTH_TYPE_OF_CREDENTIALS
         .into_iter()
-        .find(|(credentials, _)| credentials.iter().all(|key| legacy::is_set(profile, *key)))
+        .find(|(credentials, _)| credentials.iter().all(|key| is_set(profile, *key)))
         .map(|(_, auth_type)| auth_type);
 
     if let Some(auth_type) = auth_type {
         profile.insert(AUTH_TYPE.to_string(), auth_type.into());
+    }
+}
+
+/// Whether a profile of the config file holds a value for `key`.
+///
+/// The Go Atlas CLI clears a secret by writing an empty string, or an empty
+/// table when it moved the secret to the keyring.
+fn is_set(profile: &Table, key: SecretKey) -> bool {
+    match profile.get(key.as_str()) {
+        None => false,
+        Some(Value::String(value)) => !value.is_empty(),
+        Some(Value::Table(value)) => !value.is_empty(),
+        Some(_) => true,
     }
 }
 
@@ -80,6 +93,19 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::absent("", false)]
+    #[case::empty_string("access_token = ''", false)]
+    #[case::empty_table("[access_token]", false)]
+    #[case::string("access_token = 'a'", true)]
+    #[case::not_a_string("access_token = 1", true)]
+    #[case::table("[access_token]\nx = 1", true)]
+    fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
+        let profile: Table = toml::from_str(profile).unwrap();
+
+        assert_eq!(is_set(&profile, SecretKey::AccessToken), expected);
+    }
 
     fn migrated(version: ConfigVersion, profile: &str) -> Table {
         let mut profile: Table = toml::from_str(profile).unwrap();

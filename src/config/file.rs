@@ -43,7 +43,9 @@ impl From<ReadTomlFileError> for ReadConfigFileError {
     fn from(error: ReadTomlFileError) -> Self {
         match error {
             ReadTomlFileError::Read(path, e) => ReadConfigFileError::ReadFile(path, e),
-            ReadTomlFileError::Parse(_, e) => ReadConfigFileError::InvalidToml(e.into()),
+            error @ ReadTomlFileError::Parse { .. } => {
+                ReadConfigFileError::InvalidToml(error.into())
+            }
         }
     }
 }
@@ -201,6 +203,18 @@ mod tests {
         let result = ConfigFile::read(file.path());
 
         assert!(matches!(result, Err(ReadConfigFileError::InvalidToml(_))));
+    }
+
+    #[cfg(not(target_os = "wasi"))]
+    #[test]
+    fn an_invalid_toml_error_shows_nothing_of_the_file() {
+        let file = crate::test_files::file_with(crate::test_files::NOT_TOML_WITH_A_SECRET);
+
+        let Err(error) = ConfigFile::read(file.path()) else {
+            panic!("the file is not TOML");
+        };
+
+        assert!(!crate::test_files::shows_the_secret(&error));
     }
 
     #[test]

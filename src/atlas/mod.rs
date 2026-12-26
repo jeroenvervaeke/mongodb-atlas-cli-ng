@@ -46,6 +46,9 @@ pub trait Operation {
     fn method(&self) -> Method;
     /// The path under the base URL of the config, starting with `/`. Only
     /// the path: a `?` or `#` in it is sent as part of the path.
+    ///
+    /// A path with a `.` or `..` segment, a `\`, a tab or a line break is
+    /// refused with [`OperationError::InvalidPath`].
     fn path(&self) -> String;
     /// The parameters of the query string, as they are before encoding. None
     /// by default.

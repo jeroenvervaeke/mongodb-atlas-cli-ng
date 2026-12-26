@@ -57,7 +57,7 @@ A component differs from a native build in these ways:
 - The config directory is `$XDG_CONFIG_HOME/atlascli`, or `$HOME/.config/atlascli` when `XDG_CONFIG_HOME` is not set. The host has to set one of the two variables to an absolute path and give the component access to that directory.
 - The futures of the client only make progress on the async runtime of the component model, for example inside `wasip3::wit_bindgen::block_on`. A tokio runtime does not drive them.
 
-[`tests/wasi.rs`](tests/wasi.rs) contains a complete client. This runs a component with [Wasmtime](https://wasmtime.dev) against the Atlas CLI config file of a Linux host, which has to hold the credentials:
+[`tests/wasi.rs`](tests/wasi.rs) contains a complete client. The command below runs a component with [Wasmtime](https://wasmtime.dev) against the Atlas CLI config file of a Linux host, which has to hold the credentials:
 
 ```bash
 wasmtime run -S p3 -S http \

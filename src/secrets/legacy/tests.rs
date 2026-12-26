@@ -68,19 +68,6 @@ fn profile_name(name: &str) -> ProfileName {
     ProfileName::new(name).unwrap()
 }
 
-#[rstest]
-#[case::absent("", false)]
-#[case::empty_string("access_token = ''", false)]
-#[case::empty_table("[access_token]", false)]
-#[case::string("access_token = 'a'", true)]
-#[case::not_a_string("access_token = 1", true)]
-#[case::table("[access_token]\nx = 1", true)]
-fn a_secret_key_is_set_unless_absent_or_cleared(#[case] profile: &str, #[case] expected: bool) {
-    let profile: Table = toml::from_str(profile).unwrap();
-
-    assert_eq!(is_set(&profile, SecretKey::AccessToken), expected);
-}
-
 #[test]
 fn has_no_secret_without_a_config_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -459,4 +446,16 @@ fn a_config_that_cannot_be_serialized_is_a_serialization_error() {
         SecretStoreError::from(error),
         SecretStoreError::Serialization { .. }
     ));
+}
+
+#[test]
+fn the_error_of_a_config_file_that_is_not_toml_shows_nothing_of_the_file() {
+    let file = file_with(crate::test_files::NOT_TOML_WITH_A_SECRET);
+    let store = LegacySecretStore::new(file.path());
+
+    let error = store
+        .get(&profile_name("default"), SecretKind::ApiKeys)
+        .unwrap_err();
+
+    assert!(!crate::test_files::shows_the_secret(&error));
 }

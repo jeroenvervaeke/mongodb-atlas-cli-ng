@@ -84,19 +84,6 @@ fn string_of(profile: &Table, key: SecretKey) -> Result<Option<String>, SecretSt
     }
 }
 
-/// Whether a profile of the config file holds a value for `key`.
-///
-/// The Go Atlas CLI clears a secret by writing an empty string, or an empty
-/// table when it moved the secret to the keyring.
-pub(crate) fn is_set(profile: &Table, key: SecretKey) -> bool {
-    match profile.get(key.as_str()) {
-        None => false,
-        Some(Value::String(value)) => !value.is_empty(),
-        Some(Value::Table(value)) => !value.is_empty(),
-        Some(_) => true,
-    }
-}
-
 impl From<UpdateTomlFileError<SecretStoreError>> for SecretStoreError {
     fn from(error: UpdateTomlFileError<SecretStoreError>) -> Self {
         match error {
@@ -116,7 +103,7 @@ impl From<ReadTomlFileError> for SecretStoreError {
             ReadTomlFileError::Read(..) => SecretStoreError::KeyStoreUnavailable {
                 reason: error.to_string(),
             },
-            ReadTomlFileError::Parse(..) => SecretStoreError::InvalidKeyStoreFormat {
+            ReadTomlFileError::Parse { .. } => SecretStoreError::InvalidKeyStoreFormat {
                 reason: error.to_string(),
             },
         }

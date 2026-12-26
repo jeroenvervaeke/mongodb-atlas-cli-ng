@@ -219,3 +219,14 @@ fn a_config_that_cannot_be_serialized_is_a_serialization_error() {
         SaveUserAccountSessionError::Serialization { .. }
     ));
 }
+
+#[test]
+fn the_error_of_a_config_file_that_is_not_toml_shows_nothing_of_the_file() {
+    let config_file = file_with(crate::test_files::NOT_TOML_WITH_A_SECRET);
+
+    let error = ConfigFileSessionStore::new(config_file.path())
+        .save(&profile_name("default"), &UserAccountSession::default())
+        .unwrap_err();
+
+    assert!(!crate::test_files::shows_the_secret(&error));
+}

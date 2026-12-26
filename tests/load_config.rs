@@ -318,3 +318,13 @@ fn rejects_an_ops_manager_url_that_is_not_http() {
         Err(config::LoadCLIConfigError::FailedToBuildConfig(_))
     ));
 }
+
+#[test]
+fn the_error_of_a_config_file_that_is_not_toml_shows_nothing_of_the_file() {
+    let file = file_with("[default]\nclient_secret = 'S3CR3T-1'\nprivate_api_key = 'S3CR3T-2\n");
+
+    let error = try_load(file.path(), &ProfileName::default()).unwrap_err();
+
+    assert!(!error.to_string().contains("S3CR3T"));
+    assert!(!format!("{error:?}").contains("S3CR3T"));
+}

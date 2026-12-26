@@ -40,7 +40,7 @@ pub struct AuthServerMetadata {
     pub issuer: Issuer,
     pub authorization_endpoint: HttpsUrl,
     pub token_endpoint: HttpsUrl,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub revocation_endpoint: Option<HttpsUrl>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_challenge_methods_supported: Vec<String>,

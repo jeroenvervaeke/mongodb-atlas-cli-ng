@@ -15,8 +15,13 @@ use crate::profile_name::go_lowercase;
 pub(crate) enum ReadTomlFileError {
     #[error("failed to read {0}: {1}")]
     Read(PathBuf, io::Error),
-    #[error("failed to parse {0}: {1}")]
-    Parse(PathBuf, toml::de::Error),
+    /// The source never holds text of the file: that can be a credential.
+    #[error("failed to parse {path}, line {line}: {source}")]
+    Parse {
+        path: PathBuf,
+        line: usize,
+        source: toml::de::Error,
+    },
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -38,8 +43,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ReadTomlFileError::Read(path.to_path_buf(), e)),
     };
-    let root: Table =
-        toml::from_str(&content).map_err(|e| ReadTomlFileError::Parse(path.to_path_buf(), e))?;
+    let root: Table = toml::from_str(&content).map_err(|e| parse_error(path, &content, e))?;
 
     Ok(Some(
         root.into_iter()
@@ -49,6 +53,23 @@ pub(crate) fn read(path: &Path) -> Result<Option<Table>, ReadTomlFileError> {
             })
             .collect(),
     ))
+}
+
+/// The error of a file that is not TOML, without the text of the file.
+fn parse_error(path: &Path, content: &str, mut source: toml::de::Error) -> ReadTomlFileError {
+    let line = source.span().map_or(1, |span| {
+        let before = content.get(..span.start).unwrap_or(content);
+        before.matches('\n').count() + 1
+    });
+    // The error shows the line it is about, and its `Debug` the whole file:
+    // both can hold credentials.
+    source.set_input(None);
+
+    ReadTomlFileError::Parse {
+        path: path.to_path_buf(),
+        line,
+        source,
+    }
 }
 
 /// The table with its keys in lowercase. Of two keys that only differ in
@@ -141,14 +162,20 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// The target of a symlink to a file that does not exist yet, else `path`
-/// itself.
+/// The file at the end of the symlinks that start at `path`, which does not
+/// exist yet. `path` itself when it is not a symlink.
+///
+/// It ends: a chain of links that loops makes `canonicalize` fail with
+/// another error than `NotFound`, so `resolve` never gets here with one.
 fn dangling_target(path: &Path) -> PathBuf {
-    match (fs::read_link(path), path.parent()) {
-        (Ok(target), Some(directory)) => directory.join(target),
-        (Ok(target), None) => target,
-        (Err(_), _) => path.to_path_buf(),
+    let mut target = path.to_path_buf();
+    while let Ok(next) = fs::read_link(&target) {
+        target = match target.parent() {
+            Some(directory) => directory.join(next),
+            None => next,
+        };
     }
+    target
 }
 
 /// Writes `content` to `temp_path` and moves that over `target`.
@@ -389,7 +416,17 @@ mod tests {
         let path = dir.path().join("config.toml");
         fs::write(&path, "not toml").unwrap();
 
-        assert!(matches!(read(&path), Err(ReadTomlFileError::Parse(..))));
+        assert!(matches!(read(&path), Err(ReadTomlFileError::Parse { .. })));
+    }
+
+    #[test]
+    fn a_parse_error_names_the_line_and_shows_nothing_of_the_file() {
+        let file = crate::test_files::file_with(crate::test_files::NOT_TOML_WITH_A_SECRET);
+
+        let error = read(file.path()).unwrap_err();
+
+        assert!(error.to_string().contains("line 3"), "{error}");
+        assert!(!crate::test_files::shows_the_secret(&error));
     }
 
     #[test]
@@ -448,6 +485,24 @@ mod tests {
 
         assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "version = 4\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_write_through_a_chain_of_dangling_symlinks_creates_the_last_target() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("config.toml");
+        let second_link = dir.path().join("a.toml");
+        std::os::unix::fs::symlink("a.toml", &link).unwrap();
+        std::os::unix::fs::symlink("real.toml", &second_link).unwrap();
+
+        update(&link, |_| Ok::<_, Infallible>(Some(table("version = 4")))).unwrap();
+
+        assert!(fs::symlink_metadata(&second_link).unwrap().is_symlink());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("real.toml")).unwrap(),
+            "version = 4\n"
+        );
     }
 
     #[test]

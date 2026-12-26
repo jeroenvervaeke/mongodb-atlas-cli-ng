@@ -16,7 +16,7 @@ pub enum Secret {
     UserAccount(UserAccount),
 }
 
-/// Which [`Secret`] a profile authenticates with.
+/// The kinds of [`Secret`] a store keeps for a profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretKind {
     ApiKeys,

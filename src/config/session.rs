@@ -141,7 +141,7 @@ impl From<UpdateTomlFileError<SaveUserAccountSessionError>> for SaveUserAccountS
             | UpdateTomlFileError::Write(WriteTomlFileError::Write(..)) => {
                 SaveUserAccountSessionError::Unavailable { reason }
             }
-            UpdateTomlFileError::Read(ReadTomlFileError::Parse(..)) => {
+            UpdateTomlFileError::Read(ReadTomlFileError::Parse { .. }) => {
                 SaveUserAccountSessionError::InvalidFormat { reason }
             }
             UpdateTomlFileError::Write(WriteTomlFileError::Serialize(..)) => {

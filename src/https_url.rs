@@ -33,14 +33,17 @@ impl HttpsUrl {
         let raw = url.into();
         // The spelling that was passed in has to be the URL that was parsed,
         // and `Url::parse` rewrites these: it drops spaces and control
-        // characters, reads a backslash as a slash and adds the slashes that
-        // are missing after the scheme.
+        // characters, reads a backslash as a slash, adds the slashes that are
+        // missing after the scheme and drops extra ones.
         let is_rewritten = raw
             .bytes()
             .any(|b| b == b' ' || b == b'\\' || b.is_ascii_control())
             || !raw
                 .get(..SCHEME.len())
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME));
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+            || raw
+                .get(SCHEME.len()..)
+                .is_some_and(|rest| rest.starts_with('/'));
         if is_rewritten {
             return Err(InvalidHttpsUrl(shown(raw)));
         }
@@ -204,8 +207,17 @@ mod tests {
     #[case("https:\\\\example.com")]
     #[case("https://example.com\\a")]
     #[case("https:example.com")]
+    #[case("https:///example.com")]
     fn rejects_everything_else(#[case] url: &str) {
         assert!(HttpsUrl::new(url).is_err());
+    }
+
+    #[test]
+    fn an_issuer_with_another_spelling_is_another_issuer() {
+        assert_ne!(
+            Issuer::new("https://example.com").unwrap(),
+            Issuer::new("https://example.com/").unwrap()
+        );
     }
 
     #[test]

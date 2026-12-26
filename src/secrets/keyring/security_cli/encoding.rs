@@ -1,35 +1,36 @@
 //! How zalando/go-keyring encodes a value in the macOS keychain.
 
-use std::string::FromUtf8Error;
-
-use base64::{DecodeError, Engine, prelude::*};
-use hex::FromHexError;
+use base64::{Engine, prelude::*};
 use thiserror::Error;
 
 const HEX_ENCODING_PREFIX: &str = "go-keyring-encoded:";
 const BASE64_ENCODING_PREFIX: &str = "go-keyring-base64:";
 
+/// Why a keychain item cannot be decoded. The errors of the decoders are
+/// left out: they quote characters or bytes of the secret.
 #[derive(Debug, Error)]
 pub(super) enum DecodePasswordError {
-    #[error("Invalid hex value: {0}")]
-    Hex(#[from] FromHexError),
-    #[error("Invalid utf8 value: {0}")]
-    Utf8(#[from] FromUtf8Error),
-    #[error("Invalid base64 value: {0}")]
-    Base64(#[from] DecodeError),
+    #[error("the value behind the go-keyring hex prefix is not hex")]
+    Hex,
+    #[error("the decoded value is not valid UTF-8")]
+    Utf8,
+    #[error("the value behind the go-keyring base64 prefix is not base64")]
+    Base64,
 }
 
 /// The plain value of a keychain item. go-keyring wrote it as base64 or hex
 /// behind a prefix; an item without prefix holds the plain value.
 pub(super) fn decode_password(password: String) -> Result<String, DecodePasswordError> {
     if let Some(hex_encoded_value) = password.strip_prefix(HEX_ENCODING_PREFIX) {
-        let hex = hex::decode(hex_encoded_value)?;
-        return Ok(String::from_utf8(hex)?);
+        let hex = hex::decode(hex_encoded_value).map_err(|_| DecodePasswordError::Hex)?;
+        return String::from_utf8(hex).map_err(|_| DecodePasswordError::Utf8);
     }
 
     if let Some(base64_encoded_value) = password.strip_prefix(BASE64_ENCODING_PREFIX) {
-        let base64 = BASE64_STANDARD.decode(base64_encoded_value)?;
-        return Ok(String::from_utf8(base64)?);
+        let base64 = BASE64_STANDARD
+            .decode(base64_encoded_value)
+            .map_err(|_| DecodePasswordError::Base64)?;
+        return String::from_utf8(base64).map_err(|_| DecodePasswordError::Utf8);
     }
 
     Ok(password)
@@ -66,9 +67,9 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case::base64("go-keyring-base64:!!!", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Base64(_)))]
-    #[case::hex("go-keyring-encoded:zz", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Hex(_)))]
-    #[case::utf8("go-keyring-encoded:ff", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Utf8(_)))]
+    #[case::base64("go-keyring-base64:!!!", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Base64))]
+    #[case::hex("go-keyring-encoded:zz", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Hex))]
+    #[case::utf8("go-keyring-encoded:ff", |e: &DecodePasswordError| matches!(e, DecodePasswordError::Utf8))]
     fn rejects_a_value_that_is_not_what_its_prefix_says(
         #[case] encoded: &str,
         #[case] is_expected: fn(&DecodePasswordError) -> bool,

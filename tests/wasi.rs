@@ -156,6 +156,19 @@ fn unreachable_server_is_a_service_error() {
     });
 }
 
+#[test]
+fn with_profile_builds_the_client_from_the_default_config_file() {
+    block_on(async {
+        let atlas = AtlasStub::bind();
+        fs::create_dir_all(path::config_directory().unwrap()).unwrap();
+        let config = format!("ops_manager_url = '{}'\n{CONFIG}", atlas.base_url());
+        fs::write(path::config_file().unwrap(), config).unwrap();
+        let client = AtlasClient::with_profile(&ProfileName::new(PROFILE).unwrap()).unwrap();
+
+        scenarios::get_returns_the_parsed_response(&client, |answers| atlas.answer(answers)).await;
+    });
+}
+
 /// A client for `profile` of a fresh copy of the config file.
 fn client_for(profile: &str, base_url: &str) -> AtlasClient {
     fs::create_dir_all(path::config_directory().unwrap()).unwrap();

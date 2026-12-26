@@ -13,3 +13,16 @@ pub(crate) fn file_with(content: &str) -> NamedTempFile {
 pub(crate) fn content(file: &NamedTempFile) -> String {
     std::fs::read_to_string(file.path()).expect("should be able to read temp file")
 }
+
+/// A secret in [`NOT_TOML_WITH_A_SECRET`].
+pub(crate) const SECRET: &str = "S3CR3T";
+
+/// A config file with a credential on the line that is not TOML, and one on
+/// a line that is.
+pub(crate) const NOT_TOML_WITH_A_SECRET: &str =
+    "[default]\nclient_secret = 'S3CR3T-1'\nprivate_api_key = 'S3CR3T-2\n";
+
+/// Whether the message or the `Debug` output of `error` shows [`SECRET`].
+pub(crate) fn shows_the_secret(error: &(impl std::fmt::Display + std::fmt::Debug)) -> bool {
+    error.to_string().contains(SECRET) || format!("{error:?}").contains(SECRET)
+}

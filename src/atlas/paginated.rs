@@ -41,7 +41,6 @@ impl PaginationRequest {
 #[serde(rename_all = "camelCase")]
 pub struct PaginatedResponse<T> {
     pub results: Vec<T>,
-    #[serde(default)]
     pub total_count: Option<u64>,
     #[serde(default)]
     pub links: Vec<Link>,

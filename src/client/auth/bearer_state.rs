@@ -198,9 +198,9 @@ impl BearerState {
     }
 
     /// Writes the cached tokens of a `response` that was received at `now`
-    /// to the stores, for the next CLI invocation. Fails for a user account,
-    /// whose refresh token may have been rotated; a service account token
-    /// that cannot be stored is only logged.
+    /// to the stores, for the next CLI invocation. A store that cannot be
+    /// written is an error for a user account, whose refresh token may have
+    /// been rotated; for a service account it is only logged.
     pub(super) fn persist(
         &mut self,
         response: &OAuthTokenResponse,

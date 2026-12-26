@@ -95,7 +95,54 @@ fn crypto_provider() -> Arc<CryptoProvider> {
 
 #[cfg(test)]
 mod tests {
+    use http_body_util::BodyExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tower::ServiceExt;
+
     use super::*;
+
+    /// A request to a local server that answers every connection with
+    /// `answer` and then goes silent, with the connection open.
+    async fn request_to_a_server_that_goes_silent_after(
+        answer: &'static str,
+    ) -> Request<Full<Bytes>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut connection, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let read = connection.read(&mut request).await.unwrap();
+            assert!(read > 0, "the client sends its request first");
+            connection.write_all(answer.as_bytes()).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        Request::get(format!("http://{address}/"))
+            .body(Full::default())
+            .unwrap()
+    }
+
+    // The clock is paused: the timeout passes without waiting for it.
+    #[tokio::test(start_paused = true)]
+    async fn a_server_that_never_answers_is_a_transport_error() {
+        let request = request_to_a_server_that_goes_silent_after("").await;
+
+        let result = http_client().unwrap().oneshot(request).await;
+
+        assert!(matches!(result, Err(TransportError(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_response_body_that_stalls_is_an_error() {
+        let head_and_a_part = "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nab";
+        let request = request_to_a_server_that_goes_silent_after(head_and_a_part).await;
+        let response = http_client().unwrap().oneshot(request).await.unwrap();
+
+        let body = response.into_body().collect().await;
+
+        assert!(body.is_err());
+    }
 
     #[test]
     fn a_provider_that_can_do_tls_gives_a_connector() {

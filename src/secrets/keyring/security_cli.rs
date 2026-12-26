@@ -284,14 +284,4 @@ mod tests {
     fn test_quote_wraps_unsafe_characters(#[case] input: &str, #[case] expected: &str) {
         assert_eq!(quote(input).unwrap(), expected);
     }
-
-    #[rstest::rstest]
-    #[case::quote("it's")]
-    #[case::backslash("a\\b")]
-    fn test_quote_refuses_a_quote_or_a_backslash(#[case] input: &str) {
-        assert!(matches!(
-            quote(input),
-            Err(SecretStoreError::KeyStoreUnavailable { .. })
-        ));
-    }
 }

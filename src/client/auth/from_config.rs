@@ -1,11 +1,11 @@
 //! Building the layer from a profile of the Atlas CLI config.
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::{AuthenticationLayer, TokenPersistence};
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSessionStore};
 use crate::profile_name::ProfileName;
-use crate::secrets::{Secret, SecretKind, SecretStore, SecretStoreError};
+use crate::secrets::{Secret, SecretKind, SecretStore, SecretStoreError, ServiceAccountToken};
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`]
 /// from an [`AtlasCLIConfig`].
@@ -131,13 +131,8 @@ impl AuthenticationLayer {
                 ))
             }
             (AuthType::ServiceAccount, Secret::ServiceAccount(account)) => {
-                let cached_token = match persistence
-                    .secret_store
-                    .get(profile_name, SecretKind::ServiceAccountToken)?
-                {
-                    Some(Secret::ServiceAccountToken(token)) => Some(token),
-                    _ => None,
-                };
+                let cached_token =
+                    stored_service_account_token(persistence.secret_store.as_ref(), profile_name)?;
                 Ok(Self::service_account(
                     account,
                     cached_token,
@@ -149,6 +144,24 @@ impl AuthenticationLayer {
             // Config says one auth type, but the stored secret is a different type.
             _ => Err(FromConfigError::AuthTypeMismatch),
         }
+    }
+}
+
+/// The token an earlier process stored for the service account of the
+/// profile. A stored token that cannot be read as one is ignored: it is only
+/// a cache, and the token that is requested instead replaces it.
+fn stored_service_account_token(
+    secret_store: &dyn SecretStore,
+    profile_name: &ProfileName,
+) -> Result<Option<ServiceAccountToken>, SecretStoreError> {
+    match secret_store.get(profile_name, SecretKind::ServiceAccountToken) {
+        Ok(Some(Secret::ServiceAccountToken(token))) => Ok(Some(token)),
+        Ok(_) => Ok(None),
+        Err(SecretStoreError::InvalidKeyStoreFormat { reason }) => {
+            warn!(reason = %reason, "ignoring the stored service account token, a new one is requested");
+            Ok(None)
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -165,7 +178,7 @@ mod tests {
     use crate::config::session::MockUserAccountSessionStore;
     use crate::config::{Service, UserAccountSession};
     use crate::https_url::Issuer;
-    use crate::secrets::{ApiKeys, MockSecretStore, ServiceAccount, ServiceAccountToken};
+    use crate::secrets::{ApiKeys, MockSecretStore, ServiceAccount};
     use crate::test_http::{
         CapturedRequest, MockHttpService, ok_response, response, unauthorized_response,
     };
@@ -306,15 +319,17 @@ mod tests {
     fn reads_the_kind_of_secret_of_the_auth_type() {
         let layer = from_config(
             &config_with(AuthType::ServiceAccount),
-            service_account_store(None),
+            service_account_store(Ok(None)),
         );
 
         assert!(layer.is_ok());
     }
 
-    /// A store that holds the service account and `token`, each under its
-    /// own kind, and nothing else.
-    fn service_account_store(token: Option<ServiceAccountToken>) -> MockSecretStore {
+    /// A store that holds the service account, and answers with `token`
+    /// when it is asked for the stored token of that account.
+    fn service_account_store(
+        token: Result<Option<ServiceAccountToken>, SecretStoreError>,
+    ) -> MockSecretStore {
         let mut store = MockSecretStore::new();
         store
             .expect_get()
@@ -325,7 +340,7 @@ mod tests {
             .expect_get()
             .withf(|_, kind| *kind == SecretKind::ServiceAccountToken)
             .times(1)
-            .returning(move |_, _| Ok(token.clone().map(Secret::from)));
+            .return_once(move |_, _| token.map(|token| token.map(Secret::from)));
         store
     }
 
@@ -338,7 +353,7 @@ mod tests {
         };
         let layer = from_config(
             &config_with(AuthType::ServiceAccount),
-            service_account_store(Some(token)),
+            service_account_store(Ok(Some(token))),
         )
         .unwrap();
         let mock_svc = MockHttpService::new(vec![ok_response()]);
@@ -348,6 +363,35 @@ mod tests {
         let requests = mock_svc.take_captured_requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(authorization(&requests[0]), "Bearer stored-token");
+    }
+
+    #[tokio::test]
+    async fn a_stored_token_that_cannot_be_read_as_one_is_ignored_and_a_new_one_is_requested() {
+        let unreadable = SecretStoreError::InvalidKeyStoreFormat {
+            reason: "invalid service_account_token_expires_at".to_string(),
+        };
+        let layer = from_config(
+            &config_with(AuthType::ServiceAccount),
+            service_account_store(Err(unreadable)),
+        )
+        .unwrap();
+        let mock_svc = MockHttpService::new(vec![unauthorized_response()]);
+
+        // The 401 of the token endpoint ends the call: only the request counts.
+        let _outcome = call_api(&layer, &mock_svc).await;
+
+        let requests = mock_svc.take_captured_requests();
+        assert_eq!(requests[0].uri, "https://cloud.mongodb.com/api/oauth/token");
+    }
+
+    #[test]
+    fn a_store_that_cannot_give_the_stored_token_is_an_error() {
+        let result = from_config(
+            &config_with(AuthType::ServiceAccount),
+            service_account_store(Err(SecretStoreError::unavailable("locked"))),
+        );
+
+        assert!(matches!(result, Err(FromConfigError::SecretStoreError(_))));
     }
 
     #[tokio::test]
