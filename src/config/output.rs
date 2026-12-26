@@ -61,6 +61,7 @@ mod tests {
     #[case("json", OutputFormat::Json)]
     #[case("plaintext", OutputFormat::Plaintext)]
     #[case("json-path=$.name", OutputFormat::JsonPath("$.name".to_string()))]
+    #[case("json-path=$[?(@.id=='a')]", OutputFormat::JsonPath("$[?(@.id=='a')]".to_string()))]
     #[case("go-template={{.id}}", OutputFormat::GoTemplate("{{.id}}".to_string()))]
     #[case(
         "go-template-file=/tmp/a.tmpl",

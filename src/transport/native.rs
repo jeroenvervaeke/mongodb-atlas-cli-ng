@@ -8,17 +8,22 @@ use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::Request;
+use http::header::PROXY_AUTHORIZATION;
 use http_body_util::Full;
-use hyper_rustls::HttpsConnector;
+use hyper_rustls::{ConfigBuilderExt, HttpsConnector};
 use hyper_util::client::legacy::{Client, connect::HttpConnector};
 use hyper_util::rt::TokioExecutor;
+use rustls::ClientConfig;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tower::timeout::Timeout;
 use tower::util::MapErr;
 use tower::{BoxError, Service};
 use tower_http::timeout::ResponseBodyTimeout;
 
+use self::proxy::{Proxies, ProxyConnector};
 use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT, TransportError};
+
+mod proxy;
 
 /// Why the default HTTP client could not be built: the crypto provider the
 /// application installed cannot do TLS 1.2 or 1.3.
@@ -27,7 +32,7 @@ use super::{DIAL_TIMEOUT, RESPONSE_TIMEOUT, TransportError};
 pub struct HttpClientError(#[source] BoxError);
 
 type Stack = MapErr<
-    Timeout<ResponseBodyTimeout<Client<HttpsConnector<HttpConnector>, Full<Bytes>>>>,
+    Timeout<ResponseBodyTimeout<Client<HttpsConnector<ProxyConnector>, Full<Bytes>>>>,
     fn(BoxError) -> TransportError,
 >;
 
@@ -38,7 +43,10 @@ type Stack = MapErr<
 /// of the type of `AtlasClient`. Its error is [`TransportError`] for the same
 /// reason: the error of the outermost layer is not public API.
 #[derive(Clone)]
-pub struct HttpClient(Stack);
+pub struct HttpClient {
+    stack: Stack,
+    proxies: Arc<Proxies>,
+}
 
 impl Service<Request<Full<Bytes>>> for HttpClient {
     type Response = <Stack as Service<Request<Full<Bytes>>>>::Response;
@@ -46,44 +54,76 @@ impl Service<Request<Full<Bytes>>> for HttpClient {
     type Future = <Stack as Service<Request<Full<Bytes>>>>::Future;
 
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.0.poll_ready(cx)
+        self.stack.poll_ready(cx)
     }
 
-    fn call(&mut self, request: Request<Full<Bytes>>) -> Self::Future {
-        self.0.call(request)
+    fn call(&mut self, mut request: Request<Full<Bytes>>) -> Self::Future {
+        if let Some(authorization) = self.proxies.authorization(request.uri()) {
+            request
+                .headers_mut()
+                .insert(PROXY_AUTHORIZATION, authorization);
+        }
+        self.stack.call(request)
     }
 }
 
 pub(crate) fn http_client() -> Result<HttpClient, HttpClientError> {
-    let client = Client::builder(TokioExecutor::new()).build(https_connector(crypto_provider())?);
+    http_client_with(Proxies::from_env())
+}
+
+fn http_client_with(proxies: Proxies) -> Result<HttpClient, HttpClientError> {
+    let proxies = Arc::new(proxies);
+    let connector = https_connector(tls_config(crypto_provider())?, Arc::clone(&proxies));
+    let client = Client::builder(TokioExecutor::new()).build(connector);
 
     // `Timeout` limits the wait for the start of the response,
     // `ResponseBodyTimeout` the wait for each next part of its body.
-    Ok(HttpClient(MapErr::new(
+    let stack = MapErr::new(
         Timeout::new(
             ResponseBodyTimeout::new(client, RESPONSE_TIMEOUT),
             RESPONSE_TIMEOUT,
         ),
-        TransportError::from,
-    )))
+        TransportError::from as fn(BoxError) -> TransportError,
+    );
+    Ok(HttpClient { stack, proxies })
 }
 
-/// The connector of the client. The provider is whatever the application
-/// installed, so one that cannot do TLS is an error and not a panic.
 fn https_connector(
-    provider: Arc<CryptoProvider>,
-) -> Result<HttpsConnector<HttpConnector>, HttpClientError> {
-    let mut http_connector = HttpConnector::new();
-    http_connector.set_connect_timeout(Some(DIAL_TIMEOUT));
+    tls: Arc<ClientConfig>,
+    proxies: Arc<Proxies>,
+) -> HttpsConnector<ProxyConnector> {
+    let mut direct = HttpConnector::new();
+    direct.set_connect_timeout(Some(DIAL_TIMEOUT));
     // The HTTPS connector on top decides which schemes are allowed.
-    http_connector.enforce_http(false);
+    direct.enforce_http(false);
 
-    Ok(hyper_rustls::HttpsConnectorBuilder::new()
-        .with_provider_and_webpki_roots(provider)
-        .map_err(|e| HttpClientError(e.into()))?
-        .https_or_http()
-        .enable_http1()
-        .wrap_connector(http_connector))
+    let to_proxy = HttpsConnector::from((direct.clone(), Arc::clone(&tls)));
+    HttpsConnector::from((
+        ProxyConnector {
+            proxies,
+            direct,
+            to_proxy,
+        },
+        tls,
+    ))
+}
+
+/// Trusts what the system trusts, like the Go Atlas CLI: Windows and macOS
+/// check a certificate themselves, elsewhere it is checked against the
+/// certificates of the system. A system without any, such as a minimal
+/// container, gets those of Mozilla.
+///
+/// The provider is whatever the application installed, so one that cannot do
+/// TLS is an error and not a panic.
+fn tls_config(provider: Arc<CryptoProvider>) -> Result<Arc<ClientConfig>, HttpClientError> {
+    let builder = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| HttpClientError(e.into()))?;
+    let builder = match builder.clone().try_with_platform_verifier() {
+        Ok(builder) => builder,
+        Err(_) => builder.with_webpki_roots(),
+    };
+    Ok(Arc::new(builder.with_no_client_auth()))
 }
 
 /// The provider the application installed, or aws-lc-rs when there is none.
@@ -192,12 +232,108 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    const TLS_FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tls");
+
+    /// Runs the test `name` of this module again, in a process that has only
+    /// this environment variable. `false` in that process.
+    fn reran_with(name: &str, variable: &str, value: &str) -> bool {
+        const IS_CHILD: &str = "MONGODB_ATLAS_CLI_TEST_IS_CHILD";
+        if std::env::var_os(IS_CHILD).is_some() {
+            return false;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("transport::native::tests::{name}")])
+            .env_clear()
+            // Windows cannot open a socket without it.
+            .envs(std::env::var("SystemRoot").map(|root| ("SystemRoot", root)))
+            .env(IS_CHILD, "")
+            .env(variable, value)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("1 passed"), "{stdout}");
+        true
+    }
+
+    #[tokio::test]
+    async fn the_client_uses_the_proxy_of_the_environment() {
+        let name = "the_client_uses_the_proxy_of_the_environment";
+        if reran_with(name, "HTTPS_PROXY", "ftp://not-a-proxy") {
+            return;
+        }
+        let request = Request::get("https://atlas.invalid/")
+            .body(Full::default())
+            .unwrap();
+
+        let error = http_client().unwrap().oneshot(request).await.err().unwrap();
+
+        assert!(format!("{error:?}").contains("InvalidProxy"), "{error:?}");
+    }
+
+    /// Answers one request over TLS, with a certificate of the test CA.
+    #[cfg(target_os = "linux")]
+    fn answer_over_tls(listener: std::net::TcpListener) {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use std::io::{Read, Write};
+
+        let certificate = CertificateDer::from_pem_file(format!("{TLS_FIXTURES}/localhost.pem"));
+        let key = PrivateKeyDer::from_pem_file(format!("{TLS_FIXTURES}/localhost.key.pem"));
+        let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.unwrap()], key.unwrap())
+            .unwrap();
+        let (socket, _) = listener.accept().unwrap();
+        let session = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+        let mut connection = rustls::StreamOwned::new(session, socket);
+        // A client that refuses the certificate closes the connection.
+        if connection.read(&mut [0; 1024]).is_ok() {
+            let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n";
+            connection.write_all(answer).unwrap();
+        }
+    }
+
+    /// Such as an Ops Manager with a certificate of the company. Windows and
+    /// macOS do not read `SSL_CERT_FILE`.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_certificate_that_only_the_system_trusts_is_accepted() {
+        let name = "a_certificate_that_only_the_system_trusts_is_accepted";
+        if reran_with(name, "SSL_CERT_FILE", &format!("{TLS_FIXTURES}/ca.pem")) {
+            return;
+        }
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || answer_over_tls(listener));
+        let request = Request::get(format!("https://localhost:{port}/"))
+            .body(Full::default())
+            .unwrap();
+
+        let response = http_client().unwrap().oneshot(request).await;
+
+        assert_eq!(response.unwrap().status(), http::StatusCode::OK);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_system_without_certificates_still_gets_a_client() {
+        let name = "a_system_without_certificates_still_gets_a_client";
+        if reran_with(name, "SSL_CERT_FILE", "missing.pem") {
+            return;
+        }
+
+        assert!(http_client().is_ok());
+    }
+
     #[test]
     fn a_provider_without_cipher_suites_is_an_error() {
         let mut provider = aws_lc_rs::default_provider();
         provider.cipher_suites.clear();
 
-        assert!(https_connector(Arc::new(provider)).is_err());
+        assert!(tls_config(Arc::new(provider)).is_err());
     }
 
     /// Linux drops a connection to a listener whose backlog is full.

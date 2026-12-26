@@ -252,6 +252,14 @@ mod tests {
         &[("MCLIENT", "x"), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
         GLOBAL
     )]
+    #[case::an_empty_mcli_variable_counts(
+        &[("MCLI_ORG_ID", ""), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+        GLOBAL
+    )]
+    #[case::a_lowercase_mcli_variable_does_not_count(
+        &[("mcli_org_id", MCLI), ("MONGODB_ATLAS_ORG_ID", MONGODB_ATLAS)],
+        MONGODB_ATLAS
+    )]
     #[case::an_empty_variable_is_not_set(&[("MONGODB_ATLAS_ORG_ID", "")], GLOBAL)]
     fn the_highest_layer_that_sets_a_property_wins(
         #[case] variables: &[(&str, &str)],

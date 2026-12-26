@@ -489,6 +489,14 @@ async fn a_user_account_refresh_saves_the_session_of_the_new_token() {
     assert_eq!(call_api(&layer, &mock_svc).await.unwrap(), StatusCode::OK);
 }
 
+fn metadata_of_another_issuer() -> CachedAuthServerMetadata {
+    let document = metadata_document("https://other.example.com");
+    CachedAuthServerMetadata {
+        metadata: serde_json::from_value(document).unwrap(),
+        ..fresh_metadata()
+    }
+}
+
 fn stale_metadata() -> CachedAuthServerMetadata {
     CachedAuthServerMetadata {
         cache_expiry: Utc::now() - TimeDelta::seconds(1),
@@ -499,6 +507,7 @@ fn stale_metadata() -> CachedAuthServerMetadata {
 #[rstest]
 #[case::no_metadata(None)]
 #[case::stale_metadata(Some(stale_metadata()))]
+#[case::metadata_of_another_issuer(Some(metadata_of_another_issuer()))]
 #[tokio::test]
 async fn a_user_account_without_fresh_metadata_discovers_its_auth_server_first(
     #[case] cached: Option<CachedAuthServerMetadata>,

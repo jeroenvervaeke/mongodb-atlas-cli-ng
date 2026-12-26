@@ -392,6 +392,22 @@ mod tests {
         assert!(matches!(result, Err(UpdateTomlFileError::Lock(..))));
     }
 
+    /// So that an update through the link and one of the file itself exclude
+    /// each other.
+    #[cfg(unix)]
+    #[test]
+    fn an_update_through_a_symlink_locks_its_target() {
+        let dir = TempDir::new().unwrap();
+        let link = dir.path().join("config.toml");
+        std::os::unix::fs::symlink("real.toml", &link).unwrap();
+        // The lock file cannot be opened where a directory is in the way.
+        fs::create_dir(dir.path().join("real.toml.lock")).unwrap();
+
+        let result = update(&link, |_| Ok::<_, Infallible>(None));
+
+        assert!(matches!(result, Err(UpdateTomlFileError::Lock(..))));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_write_through_a_symlink_replaces_its_target() {

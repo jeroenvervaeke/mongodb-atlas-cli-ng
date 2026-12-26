@@ -17,8 +17,9 @@ pub struct Cluster {
 
 // The macro only sees, and forwards, the derives that are below it.
 #[operation(method = GET, version = "2024-08-05")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 #[url("/api/atlas/v2/groups/{group_id}/clusters")]
+#[derive(PartialEq, Eq)]
 #[response(paginated, Cluster)]
 struct ListClustersRequest {}
 

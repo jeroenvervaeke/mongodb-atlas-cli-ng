@@ -106,6 +106,10 @@ mod tests {
         "access_token = 'a'\nrefresh_token = 'b'\nclient_id = 'c'\nclient_secret = 'd'",
         Some("user_account_legacy")
     )]
+    #[case::cleared_api_keys_do_not_count(
+        "public_api_key = ''\nprivate_api_key = ''\naccess_token = 'c'\nrefresh_token = 'd'",
+        Some("user_account_legacy")
+    )]
     #[case::no_credentials("org_id = 'a'", None)]
     #[case::only_public_api_key("public_api_key = 'a'", None)]
     #[case::only_private_api_key("private_api_key = 'a'", None)]

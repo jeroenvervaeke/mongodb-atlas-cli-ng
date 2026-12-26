@@ -364,4 +364,114 @@ mod tests {
 
         assert!(is_unavailable(store.delete(&ProfileName::default())));
     }
+
+    #[test]
+    fn a_failing_primary_write_replaces_a_copy_that_cannot_be_read() {
+        let unreadable = SecretStoreError::InvalidKeyStoreFormat {
+            reason: "not a string".to_string(),
+        };
+        let mut store = FallbackSecretStore::new(
+            expect_failing_set(store_with(Ok(None))),
+            expect_set(store_with(Err(unreadable))),
+        );
+
+        let result = store.set(&ProfileName::default(), secret("new"));
+
+        assert!(is_unavailable(result));
+    }
+
+    fn other_profile() -> ProfileName {
+        "other".parse().unwrap()
+    }
+
+    #[test]
+    fn get_asks_both_stores_for_the_given_profile() {
+        let empty_store = || {
+            let mut store = MockSecretStore::new();
+            store
+                .expect_get()
+                .withf(|profile_name, _| *profile_name == other_profile())
+                .times(1)
+                .returning(|_, _| Ok(None));
+            store
+        };
+        let store = FallbackSecretStore::new(empty_store(), empty_store());
+
+        let found = store.get(&other_profile(), SecretKind::ApiKeys);
+
+        assert!(found.unwrap().is_none());
+    }
+
+    #[test]
+    fn set_replaces_the_secret_of_the_given_profile_in_both_stores() {
+        let mut store = FallbackSecretStore::new(
+            store_of_other_profile(None, Ok(())),
+            store_of_other_profile(Some(secret("old")), Ok(())),
+        );
+
+        let result = store.set(&other_profile(), secret("new"));
+
+        result.unwrap();
+    }
+
+    /// A store that has `found` and answers a write with `written`, both only
+    /// for the other profile.
+    fn store_of_other_profile(
+        found: Option<Secret>,
+        written: Result<(), SecretStoreError>,
+    ) -> MockSecretStore {
+        let mut store = MockSecretStore::new();
+        store
+            .expect_get()
+            .withf(|profile_name, _| *profile_name == other_profile())
+            .returning(move |_, _| Ok(found.clone()));
+        store
+            .expect_set()
+            .withf(|profile_name, _| *profile_name == other_profile())
+            .times(1)
+            .return_once(move |_, _| written);
+        store
+    }
+
+    #[test]
+    fn set_without_a_copy_writes_the_given_profile_to_the_primary() {
+        let mut fallback = MockSecretStore::new();
+        fallback.expect_get().returning(|_, _| Ok(None));
+        let mut store = FallbackSecretStore::new(store_of_other_profile(None, Ok(())), fallback);
+
+        let result = store.set(&other_profile(), secret("new"));
+
+        result.unwrap();
+    }
+
+    #[test]
+    fn a_failing_primary_write_replaces_the_copy_of_the_given_profile() {
+        let locked = Err(SecretStoreError::unavailable("locked"));
+        let mut store = FallbackSecretStore::new(
+            store_of_other_profile(None, locked),
+            store_of_other_profile(Some(secret("old")), Ok(())),
+        );
+
+        let result = store.set(&other_profile(), secret("new"));
+
+        assert!(is_unavailable(result));
+    }
+
+    #[test]
+    fn delete_removes_the_given_profile_from_both_stores() {
+        let store_to_delete_from = || {
+            let mut store = MockSecretStore::new();
+            store
+                .expect_delete()
+                .withf(|profile_name| *profile_name == other_profile())
+                .times(1)
+                .returning(|_| Ok(()));
+            store
+        };
+        let mut store = FallbackSecretStore::new(store_to_delete_from(), store_to_delete_from());
+
+        let result = store.delete(&other_profile());
+
+        result.unwrap();
+    }
 }

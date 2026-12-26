@@ -5,6 +5,8 @@ use std::process::Command;
 use mongodb_atlas_cli::atlas::client::AtlasClient;
 use mongodb_atlas_cli::config::{self, EnvironmentVariables};
 use mongodb_atlas_cli::profile_name::ProfileName;
+#[cfg(unix)]
+use mongodb_atlas_cli::secrets::{SecretKind, get_secret_store};
 use pretty_assertions::assert_eq;
 use rstest::rstest;
 
@@ -278,21 +280,6 @@ fn a_secret_the_go_cli_moved_to_the_keyring_is_not_a_config_value() {
     assert_eq!(Some(config::AuthType::ServiceAccount), actual.auth_type);
 }
 
-#[test]
-fn a_global_property_wins_over_the_one_of_a_profile() {
-    let file = file_with(
-        "org_id = '689eeba6559f4608e426b000'\n[default]\norg_id = '689eebca5ebb720663a2d123'\n",
-    );
-
-    let actual =
-        try_load(file.path(), &ProfileName::default()).expect("should be able to load config file");
-
-    assert_eq!(
-        Some("689eeba6559f4608e426b000".parse().unwrap()),
-        actual.org_id
-    );
-}
-
 /// Set in the child process of [`passes_in_a_child_process`]. `MCLI_` wins
 /// over any `MONGODB_ATLAS_` variable the developer has set.
 const VARIABLE: &str = "MCLI_ORG_ID";
@@ -345,6 +332,48 @@ fn environment_variables_are_a_layer_only_when_asked_for() {
         org_id(EnvironmentVariables::Ignore),
         Some("689eeba6559f4608e426b000".parse().unwrap())
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_default_stores_use_the_default_config_file() {
+    if !is_child_process() {
+        let home = tempfile::tempdir().unwrap();
+        return passes_in_a_child_process(
+            "the_default_stores_use_the_default_config_file",
+            |child| {
+                child
+                    .env("HOME", home.path())
+                    .env("XDG_CONFIG_HOME", home.path());
+            },
+        );
+    }
+    let profile = profile_name("default-stores-test");
+    let path = mongodb_atlas_cli::path::config_file().unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &path,
+        "version = 3\n[default-stores-test]\n\
+         public_api_key = 'public'\nprivate_api_key = 'private'\n",
+    )
+    .unwrap();
+    let session = config::UserAccountSession {
+        auth_server_issuer: Some("https://issuer.example.com".parse().unwrap()),
+        ..Default::default()
+    };
+
+    let secret = get_secret_store()
+        .unwrap()
+        .get(&profile, SecretKind::ApiKeys)
+        .unwrap();
+    config::get_session_store()
+        .unwrap()
+        .save(&profile, &session)
+        .unwrap();
+
+    assert!(secret.is_some());
+    let written = std::fs::read_to_string(path).unwrap();
+    assert!(written.contains("https://issuer.example.com"), "{written}");
 }
 
 #[cfg(unix)]

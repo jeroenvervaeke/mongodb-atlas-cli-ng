@@ -340,4 +340,15 @@ mod tests {
 
         assert!(!global.contains_key("auth_type"));
     }
+
+    #[test]
+    fn a_property_knows_the_table_it_comes_from() {
+        let file = parse("org_id = 'a'\n[prod]\norg_id = 'b'");
+
+        let global = file.global().collect().unwrap();
+        let profile = file.profile(&"prod".parse().unwrap()).unwrap();
+
+        assert_eq!(global["org_id"].origin(), Some("global"));
+        assert_eq!(profile.collect().unwrap()["org_id"].origin(), Some("prod"));
+    }
 }

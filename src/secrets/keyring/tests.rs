@@ -271,3 +271,58 @@ fn set_stops_at_a_value_that_cannot_be_written() {
         Err(SecretStoreError::KeyStoreUnavailable { .. })
     ));
 }
+
+fn other_profile() -> ProfileName {
+    "other".parse().unwrap()
+}
+
+fn is_of_other_profile(service: &KeychainService) -> bool {
+    service.as_str() == "atlascli_other"
+}
+
+#[test]
+fn get_reads_the_items_of_the_given_profile() {
+    let mut backend = MockKeyringBackend::new();
+    backend
+        .expect_get()
+        .withf(|service, _| is_of_other_profile(service))
+        .times(1..)
+        .returning(|_, _| Ok(None));
+
+    let secret = store(backend).get(&other_profile(), SecretKind::ApiKeys);
+
+    assert!(secret.unwrap().is_none());
+}
+
+#[test]
+fn set_writes_the_items_of_the_given_profile() {
+    let mut backend = MockKeyringBackend::new();
+    backend
+        .expect_set()
+        .withf(|service, _, _| is_of_other_profile(service))
+        .times(2)
+        .returning(|_, _, _| Ok(()));
+    // The values that go with the old credentials.
+    backend
+        .expect_delete()
+        .withf(|service, _| is_of_other_profile(service))
+        .returning(|_, _| Ok(()));
+
+    let result = store(backend).set(&other_profile(), test_service_account());
+
+    result.unwrap();
+}
+
+#[test]
+fn delete_removes_the_items_of_the_given_profile() {
+    let mut backend = MockKeyringBackend::new();
+    backend
+        .expect_delete()
+        .withf(|service, _| is_of_other_profile(service))
+        .times(SecretKey::ALL.len())
+        .returning(|_, _| Ok(()));
+
+    let result = store(backend).delete(&other_profile());
+
+    result.unwrap();
+}
