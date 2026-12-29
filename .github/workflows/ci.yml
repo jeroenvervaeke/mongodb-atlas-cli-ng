@@ -36,7 +36,7 @@ jobs:
       run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev
 
     - name: Install cargo-binstall
-      uses: cargo-bins/cargo-binstall@v1.30.0
+      uses: cargo-bins/cargo-binstall@v1.31.0
 
     - name: Install cargo-udeps
       run: cargo binstall --no-confirm cargo-udeps
@@ -132,7 +132,7 @@ jobs:
           ${{ runner.os }}-wasi-cargo-
 
     - name: Install cargo-binstall
-      uses: cargo-bins/cargo-binstall@v1.27.0
+      uses: cargo-bins/cargo-binstall@v1.31.0
 
     # Runs the tests, see .cargo/config.toml. Pinned because the `-S p3` flag and
     # the WASI 0.3 version it offers belong to the release: bump it with `wasip3`.
