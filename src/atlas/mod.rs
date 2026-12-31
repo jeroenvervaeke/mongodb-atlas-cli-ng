@@ -44,8 +44,10 @@ pub trait Operation {
     }
     /// Extra headers to send with the request.
     ///
-    /// Headers the client sets itself, like `Accept`, `Content-Type`,
-    /// `User-Agent` and `Authorization`, replace headers of the same name.
+    /// The client sets `Accept`, `User-Agent` and `Authorization`, and
+    /// `Content-Type` when there is a body. Its values replace the ones
+    /// returned here. Don't return `Host` or `Content-Length`: they belong to
+    /// the transport.
     fn headers(&self) -> HeaderMap {
         HeaderMap::new()
     }

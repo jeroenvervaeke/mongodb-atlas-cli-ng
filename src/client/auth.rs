@@ -1144,7 +1144,8 @@ where
         }
     };
 
-    // Only this layer sets the header, and the probe goes out without it.
+    // The caller may have set its own `Authorization` header. Drop it: the
+    // probe must go out without one.
     req.headers_mut().remove(AUTHORIZATION);
 
     // Save request parts for the retry. We can't clone Request<ReqBody>
@@ -1495,6 +1496,34 @@ mod tests {
             captured[1].headers.get(AUTHORIZATION).unwrap(),
             "Bearer fresh-token"
         );
+    }
+
+    #[tokio::test]
+    async fn bearer_replaces_the_authorization_header_of_the_caller() {
+        let layer = AuthenticationLayer::service_account(
+            Some("cached-token".into()),
+            None,
+            "my-client-id".into(),
+            "my-client-secret".into(),
+            "http://auth.example.com/token".into(),
+            None,
+            None,
+        );
+        let mock_svc = MockHttpService::new(vec![ok_response()]);
+        let mut request = get_request("http://api.example.com/test");
+        request
+            .headers_mut()
+            .insert(AUTHORIZATION, HeaderValue::from_static("Bearer caller"));
+
+        layer
+            .layer(mock_svc.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        let captured = mock_svc.take_captured_requests();
+        let sent: Vec<_> = captured[0].headers.get_all(AUTHORIZATION).iter().collect();
+        assert_eq!(sent, ["Bearer cached-token"]);
     }
 
     // -- Client Credentials Tests --

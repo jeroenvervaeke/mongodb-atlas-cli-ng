@@ -126,28 +126,7 @@ where
         let ready = std::mem::replace(&mut self.inner, clone);
 
         Box::pin(async move {
-            let version = op.version();
-            let accept = format!("{}+{}", version, op.response_type());
-            let content_type = format!("{}+json", version);
-            let body = op.request_body();
-
-            let mut builder = Request::builder()
-                .method(op.method())
-                .uri(uri)
-                .header(http::header::ACCEPT, &accept);
-
-            if !body.is_empty() {
-                builder = builder.header(http::header::CONTENT_TYPE, &content_type);
-            }
-
-            let mut request = builder
-                .body(Full::new(body))
-                .map_err(OperationError::BuildRequest)?;
-
-            // `extend` replaces, so the headers of the client win.
-            let mut headers = op.headers();
-            headers.extend(std::mem::take(request.headers_mut()));
-            *request.headers_mut() = headers;
+            let request = build_request(&op, uri).map_err(OperationError::BuildRequest)?;
 
             let mut inner = ready;
             let response = inner
@@ -178,14 +157,36 @@ where
     }
 }
 
+/// The request for `op`. Headers set here win over the ones of the operation.
+fn build_request(op: &impl Operation, uri: String) -> Result<Request<Full<Bytes>>, http::Error> {
+    let version = op.version();
+    let accept = format!("{}+{}", version, op.response_type());
+    let content_type = format!("{}+json", version);
+    let body = op.request_body();
+
+    let mut builder = Request::builder()
+        .method(op.method())
+        .uri(uri)
+        .header(http::header::ACCEPT, &accept);
+
+    if !body.is_empty() {
+        builder = builder.header(http::header::CONTENT_TYPE, &content_type);
+    }
+
+    let mut request = builder.body(Full::new(body))?;
+
+    // `extend` replaces values of the same name.
+    let mut headers = op.headers();
+    headers.extend(std::mem::take(request.headers_mut()));
+    *request.headers_mut() = headers;
+
+    Ok(request)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::convert::Infallible;
-    use std::sync::{Arc, Mutex};
-
     use http::header::{ACCEPT, CONTENT_TYPE};
     use http::{HeaderMap, HeaderName, HeaderValue, Method};
-    use tower::{ServiceExt, service_fn};
 
     use super::*;
     use crate::atlas::Version;
@@ -241,30 +242,30 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn operation_without_headers_sends_only_the_client_headers() {
-        assert_eq!(sent_headers(WithoutHeaders).await, client_headers());
+    #[test]
+    fn operation_without_headers_sends_only_the_client_headers() {
+        assert_eq!(sent_headers(WithoutHeaders), client_headers());
     }
 
-    #[tokio::test]
-    async fn operation_headers_are_added_to_the_client_headers() {
+    #[test]
+    fn operation_headers_are_added_to_the_client_headers() {
         let extra = (EFFECTIVE_FIELDS, HeaderValue::from_static("true"));
         let mut expected = client_headers();
         expected.extend([extra.clone()]);
 
-        let sent = sent_headers(WithHeaders(HeaderMap::from_iter([extra]))).await;
+        let sent = sent_headers(WithHeaders(HeaderMap::from_iter([extra])));
 
         assert_eq!(sent, expected);
     }
 
-    #[tokio::test]
-    async fn client_headers_win_over_operation_headers() {
+    #[test]
+    fn client_headers_win_over_operation_headers() {
         let mut headers = HeaderMap::new();
         headers.append(ACCEPT, HeaderValue::from_static("text/plain"));
         headers.append(ACCEPT, HeaderValue::from_static("text/html"));
         headers.append(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
 
-        assert_eq!(sent_headers(WithHeaders(headers)).await, client_headers());
+        assert_eq!(sent_headers(WithHeaders(headers)), client_headers());
     }
 
     fn client_headers() -> HeaderMap {
@@ -274,21 +275,8 @@ mod tests {
         ])
     }
 
-    /// The headers of the request the inner service gets for `op`.
-    async fn sent_headers(op: impl Operation<Response = ()> + Send + 'static) -> HeaderMap {
-        let sent = Arc::new(Mutex::new(HeaderMap::new()));
-        let captured = sent.clone();
-        let inner = service_fn(move |request: Request<Full<Bytes>>| {
-            *captured.lock().unwrap() = request.headers().clone();
-            async { Ok::<_, Infallible>(Response::new(Full::new(Bytes::new()))) }
-        });
-
-        OperationLayer::new(AtlasCLIConfig::default())
-            .layer(inner)
-            .oneshot(op)
-            .await
-            .unwrap();
-
-        sent.lock().unwrap().clone()
+    fn sent_headers(op: impl Operation) -> HeaderMap {
+        let request = build_request(&op, op.url()).unwrap();
+        request.headers().clone()
     }
 }
