@@ -55,7 +55,7 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1"
 url = "2.5.8"
 typed-builder = { version = "0.23.2", optional = true }
-chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "serde"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde"] }
 
 # On WASI requests go out through `wasi:http` instead (see src/transport/wasi.rs),
 # and the environment says where the config directory is (see src/path/wasi.rs).

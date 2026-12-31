@@ -9,7 +9,7 @@ use std::{
     str::FromStr,
 };
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, de};
 use toml::{Table, Value};
 use tracing::warn;
@@ -34,7 +34,7 @@ const AUTH_SERVER_METADATA: &str = "auth_server_metadata";
 pub struct UserAccountSession {
     /// When the access token expires.
     #[serde(default, deserialize_with = "absent_if_unreadable")]
-    pub token_expiry: Option<DateTime<Utc>>,
+    pub token_expiry: Option<Timestamp>,
     /// The Authorization Server that issued the tokens.
     #[serde(default, deserialize_with = "absent_if_empty")]
     pub auth_server_issuer: Option<HttpsUrl>,
@@ -120,7 +120,8 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
             TOKEN_EXPIRY,
             session
                 .token_expiry
-                .map(|expiry| expiry.to_rfc3339_opts(SecondsFormat::Secs, true)),
+                // Precision 0 writes whole seconds.
+                .map(|expiry| format!("{expiry:.0}")),
         );
         set_or_remove(
             profile,

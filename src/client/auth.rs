@@ -57,10 +57,10 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use chrono::Utc;
 use http::header::AUTHORIZATION;
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
+use jiff::Timestamp;
 use tokio::sync::RwLock;
 use tower::{Layer, Service};
 use tracing::{debug, info, warn};
@@ -229,7 +229,7 @@ impl AuthMethod {
             } => {
                 let fresh = metadata
                     .as_ref()
-                    .is_some_and(|metadata| metadata.is_fresh_for(issuer, Utc::now()));
+                    .is_some_and(|metadata| metadata.is_fresh_for(issuer, Timestamp::now()));
                 (!fresh).then(|| issuer.clone())
             }
             AuthMethod::UserAccountLegacy { .. }
@@ -349,7 +349,7 @@ impl AuthMethod {
                 // The expiry is how the next CLI invocation, and the Go Atlas
                 // CLI, know whether the access token is still usable.
                 session_store.save(&UserAccountSession {
-                    token_expiry: response.expiry(Utc::now()),
+                    token_expiry: response.expiry(Timestamp::now()),
                     auth_server_issuer: Some(issuer.clone()),
                     auth_server_metadata: metadata.as_deref().cloned(),
                 })?;
@@ -1222,6 +1222,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::convert::Infallible;
     use std::sync::Mutex;
+    use std::time::Duration;
     use tower::ServiceExt as _;
 
     use crate::secrets::{MockSecretStore, Secret};
@@ -1388,7 +1389,7 @@ mod tests {
     async fn bearer_refreshes_expired_token_and_persists() {
         let expired_token = CachedToken {
             access_token: "old-token".into(),
-            expires_at: Some(std::time::Instant::now() - std::time::Duration::from_secs(60)),
+            expires_at: Some(std::time::Instant::now() - Duration::from_secs(60)),
         };
 
         let mut mock_store = MockSecretStore::new();
@@ -1769,7 +1770,7 @@ mod tests {
     fn fresh_metadata() -> CachedAuthServerMetadata {
         CachedAuthServerMetadata {
             metadata: serde_json::from_value(metadata_document()).unwrap(),
-            cache_expiry: Utc::now() + chrono::TimeDelta::days(1),
+            cache_expiry: Timestamp::now() + Duration::from_secs(24 * 60 * 60),
         }
     }
 
@@ -1794,7 +1795,7 @@ mod tests {
     /// The session of a login whose access token expired an hour ago.
     fn expired(session: UserAccountSession) -> UserAccountSession {
         UserAccountSession {
-            token_expiry: Some(Utc::now() - chrono::TimeDelta::hours(1)),
+            token_expiry: Some(Timestamp::now() - Duration::from_secs(60 * 60)),
             ..session
         }
     }
@@ -1893,7 +1894,7 @@ mod tests {
     #[tokio::test]
     async fn user_account_with_unexpired_token_skips_refresh() {
         let session = UserAccountSession {
-            token_expiry: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+            token_expiry: Some(Timestamp::now() + Duration::from_secs(60 * 60)),
             ..Default::default()
         };
         let layer = user_account_layer(
@@ -1916,14 +1917,14 @@ mod tests {
     #[tokio::test]
     async fn user_account_refreshes_at_cached_token_endpoint_and_persists() {
         let metadata = fresh_metadata();
-        let before = Utc::now();
+        let before = Timestamp::now();
         let expected_metadata = metadata.clone();
         let session_store = session_store_expecting(move |session| {
             session.auth_server_issuer == Some(issuer())
                 && session.auth_server_metadata.as_ref() == Some(&expected_metadata)
                 && session
                     .token_expiry
-                    .is_some_and(|expiry| expiry >= before + chrono::TimeDelta::hours(1))
+                    .is_some_and(|expiry| expiry >= before + Duration::from_secs(60 * 60))
         });
 
         let layer = user_account_layer(
@@ -1966,7 +1967,7 @@ mod tests {
     #[tokio::test]
     async fn user_account_discovers_auth_server_without_fresh_metadata() {
         let stale_metadata = CachedAuthServerMetadata {
-            cache_expiry: Utc::now() - chrono::TimeDelta::seconds(1),
+            cache_expiry: Timestamp::now() - Duration::from_secs(1),
             ..fresh_metadata()
         };
 
@@ -1975,7 +1976,7 @@ mod tests {
                 session
                     .auth_server_metadata
                     .as_ref()
-                    .is_some_and(|metadata| metadata.cache_expiry > Utc::now())
+                    .is_some_and(|metadata| metadata.cache_expiry > Timestamp::now())
             });
             let layer = user_account_layer(
                 expired(UserAccountSession {
@@ -2064,7 +2065,7 @@ mod tests {
     async fn from_config_uses_an_unexpired_user_account_token() {
         let config = AtlasCLIConfig {
             user_account_session: UserAccountSession {
-                token_expiry: Some(Utc::now() + chrono::TimeDelta::hours(1)),
+                token_expiry: Some(Timestamp::now() + Duration::from_secs(60 * 60)),
                 ..Default::default()
             },
             ..config_with(AuthType::UserAccount)
