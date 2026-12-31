@@ -1,7 +1,10 @@
-//! Parses `#[operation]`, `#[url]`, and `#[response]` attributes from a struct into an IR.
+//! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[headers]` attributes from a struct into an IR.
 
 use quote::ToTokens;
-use syn::{parse::Parse, parse2, Attribute, Ident, ItemStruct, Lit, Meta, Path, Token};
+use syn::{
+    parse::Parse, parse2, punctuated::Punctuated, Attribute, Ident, ItemStruct, Lit, LitStr, Meta,
+    Path, Token,
+};
 
 /// Intermediate representation after parsing the struct and its attributes.
 #[derive(Debug, Clone)]
@@ -15,6 +18,15 @@ pub struct ParsedInput {
     pub response_type: String,
     /// "json" (default) or "gzip"
     pub response_format: String,
+    pub header_params: Vec<HeaderParam>,
+}
+
+/// An optional boolean header parameter of an operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderParam {
+    /// Lowercase, as `HeaderName::from_static` requires.
+    pub header_name: String,
+    pub field_name: String,
 }
 
 /// Extract URL parameter names from a template string, e.g. "/groups/{group_id}/x" -> ["group_id"].
@@ -94,6 +106,26 @@ fn parse_response_attr(attr: &Attribute) -> Option<(bool, String, String)> {
     Some((is_paginated, response_type, response_format))
 }
 
+/// `#[headers("Name", ...)]`: one parameter per header name.
+fn parse_headers_attr(attr: &Attribute) -> syn::Result<Vec<HeaderParam>> {
+    attr.parse_args_with(Punctuated::<LitStr, Token![,]>::parse_terminated)?
+        .iter()
+        .map(parse_header_param)
+        .collect()
+}
+
+fn parse_header_param(name: &LitStr) -> syn::Result<HeaderParam> {
+    let header_name = name.value().to_ascii_lowercase();
+    let field_name = header_name.replace('-', "_");
+    syn::parse_str::<Ident>(&field_name).map_err(|_| {
+        syn::Error::new_spanned(name, "header name does not convert to a valid field name")
+    })?;
+    Ok(HeaderParam {
+        header_name,
+        field_name,
+    })
+}
+
 struct OperationAttrArgs {
     args: Vec<OperationAttrArg>,
 }
@@ -143,6 +175,7 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
     let mut is_paginated = None;
     let mut response_type = None;
     let mut response_format = None;
+    let mut header_params = Vec::new();
 
     for attr in &item.attrs {
         if let Some(url) = parse_url_attr(attr) {
@@ -152,6 +185,9 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
             is_paginated = Some(pag);
             response_type = Some(ty);
             response_format = Some(fmt);
+        }
+        if attr.path().is_ident("headers") {
+            header_params.extend(parse_headers_attr(attr)?);
         }
     }
 
@@ -175,6 +211,7 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
         is_paginated,
         response_type,
         response_format,
+        header_params,
     })
 }
 
@@ -220,5 +257,32 @@ mod tests {
             extract_url_param_names("/groups/{group_id}/clusters/{cluster_id}"),
             vec!["group_id", "cluster_id"]
         );
+    }
+
+    #[test]
+    fn header_params_are_derived_from_the_header_names() {
+        let attr = syn::parse_quote!(#[headers("Use-Effective-Instance-Fields", "X-Other")]);
+
+        assert_eq!(
+            parse_headers_attr(&attr).unwrap(),
+            [
+                HeaderParam {
+                    header_name: "use-effective-instance-fields".to_string(),
+                    field_name: "use_effective_instance_fields".to_string(),
+                },
+                HeaderParam {
+                    header_name: "x-other".to_string(),
+                    field_name: "x_other".to_string(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn header_names_without_a_valid_field_name_are_rejected() {
+        for name in ["", "X Other", "1-Header", "Type"] {
+            let attr = syn::parse_quote!(#[headers(#name)]);
+            assert!(parse_headers_attr(&attr).is_err(), "name = {name:?}");
+        }
     }
 }

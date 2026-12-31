@@ -15,6 +15,10 @@ use syn::parse_macro_input;
 /// - `#[response(Type)]` or `#[response(paginated, Type)]` — JSON response; `paginated` = list endpoint
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 ///
+/// Optional companion attributes:
+/// - `#[headers("Name", ...)]` — optional boolean header parameters. `Use-Effective-Fields` becomes
+///   the field `use_effective_fields: Option<bool>` of `header_parameters`; `None` is not sent.
+///
 /// Example:
 ///
 /// ```ignore

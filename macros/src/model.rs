@@ -1,7 +1,7 @@
 //! Transforms parsed IR into a `GeneratedCode` model (plain structs, no proc-macro deps).
 //! This layer is fully unit-testable.
 
-use crate::parse::ParsedInput;
+use crate::parse::{HeaderParam, ParsedInput};
 
 #[cfg(test)]
 use crate::parse::extract_url_param_names;
@@ -49,6 +49,7 @@ pub struct GeneratedOperationImpl {
     pub response_type: String,
     pub response_format: ResponseFormat,
     pub version: VersionKind,
+    pub header_params: Vec<HeaderParam>,
 }
 
 /// Full generated output model.
@@ -57,6 +58,7 @@ pub struct GeneratedCode {
     pub original_struct_name: String,
     pub has_body: bool,
     pub url_params_struct: Option<GeneratedStruct>,
+    pub header_params_struct: Option<GeneratedStruct>,
     pub operation_struct: GeneratedStruct,
     pub operation_impl: GeneratedOperationImpl,
 }
@@ -136,6 +138,21 @@ impl GeneratedCode {
             })
         };
 
+        let header_params_name = format!("{}OperationHeaderParams", base);
+        let header_params_struct = (!ir.header_params.is_empty()).then(|| GeneratedStruct {
+            name: header_params_name.clone(),
+            fields: ir
+                .header_params
+                .iter()
+                .map(|p| GeneratedField {
+                    name: p.field_name.clone(),
+                    ty: "Option<bool>".to_string(),
+                    is_public: true,
+                    builder_default: true,
+                })
+                .collect(),
+        });
+
         let mut operation_fields = Vec::new();
         if url_params_struct.is_some() {
             operation_fields.push(GeneratedField {
@@ -143,6 +160,14 @@ impl GeneratedCode {
                 ty: url_params_name,
                 is_public: true,
                 builder_default: false,
+            });
+        }
+        if header_params_struct.is_some() {
+            operation_fields.push(GeneratedField {
+                name: "header_parameters".to_string(),
+                ty: header_params_name,
+                is_public: true,
+                builder_default: true,
             });
         }
         if ir.is_paginated {
@@ -175,6 +200,7 @@ impl GeneratedCode {
             original_struct_name: ir.struct_name.clone(),
             has_body,
             url_params_struct,
+            header_params_struct,
             operation_struct: GeneratedStruct {
                 name: operation_name.clone(),
                 fields: operation_fields,
@@ -188,6 +214,7 @@ impl GeneratedCode {
                 response_type: ir.response_type,
                 response_format,
                 version,
+                header_params: ir.header_params,
             },
         }
     }
@@ -214,6 +241,7 @@ mod tests {
             is_paginated,
             response_type: response_type.to_string(),
             response_format: "json".to_string(),
+            header_params: Vec::new(),
         }
     }
 

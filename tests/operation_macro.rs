@@ -1,6 +1,6 @@
 //! Integration tests for the `#[operation]` macro: generated code compiles and behaves correctly.
 
-use http::Method;
+use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use serde::Deserialize;
 
 use mongodb_atlas_cli::atlas::{Operation, operation};
@@ -51,4 +51,44 @@ fn generated_operation_version() {
     let v = op.version();
     let s = v.to_string();
     assert!(s.contains("2024-08-05"), "version = {}", s);
+}
+
+#[derive(Debug)]
+#[operation(method = GET, version = "2024-08-05")]
+#[url("/api/atlas/v2/clusters")]
+#[response(paginated, ClusterSummary)]
+#[headers(
+    "Use-Effective-Instance-Fields",
+    "Use-Effective-Fields-Replication-Specs"
+)]
+struct ListClusterRequest {}
+
+#[test]
+fn generated_operation_returns_the_header_parameters_that_are_set() {
+    let op = ListClusterOperation::builder()
+        .header_parameters(
+            ListClusterOperationHeaderParams::builder()
+                .use_effective_instance_fields(true)
+                .use_effective_fields_replication_specs(false)
+                .build(),
+        )
+        .build();
+
+    let expected = HeaderMap::from_iter([
+        (
+            HeaderName::from_static("use-effective-instance-fields"),
+            HeaderValue::from_static("true"),
+        ),
+        (
+            HeaderName::from_static("use-effective-fields-replication-specs"),
+            HeaderValue::from_static("false"),
+        ),
+    ]);
+    assert_eq!(op.headers(), expected);
+}
+
+#[test]
+fn generated_operation_has_no_headers_when_none_are_set() {
+    let op = ListClusterOperation::builder().build();
+    assert_eq!(op.headers(), HeaderMap::new());
 }
