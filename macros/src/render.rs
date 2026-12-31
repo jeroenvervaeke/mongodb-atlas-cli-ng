@@ -5,9 +5,10 @@ use quote::{quote, ToTokens};
 use syn::parse_str;
 
 use crate::model::{
-    GeneratedCode, GeneratedOperationImpl, GeneratedStruct, ResponseFormat, VersionKind,
+    GeneratedCode, GeneratedHeaderParams, GeneratedOperationImpl, GeneratedStruct, ResponseFormat,
+    VersionKind,
 };
-use crate::parse::HeaderParam;
+use crate::parse::header_attr;
 
 fn strip_consumed_attrs(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
     attrs
@@ -15,11 +16,20 @@ fn strip_consumed_attrs(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
         .filter(|a| {
             !(a.path().is_ident("operation")
                 || a.path().is_ident("url")
-                || a.path().is_ident("response")
-                || a.path().is_ident("headers"))
+                || a.path().is_ident("response"))
         })
         .cloned()
         .collect()
+}
+
+/// Header parameters move to their own struct, so the request struct loses them.
+fn strip_header_fields(fields: &mut syn::Fields) {
+    if let syn::Fields::Named(fields) = fields {
+        fields.named = std::mem::take(&mut fields.named)
+            .into_iter()
+            .filter(|field| header_attr(field).is_none())
+            .collect();
+    }
 }
 
 fn path_from_type_string(s: &str) -> syn::Type {
@@ -101,12 +111,12 @@ fn emit_url_params_struct(s: &GeneratedStruct) -> TokenStream {
 }
 
 /// Every field is optional, so the builder takes the bare value and defaults to `None`.
-fn emit_header_params_struct(s: &GeneratedStruct) -> TokenStream {
+fn emit_header_params_struct(s: &GeneratedHeaderParams) -> TokenStream {
     let name = syn::Ident::new(&s.name, proc_macro2::Span::call_site());
-    let fields = s.fields.iter().map(|f| {
-        let fname = syn::Ident::new(&f.name, proc_macro2::Span::call_site());
-        let fty = path_from_type_string(&f.ty);
-        quote! { #[builder(default, setter(strip_option))] pub #fname: #fty }
+    let fields = s.params.iter().map(|p| {
+        let attrs = &p.attrs;
+        let field = &p.field;
+        quote! { #(#attrs)* #[builder(default, setter(strip_option))] pub #field: Option<bool> }
     });
     quote! {
         #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -117,13 +127,10 @@ fn emit_header_params_struct(s: &GeneratedStruct) -> TokenStream {
     }
 }
 
-/// The `headers` method, or nothing for an operation without header parameters.
-fn emit_headers_impl(params: &[HeaderParam]) -> TokenStream {
-    if params.is_empty() {
-        return quote! {};
-    }
-    let inserts = params.iter().map(|p| {
-        let field = syn::Ident::new(&p.field_name, proc_macro2::Span::call_site());
+/// The `headers` method of an operation with header parameters.
+fn emit_headers_impl(s: &GeneratedHeaderParams) -> TokenStream {
+    let inserts = s.params.iter().map(|p| {
+        let field = &p.field;
         let header_name = &p.header_name;
         // `from_static` in a const rejects an invalid header name at compile time.
         quote! {
@@ -143,7 +150,11 @@ fn emit_headers_impl(params: &[HeaderParam]) -> TokenStream {
     }
 }
 
-fn emit_operation_impl(impl_: &GeneratedOperationImpl, has_body: bool) -> TokenStream {
+fn emit_operation_impl(
+    impl_: &GeneratedOperationImpl,
+    has_body: bool,
+    header_params: Option<&GeneratedHeaderParams>,
+) -> TokenStream {
     let struct_name = syn::Ident::new(&impl_.struct_name, proc_macro2::Span::call_site());
     let method = syn::Ident::new(&impl_.method, proc_macro2::Span::call_site());
     let response_type = path_from_type_string(&impl_.response_type);
@@ -201,7 +212,7 @@ fn emit_operation_impl(impl_: &GeneratedOperationImpl, has_body: bool) -> TokenS
         quote! {}
     };
 
-    let headers_impl = emit_headers_impl(&impl_.header_params);
+    let headers_impl = header_params.map(emit_headers_impl);
 
     let response_type_impl = match impl_.response_format {
         ResponseFormat::Json => quote! {},
@@ -287,10 +298,15 @@ pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
         .as_ref()
         .map(emit_header_params_struct);
     let operation_struct = emit_operation_struct(&code.operation_struct, derive_attrs);
-    let operation_impl = emit_operation_impl(&code.operation_impl, code.has_body);
+    let operation_impl = emit_operation_impl(
+        &code.operation_impl,
+        code.has_body,
+        code.header_params_struct.as_ref(),
+    );
 
     let mut item = original.clone();
     item.attrs = strip_consumed_attrs(&original.attrs);
+    strip_header_fields(&mut item.fields);
 
     if code.has_body {
         // Body structs are serialized and sent as JSON; inject Serialize automatically
@@ -478,8 +494,13 @@ mod tests {
             #[derive(Debug)]
             #[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
             #[response(ClusterDescription20240805)]
-            #[headers("Use-Effective-Instance-Fields", "Use-Effective-Fields-Replication-Specs")]
-            struct GetGroupClusterRequest {}
+            struct GetGroupClusterRequest {
+                /// Return the values the client specified.
+                #[header("Use-Effective-Instance-Fields")]
+                use_effective_instance_fields: Option<bool>,
+                #[header("Use-Effective-Fields-Replication-Specs")]
+                use_effective_fields_replication_specs: Option<bool>,
+            }
         };
         let args = quote! { method = GET, version = "2024-08-05" };
         let ir = crate::parse::parse(args, original.clone()).unwrap();

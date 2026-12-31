@@ -1,9 +1,8 @@
-//! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[headers]` attributes from a struct into an IR.
+//! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[header]` attributes from a struct into an IR.
 
 use quote::ToTokens;
 use syn::{
-    parse::Parse, parse2, punctuated::Punctuated, Attribute, Ident, ItemStruct, Lit, LitStr, Meta,
-    Path, Token,
+    parse::Parse, parse2, Attribute, Field, Ident, ItemStruct, Lit, LitStr, Meta, Path, Token, Type,
 };
 
 /// Intermediate representation after parsing the struct and its attributes.
@@ -26,7 +25,9 @@ pub struct ParsedInput {
 pub struct HeaderParam {
     /// Lowercase, as `HeaderName::from_static` requires.
     pub header_name: String,
-    pub field_name: String,
+    pub field: Ident,
+    /// The other attributes of the field, like its docs.
+    pub attrs: Vec<Attribute>,
 }
 
 /// Extract URL parameter names from a template string, e.g. "/groups/{group_id}/x" -> ["group_id"].
@@ -106,23 +107,33 @@ fn parse_response_attr(attr: &Attribute) -> Option<(bool, String, String)> {
     Some((is_paginated, response_type, response_format))
 }
 
-/// `#[headers("Name", ...)]`: one parameter per header name.
-fn parse_headers_attr(attr: &Attribute) -> syn::Result<Vec<HeaderParam>> {
-    attr.parse_args_with(Punctuated::<LitStr, Token![,]>::parse_terminated)?
-        .iter()
-        .map(parse_header_param)
-        .collect()
+/// The `#[header("Name")]` attribute of a field, if it is a header parameter.
+pub fn header_attr(field: &Field) -> Option<&Attribute> {
+    field.attrs.iter().find(|a| a.path().is_ident("header"))
 }
 
-fn parse_header_param(name: &LitStr) -> syn::Result<HeaderParam> {
-    let header_name = name.value().to_ascii_lowercase();
-    let field_name = header_name.replace('-', "_");
-    syn::parse_str::<Ident>(&field_name).map_err(|_| {
-        syn::Error::new_spanned(name, "header name does not convert to a valid field name")
-    })?;
+fn parse_header_param(field: &Field, header_attr: &Attribute) -> syn::Result<HeaderParam> {
+    let header_name = header_attr.parse_args::<LitStr>()?.value();
+    let ident = field
+        .ident
+        .clone()
+        .ok_or_else(|| syn::Error::new_spanned(field, "a #[header] field needs a name"))?;
+    let optional_bool: Type = syn::parse_quote!(Option<bool>);
+    if field.ty != optional_bool {
+        return Err(syn::Error::new_spanned(
+            &field.ty,
+            "a #[header] field has to be an `Option<bool>`",
+        ));
+    }
     Ok(HeaderParam {
-        header_name,
-        field_name,
+        header_name: header_name.to_ascii_lowercase(),
+        field: ident,
+        attrs: field
+            .attrs
+            .iter()
+            .filter(|a| *a != header_attr)
+            .cloned()
+            .collect(),
     })
 }
 
@@ -175,7 +186,6 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
     let mut is_paginated = None;
     let mut response_type = None;
     let mut response_format = None;
-    let mut header_params = Vec::new();
 
     for attr in &item.attrs {
         if let Some(url) = parse_url_attr(attr) {
@@ -185,9 +195,6 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
             is_paginated = Some(pag);
             response_type = Some(ty);
             response_format = Some(fmt);
-        }
-        if attr.path().is_ident("headers") {
-            header_params.extend(parse_headers_attr(attr)?);
         }
     }
 
@@ -201,6 +208,11 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
     let response_format = response_format.unwrap_or_else(|| "json".to_string());
 
     let url_param_names = extract_url_param_names(&url_template);
+    let header_params = item
+        .fields
+        .iter()
+        .filter_map(|field| Some(parse_header_param(field, header_attr(field)?)))
+        .collect::<syn::Result<_>>()?;
 
     Ok(ParsedInput {
         struct_name,
@@ -259,30 +271,55 @@ mod tests {
         );
     }
 
+    fn parse_item(item: ItemStruct) -> syn::Result<ParsedInput> {
+        parse(quote::quote! { method = GET, version = "2024-08-05" }, item)
+    }
+
     #[test]
-    fn header_params_are_derived_from_the_header_names() {
-        let attr = syn::parse_quote!(#[headers("Use-Effective-Instance-Fields", "X-Other")]);
+    fn only_fields_with_a_header_attribute_are_header_params() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                name: String,
+                /// Docs.
+                #[header("Use-Effective-Fields")]
+                effective: Option<bool>,
+            }
+        });
 
         assert_eq!(
-            parse_headers_attr(&attr).unwrap(),
-            [
-                HeaderParam {
-                    header_name: "use-effective-instance-fields".to_string(),
-                    field_name: "use_effective_instance_fields".to_string(),
-                },
-                HeaderParam {
-                    header_name: "x-other".to_string(),
-                    field_name: "x_other".to_string(),
-                },
-            ]
+            parsed.unwrap().header_params,
+            [HeaderParam {
+                header_name: "use-effective-fields".to_string(),
+                field: syn::parse_quote!(effective),
+                attrs: vec![syn::parse_quote!(#[doc = r" Docs."])],
+            }]
         );
     }
 
     #[test]
-    fn header_names_without_a_valid_field_name_are_rejected() {
-        for name in ["", "X Other", "1-Header", "Type"] {
-            let attr = syn::parse_quote!(#[headers(#name)]);
-            assert!(parse_headers_attr(&attr).is_err(), "name = {name:?}");
-        }
+    fn header_field_that_is_not_an_optional_bool_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                #[header("X-Name")]
+                name: String,
+            }
+        });
+
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_field_without_a_name_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R(#[header("X-Name")] Option<bool>);
+        });
+
+        assert!(parsed.is_err());
     }
 }

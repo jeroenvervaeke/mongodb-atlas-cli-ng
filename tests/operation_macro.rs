@@ -53,15 +53,16 @@ fn generated_operation_version() {
     assert!(s.contains("2024-08-05"), "version = {}", s);
 }
 
-#[derive(Debug)]
 #[operation(method = GET, version = "2024-08-05")]
 #[url("/api/atlas/v2/clusters")]
 #[response(paginated, ClusterSummary)]
-#[headers(
-    "Use-Effective-Instance-Fields",
-    "Use-Effective-Fields-Replication-Specs"
-)]
-struct ListClusterRequest {}
+#[derive(Debug)]
+struct ListClusterRequest {
+    #[header("Use-Effective-Instance-Fields")]
+    use_effective_instance_fields: Option<bool>,
+    #[header("Use-Effective-Fields-Replication-Specs")]
+    use_effective_fields_replication_specs: Option<bool>,
+}
 
 #[test]
 fn generated_operation_returns_the_header_parameters_that_are_set() {
@@ -91,4 +92,31 @@ fn generated_operation_returns_the_header_parameters_that_are_set() {
 fn generated_operation_has_no_headers_when_none_are_set() {
     let op = ListClusterOperation::builder().build();
     assert_eq!(op.headers(), HeaderMap::new());
+}
+
+#[operation(method = POST, version = "2024-08-05")]
+#[url("/api/atlas/v2/clusters")]
+#[response(ClusterSummary)]
+#[derive(Debug)]
+struct CreateClusterRequest {
+    name: String,
+    #[header("Use-Effective-Instance-Fields")]
+    use_effective_instance_fields: Option<bool>,
+}
+
+#[test]
+fn header_parameters_are_not_part_of_the_request_body() {
+    let op = CreateClusterOperation::builder()
+        .header_parameters(
+            CreateClusterOperationHeaderParams::builder()
+                .use_effective_instance_fields(true)
+                .build(),
+        )
+        .body(CreateClusterRequest {
+            name: "cluster0".to_string(),
+        })
+        .build();
+
+    assert_eq!(op.request_body(), r#"{"name":"cluster0"}"#);
+    assert_eq!(op.headers()["use-effective-instance-fields"], "true");
 }

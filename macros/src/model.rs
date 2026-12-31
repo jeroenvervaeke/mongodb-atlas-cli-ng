@@ -38,6 +38,13 @@ pub struct GeneratedField {
     pub builder_default: bool,
 }
 
+/// The generated struct with the header parameters of an operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedHeaderParams {
+    pub name: String,
+    pub params: Vec<HeaderParam>,
+}
+
 /// The impl block for Operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedOperationImpl {
@@ -49,7 +56,6 @@ pub struct GeneratedOperationImpl {
     pub response_type: String,
     pub response_format: ResponseFormat,
     pub version: VersionKind,
-    pub header_params: Vec<HeaderParam>,
 }
 
 /// Full generated output model.
@@ -58,7 +64,7 @@ pub struct GeneratedCode {
     pub original_struct_name: String,
     pub has_body: bool,
     pub url_params_struct: Option<GeneratedStruct>,
-    pub header_params_struct: Option<GeneratedStruct>,
+    pub header_params_struct: Option<GeneratedHeaderParams>,
     pub operation_struct: GeneratedStruct,
     pub operation_impl: GeneratedOperationImpl,
 }
@@ -139,18 +145,9 @@ impl GeneratedCode {
         };
 
         let header_params_name = format!("{}OperationHeaderParams", base);
-        let header_params_struct = (!ir.header_params.is_empty()).then(|| GeneratedStruct {
+        let header_params_struct = (!ir.header_params.is_empty()).then(|| GeneratedHeaderParams {
             name: header_params_name.clone(),
-            fields: ir
-                .header_params
-                .iter()
-                .map(|p| GeneratedField {
-                    name: p.field_name.clone(),
-                    ty: "Option<bool>".to_string(),
-                    is_public: true,
-                    builder_default: true,
-                })
-                .collect(),
+            params: ir.header_params,
         });
 
         let mut operation_fields = Vec::new();
@@ -214,7 +211,6 @@ impl GeneratedCode {
                 response_type: ir.response_type,
                 response_format,
                 version,
-                header_params: ir.header_params,
             },
         }
     }

@@ -15,6 +15,7 @@ mod __generated {
     #[derive(Debug, Default, Clone, PartialEq, Eq)]
     #[derive(::typed_builder::TypedBuilder)]
     pub struct GetGroupClusterOperationHeaderParams {
+        /// Return the values the client specified.
         #[builder(default, setter(strip_option))]
         pub use_effective_instance_fields: Option<bool>,
         #[builder(default, setter(strip_option))]

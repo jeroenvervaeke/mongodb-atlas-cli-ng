@@ -15,9 +15,12 @@ use syn::parse_macro_input;
 /// - `#[response(Type)]` or `#[response(paginated, Type)]` — JSON response; `paginated` = list endpoint
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 ///
-/// Optional companion attributes:
-/// - `#[headers("Name", ...)]` — optional boolean header parameters. `Use-Effective-Fields` becomes
-///   the field `use_effective_fields: Option<bool>` of `header_parameters`; `None` is not sent.
+/// A field with `#[header("Header-Name")]` is a header parameter. Its type has to be
+/// `Option<bool>`, and `None` is not sent. The field moves from the request struct to the
+/// `header_parameters` of the operation, so it is not part of the request body.
+///
+/// Put `#[derive(...)]` below `#[operation]` on a struct with header parameters. A derive above
+/// it runs first, and then refers to fields that are no longer there.
 ///
 /// Example:
 ///
@@ -25,7 +28,10 @@ use syn::parse_macro_input;
 /// #[operation(method = GET, version = "2024-08-05")]
 /// #[url("/api/atlas/v2/groups/{group_id}/clusters")]
 /// #[response(paginated, ListGroupClusterResponse)]
-/// struct ListGroupClusterRequest {}
+/// struct ListGroupClusterRequest {
+///     #[header("Use-Effective-Instance-Fields")]
+///     use_effective_instance_fields: Option<bool>,
+/// }
 /// ```
 #[proc_macro_attribute]
 pub fn operation(attr: TokenStream, item: TokenStream) -> TokenStream {
