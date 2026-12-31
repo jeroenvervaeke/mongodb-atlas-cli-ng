@@ -24,10 +24,10 @@ use std::fmt;
 use std::time::{Duration, Instant, SystemTime};
 
 use bytes::{Buf, Bytes};
-use chrono::{DateTime, TimeDelta, Utc};
 use http::{Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
+use jiff::Timestamp;
 use tower::Service;
 use tracing::{debug, warn};
 
@@ -61,9 +61,8 @@ pub struct OAuthTokenResponse {
 impl OAuthTokenResponse {
     /// When the access token of a response received at `now` expires.
     /// `None` if the response has no usable `expires_in`.
-    pub fn expiry(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        let seconds = i64::try_from(self.expires_in?).ok()?;
-        now.checked_add_signed(TimeDelta::try_seconds(seconds)?)
+    pub fn expiry(&self, now: Timestamp) -> Option<Timestamp> {
+        now.checked_add(Duration::from_secs(self.expires_in?)).ok()
     }
 }
 
@@ -218,9 +217,9 @@ impl CachedToken {
     ///
     /// Like [`from_response`](Self::from_response), the token counts as
     /// expired a buffer before `expiry`.
-    pub fn with_expiry(access_token: String, expiry: DateTime<Utc>) -> Self {
+    pub fn with_expiry(access_token: String, expiry: Timestamp) -> Self {
         // A negative remaining lifetime means the token has already expired.
-        let remaining = (expiry - Utc::now()).to_std().unwrap_or(Duration::ZERO);
+        let remaining = Duration::try_from(expiry - Timestamp::now()).unwrap_or(Duration::ZERO);
 
         CachedToken {
             access_token,
@@ -287,6 +286,8 @@ impl CachedToken {
 
 #[cfg(test)]
 mod tests {
+    use jiff::SignedDuration;
+
     use super::*;
 
     #[test]
@@ -316,7 +317,10 @@ mod tests {
     #[test]
     fn with_expiry_expires_a_buffer_before_the_expiry() {
         let token = |seconds| {
-            CachedToken::with_expiry("t".into(), Utc::now() + TimeDelta::seconds(seconds))
+            CachedToken::with_expiry(
+                "t".into(),
+                Timestamp::now() + SignedDuration::from_secs(seconds),
+            )
         };
 
         assert!(!token(3600).is_expired());
@@ -326,7 +330,7 @@ mod tests {
 
     #[test]
     fn token_response_expiry_adds_expires_in() {
-        let now: DateTime<Utc> = "2026-11-18T10:00:00Z".parse().unwrap();
+        let now: Timestamp = "2026-11-18T10:00:00Z".parse().unwrap();
         let response = |expires_in| OAuthTokenResponse {
             access_token: "access".into(),
             refresh_token: None,

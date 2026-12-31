@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::https_url::HttpsUrl;
@@ -13,12 +13,12 @@ use crate::https_url::HttpsUrl;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedAuthServerMetadata {
     pub metadata: AuthServerMetadata,
-    pub cache_expiry: DateTime<Utc>,
+    pub cache_expiry: Timestamp,
 }
 
 impl CachedAuthServerMetadata {
     /// Whether this cache can be used for `issuer` at `now`.
-    pub fn is_fresh_for(&self, issuer: &HttpsUrl, now: DateTime<Utc>) -> bool {
+    pub fn is_fresh_for(&self, issuer: &HttpsUrl, now: Timestamp) -> bool {
         self.metadata.issuer == *issuer && self.cache_expiry > now
     }
 }
@@ -93,7 +93,7 @@ mod tests {
     fn is_fresh_only_for_its_own_issuer_before_the_cache_expiry() {
         let cache: CachedAuthServerMetadata = GO_CACHE.parse().unwrap();
         let own = issuer("https://authorize.mongodb.com");
-        let before = cache.cache_expiry - chrono::TimeDelta::seconds(1);
+        let before = cache.cache_expiry - std::time::Duration::from_secs(1);
 
         assert!(cache.is_fresh_for(&own, before));
         assert!(!cache.is_fresh_for(&own, cache.cache_expiry));

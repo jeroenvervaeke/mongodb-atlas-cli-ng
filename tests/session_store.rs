@@ -62,3 +62,24 @@ fn saving_an_empty_session_removes_it_from_the_profile() {
     let content = std::fs::read_to_string(config_file.path()).unwrap();
     assert!(!content.contains("token_expiry"), "{content}");
 }
+
+/// The config file is shared with the Go Atlas CLI and earlier versions of this
+/// library.
+#[test]
+fn token_expiry_is_written_as_rfc_3339_with_whole_seconds() {
+    let config_file = temp_config();
+    let session = UserAccountSession {
+        token_expiry: Some("2026-11-18T12:00:00.987654321Z".parse().unwrap()),
+        ..Default::default()
+    };
+
+    ConfigFileSessionStore::new(config_file.path(), PROFILE)
+        .save(&session)
+        .expect("should be able to save the session");
+
+    let content = std::fs::read_to_string(config_file.path()).unwrap();
+    assert!(
+        content.contains("token_expiry = \"2026-11-18T12:00:00Z\"\n"),
+        "{content}"
+    );
+}

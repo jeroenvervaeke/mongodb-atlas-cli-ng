@@ -1,16 +1,16 @@
 //! Discovery of the OAuth Authorization Server that issues `user_account`
 //! tokens (RFC 8414).
 
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use bytes::{Buf, Bytes};
-use chrono::{DateTime, TimeDelta, Utc};
 use http::{
     HeaderMap, Request, Response,
     header::{ACCEPT, CACHE_CONTROL, EXPIRES},
 };
 use http_body::Body;
 use http_body_util::BodyExt;
+use jiff::{Timestamp, fmt::rfc2822};
 use tower::Service;
 use tracing::debug;
 use url::Url;
@@ -24,7 +24,7 @@ const WELL_KNOWN_PATH: &str = "/.well-known/oauth-authorization-server";
 
 /// How long metadata is cached when the response says nothing about caching.
 /// Same as the Go Atlas SDK.
-const DEFAULT_CACHE_TTL: TimeDelta = TimeDelta::days(7);
+const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DiscoveryError {
@@ -89,7 +89,7 @@ where
 
     Ok(CachedAuthServerMetadata {
         metadata,
-        cache_expiry: cache_expiry(&parts.headers, Utc::now()),
+        cache_expiry: cache_expiry(&parts.headers, Timestamp::now()),
     })
 }
 
@@ -110,7 +110,7 @@ fn discovery_url(issuer: &HttpsUrl) -> Url {
 ///
 /// Same rules as the Go Atlas SDK: `no-cache`/`no-store` expire at once, then
 /// `max-age`, then `Expires`, then the default lifetime.
-fn cache_expiry(headers: &HeaderMap, now: DateTime<Utc>) -> DateTime<Utc> {
+fn cache_expiry(headers: &HeaderMap, now: Timestamp) -> Timestamp {
     let mut max_age = None;
     let directives = headers
         .get_all(CACHE_CONTROL)
@@ -130,14 +130,13 @@ fn cache_expiry(headers: &HeaderMap, now: DateTime<Utc>) -> DateTime<Utc> {
         if name.eq_ignore_ascii_case("max-age")
             && let Some(seconds) = value.and_then(|value| value.parse::<u32>().ok())
         {
-            max_age = Some(TimeDelta::seconds(i64::from(seconds)));
+            max_age = Some(Duration::from_secs(u64::from(seconds)));
         }
     }
 
     let expires = || {
         let expires = headers.get(EXPIRES)?.to_str().ok()?;
-        let expires = DateTime::parse_from_rfc2822(expires).ok()?;
-        Some(expires.with_timezone(&Utc))
+        rfc2822::DateTimeParser::new().parse_timestamp(expires).ok()
     };
 
     max_age
@@ -242,7 +241,7 @@ mod tests {
 
     #[test]
     fn cache_expiry_follows_the_cache_headers() {
-        let now: DateTime<Utc> = "2026-11-18T10:00:00Z".parse().unwrap();
+        let now: Timestamp = "2026-11-18T10:00:00Z".parse().unwrap();
         let expires = (EXPIRES, "Wed, 18 Nov 2026 12:00:00 GMT");
 
         for (headers, expected) in [
@@ -265,14 +264,14 @@ mod tests {
             ),
             (headers(&[(EXPIRES, "tomorrow")]), "2026-11-25T10:00:00Z"),
         ] {
-            let expected: DateTime<Utc> = expected.parse().unwrap();
+            let expected: Timestamp = expected.parse().unwrap();
             assert_eq!(cache_expiry(&headers, now), expected, "{headers:?}");
         }
     }
 
     #[tokio::test]
     async fn discover_returns_the_metadata_with_its_cache_expiry() {
-        let before = Utc::now();
+        let before = Timestamp::now();
         let (result, requested) = discover_with(StatusCode::OK, metadata_document(ISSUER)).await;
         let cached = result.unwrap();
 
@@ -284,8 +283,8 @@ mod tests {
             cached.metadata.token_endpoint.as_str(),
             "https://authorize.mongodb.com/token"
         );
-        assert!(cached.cache_expiry >= before + TimeDelta::seconds(60));
-        assert!(cached.cache_expiry <= Utc::now() + TimeDelta::seconds(60));
+        assert!(cached.cache_expiry >= before + Duration::from_secs(60));
+        assert!(cached.cache_expiry <= Timestamp::now() + Duration::from_secs(60));
     }
 
     #[tokio::test]
