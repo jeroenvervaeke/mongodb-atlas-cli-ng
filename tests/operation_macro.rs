@@ -58,9 +58,9 @@ fn generated_operation_version() {
 #[response(paginated, ClusterSummary)]
 #[derive(Debug)]
 struct ListClusterRequest {
-    #[header("Use-Effective-Instance-Fields")]
+    #[header(name = "Use-Effective-Instance-Fields")]
     use_effective_instance_fields: Option<bool>,
-    #[header("Use-Effective-Fields-Replication-Specs")]
+    #[header(name = "Use-Effective-Fields-Replication-Specs")]
     use_effective_fields_replication_specs: Option<bool>,
 }
 
@@ -100,7 +100,7 @@ fn generated_operation_has_no_headers_when_none_are_set() {
 #[derive(Debug)]
 struct CreateClusterRequest {
     name: String,
-    #[header("Use-Effective-Instance-Fields")]
+    #[header(name = "Use-Effective-Instance-Fields")]
     use_effective_instance_fields: Option<bool>,
 }
 

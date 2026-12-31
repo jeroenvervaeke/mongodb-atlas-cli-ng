@@ -496,9 +496,9 @@ mod tests {
             #[response(ClusterDescription20240805)]
             struct GetGroupClusterRequest {
                 /// Return the values the client specified.
-                #[header("Use-Effective-Instance-Fields")]
+                #[header(name = "Use-Effective-Instance-Fields")]
                 use_effective_instance_fields: Option<bool>,
-                #[header("Use-Effective-Fields-Replication-Specs")]
+                #[header(name = "Use-Effective-Fields-Replication-Specs")]
                 use_effective_fields_replication_specs: Option<bool>,
             }
         };

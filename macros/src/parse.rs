@@ -107,13 +107,13 @@ fn parse_response_attr(attr: &Attribute) -> Option<(bool, String, String)> {
     Some((is_paginated, response_type, response_format))
 }
 
-/// The `#[header("Name")]` attribute of a field, if it is a header parameter.
+/// The `#[header(name = "Name")]` attribute of a field, if it is a header parameter.
 pub fn header_attr(field: &Field) -> Option<&Attribute> {
     field.attrs.iter().find(|a| a.path().is_ident("header"))
 }
 
 fn parse_header_param(field: &Field, header_attr: &Attribute) -> syn::Result<HeaderParam> {
-    let header_name = header_attr.parse_args::<LitStr>()?.value();
+    let header_name = parse_header_name(header_attr)?;
     let ident = field
         .ident
         .clone()
@@ -135,6 +135,18 @@ fn parse_header_param(field: &Field, header_attr: &Attribute) -> syn::Result<Hea
             .cloned()
             .collect(),
     })
+}
+
+fn parse_header_name(header_attr: &Attribute) -> syn::Result<String> {
+    let mut name = None;
+    header_attr.parse_nested_meta(|meta| {
+        if !meta.path.is_ident("name") {
+            return Err(meta.error("unknown header attribute"));
+        }
+        name = Some(meta.value()?.parse::<LitStr>()?.value());
+        Ok(())
+    })?;
+    name.ok_or_else(|| syn::Error::new_spanned(header_attr, "missing name = \"...\" in #[header]"))
 }
 
 struct OperationAttrArgs {
@@ -283,7 +295,7 @@ mod tests {
             struct R {
                 name: String,
                 /// Docs.
-                #[header("Use-Effective-Fields")]
+                #[header(name = "Use-Effective-Fields")]
                 effective: Option<bool>,
             }
         });
@@ -304,7 +316,7 @@ mod tests {
             #[url("/x")]
             #[response(T)]
             struct R {
-                #[header("X-Name")]
+                #[header(name = "X-Name")]
                 name: String,
             }
         });
@@ -317,9 +329,22 @@ mod tests {
         let parsed = parse_item(syn::parse_quote! {
             #[url("/x")]
             #[response(T)]
-            struct R(#[header("X-Name")] Option<bool>);
+            struct R(#[header(name = "X-Name")] Option<bool>);
         });
 
         assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_attribute_without_a_header_name_is_rejected() {
+        let attrs: [Attribute; 4] = [
+            syn::parse_quote!(#[header]),
+            syn::parse_quote!(#[header()]),
+            syn::parse_quote!(#[header("X-Name")]),
+            syn::parse_quote!(#[header(nam = "X-Name")]),
+        ];
+        for attr in attrs {
+            assert!(parse_header_name(&attr).is_err(), "attr = {attr:?}");
+        }
     }
 }

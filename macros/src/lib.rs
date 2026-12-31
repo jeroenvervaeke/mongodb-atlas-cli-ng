@@ -15,7 +15,7 @@ use syn::parse_macro_input;
 /// - `#[response(Type)]` or `#[response(paginated, Type)]` — JSON response; `paginated` = list endpoint
 /// - `#[response(gzip)]` — binary (gzip) download; response type is always `bytes::Bytes`
 ///
-/// A field with `#[header("Header-Name")]` is a header parameter. Its type has to be
+/// A field with `#[header(name = "Header-Name")]` is a header parameter. Its type has to be
 /// `Option<bool>`, and `None` is not sent. The field moves from the request struct to the
 /// `header_parameters` of the operation, so it is not part of the request body.
 ///
@@ -29,7 +29,7 @@ use syn::parse_macro_input;
 /// #[url("/api/atlas/v2/groups/{group_id}/clusters")]
 /// #[response(paginated, ListGroupClusterResponse)]
 /// struct ListGroupClusterRequest {
-///     #[header("Use-Effective-Instance-Fields")]
+///     #[header(name = "Use-Effective-Instance-Fields")]
 ///     use_effective_instance_fields: Option<bool>,
 /// }
 /// ```
