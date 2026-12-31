@@ -24,8 +24,10 @@ use crate::secrets::{SecretStoreError, encoding::EncodedSecret};
 #[cfg(target_os = "macos")]
 const SECURITY_BIN: &str = "/usr/bin/security";
 const NOT_FOUND_MARKER: &str = "could not be found";
-// Same per-command limit go-keyring enforces for `security -i`; keeps behaviour identical.
-const MAX_COMMAND_LEN: usize = 4096;
+// Longest line, newline included, that `security -i` reads whole: its 4096-byte
+// buffer also holds a NUL. The rest of a longer line runs as a separate command,
+// whose exit status can hide a failed add. go-keyring has the same limit.
+const MAX_COMMAND_LEN: usize = 4095;
 
 #[cfg(target_os = "macos")]
 pub fn is_available(service: &KeychainService, account: &str) -> bool {
@@ -298,11 +300,15 @@ mod tests {
 
     #[test]
     fn test_build_add_command_rejects_command_one_byte_over_limit() {
-        let value = "x".repeat(padding_to_reach(MAX_COMMAND_LEN) + 1);
+        // Literal on purpose: the limit belongs to `security`, not to us.
+        let value = "x".repeat(padding_to_reach(4096));
         let err = build_add_command("s", "a", &value).unwrap_err();
         assert!(matches!(
             err,
-            SecretStoreError::SecretTooLarge { actual, max } if actual == MAX_COMMAND_LEN + 1 && max == MAX_COMMAND_LEN
+            SecretStoreError::SecretTooLarge {
+                actual: 4096,
+                max: 4095
+            }
         ));
     }
 
