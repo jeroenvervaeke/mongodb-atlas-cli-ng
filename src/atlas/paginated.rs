@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use http::Method;
+use http::{HeaderMap, Method};
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::version::Version;
@@ -74,6 +74,10 @@ where
         self.inner.request_body()
     }
 
+    fn headers(&self) -> HeaderMap {
+        self.inner.headers()
+    }
+
     fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError> {
         serde_json::from_slice(&bytes).map_err(OperationError::Deserialize)
     }
@@ -124,6 +128,7 @@ impl<T> PaginatedResponse<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::{HeaderName, HeaderValue};
 
     // ── PaginationRequest::append_to ─────────────────────────────────────────
 
@@ -271,6 +276,12 @@ mod tests {
         fn version(&self) -> Version {
             Version::date(2024, 1, 1)
         }
+        fn headers(&self) -> HeaderMap {
+            HeaderMap::from_iter([(
+                HeaderName::from_static("x-item"),
+                HeaderValue::from_static("true"),
+            )])
+        }
         fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError> {
             serde_json::from_slice(&bytes).map_err(OperationError::Deserialize)
         }
@@ -285,6 +296,15 @@ mod tests {
             <Paginated<ItemOp> as Operation>::parse_response(Bytes::from_static(json)).unwrap();
         assert_eq!(result.results[0].name, "foo");
         assert_eq!(result.total_count, Some(1));
+    }
+
+    #[test]
+    fn paginated_keeps_the_headers_of_inner() {
+        let op = Paginated {
+            inner: ItemOp,
+            pagination: PaginationRequest::default(),
+        };
+        assert_eq!(op.headers(), ItemOp.headers());
     }
 
     #[test]

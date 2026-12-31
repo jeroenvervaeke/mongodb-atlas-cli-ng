@@ -90,7 +90,8 @@ impl<S: Clone> Layer<S> for OperationLayer {
 ///
 /// For each incoming operation it:
 /// 1. Joins the config's `base_url` with the operation's path
-/// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body
+/// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body,
+///    plus the operation's own headers
 /// 3. Forwards the request to the inner service
 /// 4. Converts the response body into `Operation::Response` via `Operation::parse_response`
 #[derive(Clone)]
@@ -139,9 +140,14 @@ where
                 builder = builder.header(http::header::CONTENT_TYPE, &content_type);
             }
 
-            let request = builder
+            let mut request = builder
                 .body(Full::new(body))
                 .map_err(OperationError::BuildRequest)?;
+
+            // `extend` replaces, so the headers of the client win.
+            let mut headers = op.headers();
+            headers.extend(std::mem::take(request.headers_mut()));
+            *request.headers_mut() = headers;
 
             let mut inner = ready;
             let response = inner
@@ -169,5 +175,120 @@ where
 
             O::parse_response(body)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+    use std::sync::{Arc, Mutex};
+
+    use http::header::{ACCEPT, CONTENT_TYPE};
+    use http::{HeaderMap, HeaderName, HeaderValue, Method};
+    use tower::{ServiceExt, service_fn};
+
+    use super::*;
+    use crate::atlas::Version;
+
+    const EFFECTIVE_FIELDS: HeaderName = HeaderName::from_static("use-effective-instance-fields");
+    const MEDIA_TYPE: &str = "application/vnd.atlas.2024-08-05+json";
+
+    /// Does not override `headers`.
+    struct WithoutHeaders;
+
+    impl Operation for WithoutHeaders {
+        type Response = ();
+
+        fn method(&self) -> Method {
+            Method::POST
+        }
+        fn url(&self) -> String {
+            "/clusters".to_string()
+        }
+        fn version(&self) -> Version {
+            Version::date(2024, 8, 5)
+        }
+        fn request_body(&self) -> Bytes {
+            Bytes::from_static(b"{}")
+        }
+        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+
+    struct WithHeaders(HeaderMap);
+
+    impl Operation for WithHeaders {
+        type Response = ();
+
+        fn method(&self) -> Method {
+            WithoutHeaders.method()
+        }
+        fn url(&self) -> String {
+            WithoutHeaders.url()
+        }
+        fn version(&self) -> Version {
+            WithoutHeaders.version()
+        }
+        fn request_body(&self) -> Bytes {
+            WithoutHeaders.request_body()
+        }
+        fn headers(&self) -> HeaderMap {
+            self.0.clone()
+        }
+        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn operation_without_headers_sends_only_the_client_headers() {
+        assert_eq!(sent_headers(WithoutHeaders).await, client_headers());
+    }
+
+    #[tokio::test]
+    async fn operation_headers_are_added_to_the_client_headers() {
+        let extra = (EFFECTIVE_FIELDS, HeaderValue::from_static("true"));
+        let mut expected = client_headers();
+        expected.extend([extra.clone()]);
+
+        let sent = sent_headers(WithHeaders(HeaderMap::from_iter([extra]))).await;
+
+        assert_eq!(sent, expected);
+    }
+
+    #[tokio::test]
+    async fn client_headers_win_over_operation_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append(ACCEPT, HeaderValue::from_static("text/plain"));
+        headers.append(ACCEPT, HeaderValue::from_static("text/html"));
+        headers.append(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+
+        assert_eq!(sent_headers(WithHeaders(headers)).await, client_headers());
+    }
+
+    fn client_headers() -> HeaderMap {
+        HeaderMap::from_iter([
+            (ACCEPT, HeaderValue::from_static(MEDIA_TYPE)),
+            (CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE)),
+        ])
+    }
+
+    /// The headers of the request the inner service gets for `op`.
+    async fn sent_headers(op: impl Operation<Response = ()> + Send + 'static) -> HeaderMap {
+        let sent = Arc::new(Mutex::new(HeaderMap::new()));
+        let captured = sent.clone();
+        let inner = service_fn(move |request: Request<Full<Bytes>>| {
+            *captured.lock().unwrap() = request.headers().clone();
+            async { Ok::<_, Infallible>(Response::new(Full::new(Bytes::new()))) }
+        });
+
+        OperationLayer::new(AtlasCLIConfig::default())
+            .layer(inner)
+            .oneshot(op)
+            .await
+            .unwrap();
+
+        sent.lock().unwrap().clone()
     }
 }

@@ -1119,7 +1119,7 @@ where
 async fn handle_digest_auth<S, ReqBody, ResBody>(
     state: Arc<RwLock<AuthState>>,
     mut inner: S,
-    req: Request<ReqBody>,
+    mut req: Request<ReqBody>,
 ) -> Result<Response<ResBody>, AuthError<S::Error>>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>> + Send + 'static,
@@ -1143,6 +1143,9 @@ where
             }
         }
     };
+
+    // Only this layer sets the header, and the probe goes out without it.
+    req.headers_mut().remove(AUTHORIZATION);
 
     // Save request parts for the retry. We can't clone Request<ReqBody>
     // directly (http::Request doesn't implement Clone), so we save the
@@ -1623,6 +1626,25 @@ mod tests {
             auth_str.contains("username=\"my-public-key\""),
             "expected username in digest header, got: {auth_str}"
         );
+    }
+
+    #[tokio::test]
+    async fn digest_probe_drops_the_authorization_header_of_the_caller() {
+        let layer = AuthenticationLayer::api_keys("my-public-key".into(), "my-private-key".into());
+        let mock_svc = MockHttpService::new(vec![ok_response()]);
+        let mut request = get_request("http://api.example.com/test");
+        request
+            .headers_mut()
+            .insert(AUTHORIZATION, HeaderValue::from_static("Bearer caller"));
+
+        layer
+            .layer(mock_svc.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        let captured = mock_svc.take_captured_requests();
+        assert_eq!(captured[0].headers.get(AUTHORIZATION), None);
     }
 
     #[tokio::test]
