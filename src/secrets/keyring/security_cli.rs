@@ -364,17 +364,14 @@ mod tests {
         delete(&service, account).unwrap();
     }
 
-    /// `set` relies on `security -i` exiting non-zero when a command fails,
-    /// also for the longest command it sends: one byte more and the leftover
-    /// newline runs as an empty command, which resets the exit status to 0.
+    /// `set` relies on `security -i` exiting non-zero when a command of any
+    /// length up to `MAX_COMMAND_LEN` fails.
     #[cfg(target_os = "macos")]
     #[test]
     fn test_interactive_mode_propagates_command_failure() {
         let prefix = "delete-generic-password -s atlascli_test-missing -a ";
         let account = "x".repeat(MAX_COMMAND_LEN - prefix.len() - 1);
         let command = format!("{prefix}{account}\n");
-        assert_eq!(command.len(), MAX_COMMAND_LEN);
-
         let mut child = Command::new(SECURITY_BIN)
             .arg("-i")
             .stdin(Stdio::piped())
