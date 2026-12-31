@@ -1,5 +1,7 @@
 //! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[header]` attributes from a struct into an IR.
 
+use std::collections::HashSet;
+
 use quote::ToTokens;
 use syn::{
     parse::Parse, parse2, Attribute, Field, Ident, ItemStruct, Lit, LitStr, Meta, Path, Token, Type,
@@ -220,11 +222,20 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
     let response_format = response_format.unwrap_or_else(|| "json".to_string());
 
     let url_param_names = extract_url_param_names(&url_template);
-    let header_params = item
+    let header_params: Vec<HeaderParam> = item
         .fields
         .iter()
         .filter_map(|field| Some(parse_header_param(field, header_attr(field)?)))
         .collect::<syn::Result<_>>()?;
+    let mut header_names = HashSet::new();
+    for param in &header_params {
+        if !header_names.insert(&param.header_name) {
+            return Err(syn::Error::new_spanned(
+                &param.field,
+                "duplicate header name",
+            ));
+        }
+    }
 
     Ok(ParsedInput {
         struct_name,
@@ -330,6 +341,22 @@ mod tests {
             #[url("/x")]
             #[response(T)]
             struct R(#[header(name = "X-Name")] Option<bool>);
+        });
+
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_name_used_twice_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                #[header(name = "X-Same")]
+                a: Option<bool>,
+                #[header(name = "x-same")]
+                b: Option<bool>,
+            }
         });
 
         assert!(parsed.is_err());

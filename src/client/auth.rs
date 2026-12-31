@@ -1223,6 +1223,7 @@ mod tests {
     use http::StatusCode;
     use http::header::WWW_AUTHENTICATE;
     use http_body_util::Full;
+    use rstest::rstest;
     use std::collections::VecDeque;
     use std::convert::Infallible;
     use std::sync::Mutex;
@@ -1323,6 +1324,13 @@ mod tests {
             .status(StatusCode::OK)
             .header("Content-Type", "application/json")
             .body(Full::new(Bytes::from(serde_json::to_vec(&json).unwrap())))
+            .unwrap()
+    }
+
+    fn unauthorized_response() -> Response<Full<Bytes>> {
+        Response::builder()
+            .status(StatusCode::UNAUTHORIZED)
+            .body(Full::new(Bytes::new()))
             .unwrap()
     }
 
@@ -1524,6 +1532,54 @@ mod tests {
         let captured = mock_svc.take_captured_requests();
         let sent: Vec<_> = captured[0].headers.get_all(AUTHORIZATION).iter().collect();
         assert_eq!(sent, ["Bearer cached-token"]);
+    }
+
+    // -- Retry Tests --
+
+    #[rstest]
+    #[case::digest(
+        AuthenticationLayer::api_keys("my-public-key".into(), "my-private-key".into()),
+        vec![digest_challenge_response(), ok_response()]
+    )]
+    #[case::bearer(
+        AuthenticationLayer::service_account(
+            Some("cached-token".into()),
+            None,
+            "my-client-id".into(),
+            "my-client-secret".into(),
+            "http://auth.example.com/token".into(),
+            None,
+            None,
+        ),
+        vec![
+            unauthorized_response(),
+            token_endpoint_response("new-token", None, Some(3600)),
+            ok_response(),
+        ]
+    )]
+    #[tokio::test]
+    async fn retry_keeps_the_headers_of_the_caller(
+        #[case] layer: AuthenticationLayer,
+        #[case] responses: Vec<Response<Full<Bytes>>>,
+    ) {
+        let expected_requests = responses.len();
+        let mock_svc = MockHttpService::new(responses);
+        let mut request = get_request("http://api.example.com/test");
+        request.headers_mut().insert(
+            "use-effective-instance-fields",
+            HeaderValue::from_static("true"),
+        );
+
+        layer
+            .layer(mock_svc.clone())
+            .oneshot(request)
+            .await
+            .unwrap();
+
+        let captured = mock_svc.take_captured_requests();
+        assert_eq!(captured.len(), expected_requests);
+        let retry = captured.last().unwrap();
+        assert_eq!(retry.headers["use-effective-instance-fields"], "true");
     }
 
     // -- Client Credentials Tests --

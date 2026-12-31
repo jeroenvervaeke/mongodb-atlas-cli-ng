@@ -51,6 +51,7 @@ mod __generated {
             ::serde_json::from_slice(&bytes)
                 .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
         }
+        #[allow(deprecated)]
         fn headers(&self) -> ::http::HeaderMap {
             let mut headers = ::http::HeaderMap::new();
             if let ::std::option::Option::Some(value) = self

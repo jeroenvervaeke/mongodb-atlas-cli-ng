@@ -4,7 +4,7 @@
 #![cfg(not(target_os = "wasi"))]
 
 use bytes::Bytes;
-use http::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
 use mongodb_atlas_cli::atlas::{Operation, OperationError, Version, client::AtlasClient};
 use mongodb_atlas_cli::config::{AtlasCLIConfig, AuthType, ConfigFileSessionStore};
@@ -37,6 +37,7 @@ async fn execute_sends_operation_headers_and_keeps_the_client_headers() {
         [concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION"))]
     );
     assert_eq!(all(&sent, AUTHORIZATION), ["Bearer access-token"]);
+    assert!(all(&sent, CONTENT_TYPE).is_empty());
 }
 
 /// Sets a header of its own, and every header the client sets for a request

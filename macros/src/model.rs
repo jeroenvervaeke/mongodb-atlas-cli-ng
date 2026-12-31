@@ -1,4 +1,4 @@
-//! Transforms parsed IR into a `GeneratedCode` model (plain structs, no proc-macro deps).
+//! Transforms parsed IR into a `GeneratedCode` model.
 //! This layer is fully unit-testable.
 
 use crate::parse::{HeaderParam, ParsedInput};

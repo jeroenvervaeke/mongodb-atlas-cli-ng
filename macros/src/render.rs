@@ -142,6 +142,7 @@ fn emit_headers_impl(s: &GeneratedHeaderParams) -> TokenStream {
         }
     });
     quote! {
+        #[allow(deprecated)]
         fn headers(&self) -> ::http::HeaderMap {
             let mut headers = ::http::HeaderMap::new();
             #(#inserts)*
@@ -284,7 +285,8 @@ pub fn render_to_formatted_string(code: &GeneratedCode, original: &syn::ItemStru
     prettyplease::unparse(&file)
 }
 
-/// Produce the full token stream: original struct (with attrs stripped, if body is used), url params struct (if any), operation struct, impl.
+/// Produce the full token stream: the original struct (without consumed attributes and header fields),
+/// the url params struct and header params struct (if any), the operation struct and its impl.
 pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
     let derive_attrs = extract_derive_attrs(&original.attrs);
     let url_params_blocks: Vec<_> = code
