@@ -8,26 +8,14 @@ use crate::model::{
     GeneratedCode, GeneratedHeaderParams, GeneratedOperationImpl, GeneratedStruct, ResponseFormat,
     VersionKind,
 };
-use crate::parse::header_attr;
-
-fn strip_consumed_attrs(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
-    attrs
-        .iter()
-        .filter(|a| {
-            !(a.path().is_ident("operation")
-                || a.path().is_ident("url")
-                || a.path().is_ident("response"))
-        })
-        .cloned()
-        .collect()
-}
+use crate::parse::is_header_param;
 
 /// Header parameters move to their own struct, so the request struct loses them.
 fn strip_header_fields(fields: &mut syn::Fields) {
     if let syn::Fields::Named(fields) = fields {
         fields.named = std::mem::take(&mut fields.named)
             .into_iter()
-            .filter(|field| header_attr(field).is_none())
+            .filter(|field| !is_header_param(field))
             .collect();
     }
 }
@@ -285,7 +273,7 @@ pub fn render_to_formatted_string(code: &GeneratedCode, original: &syn::ItemStru
     prettyplease::unparse(&file)
 }
 
-/// Produce the full token stream: the original struct (without consumed attributes and header fields),
+/// Produce the full token stream: the original struct (without header fields),
 /// the url params struct and header params struct (if any), the operation struct and its impl.
 pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
     let derive_attrs = extract_derive_attrs(&original.attrs);
@@ -307,7 +295,6 @@ pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
     );
 
     let mut item = original.clone();
-    item.attrs = strip_consumed_attrs(&original.attrs);
     strip_header_fields(&mut item.fields);
 
     if code.has_body {
@@ -494,8 +481,6 @@ mod tests {
     fn snapshot_get_group_cluster_with_headers() {
         let original: syn::ItemStruct = syn::parse_quote! {
             #[derive(Debug)]
-            #[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
-            #[response(ClusterDescription20240805)]
             struct GetGroupClusterRequest {
                 /// Return the values the client specified.
                 #[header(name = "Use-Effective-Instance-Fields")]
@@ -504,8 +489,13 @@ mod tests {
                 use_effective_fields_replication_specs: Option<bool>,
             }
         };
-        let args = quote! { method = GET, version = "2024-08-05" };
-        let ir = crate::parse::parse(args, original.clone()).unwrap();
+        let args = quote! {
+            method = GET,
+            version = "2024-08-05",
+            url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+            response(type = ClusterDescription20240805),
+        };
+        let ir = crate::parse::parse(args, &original).unwrap();
         let code = GeneratedCode::from_parsed(ir);
         insta::assert_snapshot!(render_to_formatted_string(&code, &original));
     }

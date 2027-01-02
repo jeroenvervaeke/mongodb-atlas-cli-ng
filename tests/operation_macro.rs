@@ -6,9 +6,12 @@ use serde::Deserialize;
 use mongodb_atlas_cli::atlas::{Operation, operation};
 
 #[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(paginated, ClusterSummary)]
+#[operation(
+    method = GET,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/groups/{group_id}/clusters",
+    response(paginated, type = ClusterSummary),
+)]
 struct ListGroupClusterRequest {}
 
 #[allow(dead_code)]
@@ -53,9 +56,12 @@ fn generated_operation_version() {
     assert!(s.contains("2024-08-05"), "version = {}", s);
 }
 
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/clusters")]
-#[response(paginated, ClusterSummary)]
+#[operation(
+    method = GET,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/clusters",
+    response(paginated, type = ClusterSummary),
+)]
 #[derive(Debug)]
 struct ListClusterRequest {
     #[header(name = "Use-Effective-Instance-Fields")]
@@ -94,9 +100,12 @@ fn generated_operation_has_no_headers_when_none_are_set() {
     assert_eq!(op.headers(), HeaderMap::new());
 }
 
-#[operation(method = POST, version = "2024-08-05")]
-#[url("/api/atlas/v2/clusters")]
-#[response(ClusterSummary)]
+#[operation(
+    method = POST,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/clusters",
+    response(type = ClusterSummary),
+)]
 #[derive(Debug)]
 struct CreateClusterRequest {
     name: String,

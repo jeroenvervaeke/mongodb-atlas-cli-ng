@@ -1,7 +1,7 @@
 //! Transforms parsed IR into a `GeneratedCode` model.
 //! This layer is fully unit-testable.
 
-use crate::parse::{HeaderParam, ParsedInput};
+use crate::parse::{has_body, HeaderParam, ParsedInput};
 
 #[cfg(test)]
 use crate::parse::extract_url_param_names;
@@ -175,7 +175,7 @@ impl GeneratedCode {
                 builder_default: true,
             });
         }
-        let has_body = ir.method != "GET" && ir.method != "DELETE";
+        let has_body = has_body(&ir.method);
         if has_body {
             operation_fields.push(GeneratedField {
                 name: "body".to_string(),

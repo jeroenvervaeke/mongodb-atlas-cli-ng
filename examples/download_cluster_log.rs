@@ -27,9 +27,12 @@ use mongodb_atlas_cli::atlas::{client::AtlasClient, operation};
 
 // https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-downloadgroupclusterlog
 #[derive(Debug)]
-#[operation(method = GET, version = "2023-02-01")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz")]
-#[response(gzip)]
+#[operation(
+    method = GET,
+    version = "2023-02-01",
+    url = "/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz",
+    response(gzip),
+)]
 struct DownloadGroupClusterLogRequest {}
 
 #[derive(Debug, Clone, ValueEnum)]
