@@ -69,7 +69,7 @@ use tracing::{debug, info, warn};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ApiKeys, ProfileName, Secret, SecretStore, UserAccount};
+use crate::secrets::{ApiKeys, ProfileName, Secret, SecretStore, SecretStoreError, UserAccount};
 
 use super::auth_server;
 use super::digest;
@@ -323,17 +323,11 @@ impl TokenSource {
                 ..
             } => {
                 *cached_token = Some(new_token);
-
-                if let Some(new_refresh) = &response.refresh_token {
-                    *refresh_token = new_refresh.clone();
-                }
-
-                secret_store.set(
+                store_user_account_tokens(
+                    refresh_token,
+                    secret_store.as_mut(),
                     profile_name,
-                    Secret::UserAccount(UserAccount::new(
-                        response.access_token.clone(),
-                        refresh_token.clone(),
-                    )),
+                    response,
                 )?;
 
                 // The expiry is how the next CLI invocation, and the Go Atlas
@@ -354,23 +348,11 @@ impl TokenSource {
                 ..
             } => {
                 *cached_token = Some(new_token);
-
-                // Handle token rotation: if the server issued a new refresh
-                // token, replace ours. This is a security best practice that
-                // limits the window during which a leaked token is usable.
-                if let Some(new_refresh) = &response.refresh_token {
-                    *refresh_token = new_refresh.clone();
-                }
-
-                // Persist so the refreshed tokens survive across CLI invocations.
-                // Without this, the user would need to re-authenticate every
-                // time they restart the CLI.
-                secret_store.set(
+                store_user_account_tokens(
+                    refresh_token,
+                    secret_store.as_mut(),
                     profile_name,
-                    Secret::UserAccount(UserAccount::new(
-                        response.access_token.clone(),
-                        refresh_token.clone(),
-                    )),
+                    response,
                 )?;
 
                 Ok(())
@@ -403,6 +385,33 @@ impl TokenSource {
             }
         }
     }
+}
+
+/// Keeps the tokens of a refreshed user account, in memory and in the secret
+/// store.
+fn store_user_account_tokens(
+    refresh_token: &mut String,
+    secret_store: &mut dyn SecretStore,
+    profile_name: &ProfileName,
+    response: &OAuthTokenResponse,
+) -> Result<(), SecretStoreError> {
+    // Handle token rotation: if the server issued a new refresh
+    // token, replace ours. This is a security best practice that
+    // limits the window during which a leaked token is usable.
+    if let Some(rotated) = &response.refresh_token {
+        refresh_token.clone_from(rotated);
+    }
+
+    // Persist so the refreshed tokens survive across CLI invocations.
+    // Without this, the user would need to re-authenticate every
+    // time they restart the CLI.
+    secret_store.set(
+        profile_name,
+        Secret::UserAccount(UserAccount::new(
+            response.access_token.clone(),
+            refresh_token.clone(),
+        )),
+    )
 }
 
 // ---------------------------------------------------------------------------
