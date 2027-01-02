@@ -254,47 +254,31 @@ fn version_to_tokens(version: &Version) -> TokenStream {
 
 fn render_url_body(operation: &ParsedInput) -> TokenStream {
     let params = &operation.url.params;
-    let format_string = url_template_to_format_string(&operation.url.template);
+    let template = &operation.url.template;
 
     if params.is_empty() {
         if operation.response.is_paginated() {
             quote! {
-                let mut url = #format_string.to_string();
+                let mut url = #template.to_string();
                 self.pagination.append_to(&mut url);
                 url
             }
         } else {
             quote! {
-                #format_string.to_string()
+                #template.to_string()
             }
         }
     } else if operation.response.is_paginated() {
         quote! {
-            let mut url = format!(#format_string, #(self.url_parameters.#params),*);
+            let mut url = format!(#template, #(#params = self.url_parameters.#params),*);
             self.pagination.append_to(&mut url);
             url
         }
     } else {
         quote! {
-            format!(#format_string, #(self.url_parameters.#params),*)
+            format!(#template, #(#params = self.url_parameters.#params),*)
         }
     }
-}
-
-/// Convert a URL template with `{param}` placeholders to a format! string with `{}`.
-fn url_template_to_format_string(template: &str) -> String {
-    let mut result = String::new();
-    let mut chars = template.chars();
-    while let Some(c) = chars.next() {
-        if c == '{' {
-            result.push_str("{}");
-            // Skip past the param name and the closing '}' (take_while consumes it when checking)
-            let _: String = chars.by_ref().take_while(|&c| c != '}').collect();
-        } else {
-            result.push(c);
-        }
-    }
-    result
 }
 
 /// The `headers` method of an operation with header parameters.
@@ -354,35 +338,6 @@ mod tests {
         #[case] operation: &str,
     ) {
         assert_eq!(Names::of(&format_ident!("{request}")).operation, operation);
-    }
-
-    #[test]
-    fn url_template_to_format_string_empty() {
-        assert_eq!(url_template_to_format_string(""), "");
-    }
-
-    #[test]
-    fn url_template_to_format_string_no_placeholders() {
-        assert_eq!(
-            url_template_to_format_string("/api/atlas/v2/clusters"),
-            "/api/atlas/v2/clusters"
-        );
-    }
-
-    #[test]
-    fn url_template_to_format_string_single_placeholder() {
-        assert_eq!(
-            url_template_to_format_string("/api/atlas/v2/groups/{group_id}/clusters"),
-            "/api/atlas/v2/groups/{}/clusters"
-        );
-    }
-
-    #[test]
-    fn url_template_to_format_string_multiple_placeholders() {
-        assert_eq!(
-            url_template_to_format_string("/groups/{group_id}/clusters/{cluster_name}"),
-            "/groups/{}/clusters/{}"
-        );
     }
 
     #[test]

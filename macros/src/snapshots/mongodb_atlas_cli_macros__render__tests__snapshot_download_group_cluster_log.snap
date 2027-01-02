@@ -25,8 +25,9 @@ mod __generated {
         }
         fn url(&self) -> String {
             format!(
-                "/api/atlas/v2/groups/{}/clusters/{}/logs/{}.gz", self.url_parameters
-                .group_id, self.url_parameters.host_name, self.url_parameters.log_name
+                "/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz",
+                group_id = self.url_parameters.group_id, host_name = self.url_parameters
+                .host_name, log_name = self.url_parameters.log_name
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {

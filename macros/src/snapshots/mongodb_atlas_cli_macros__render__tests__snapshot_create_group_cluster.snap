@@ -23,7 +23,10 @@ mod __generated {
             ::http::Method::POST
         }
         fn url(&self) -> String {
-            format!("/api/atlas/v2/groups/{}/clusters", self.url_parameters.group_id)
+            format!(
+                "/api/atlas/v2/groups/{group_id}/clusters", group_id = self
+                .url_parameters.group_id
+            )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
             ::mongodb_atlas_cli::atlas::Version::date(2024, 10, 23)
