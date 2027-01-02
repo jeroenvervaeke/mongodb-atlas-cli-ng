@@ -33,8 +33,7 @@ pub enum SecretStoreError {
 /// Trait for reading and writing authentication secrets.
 ///
 /// The `Send + Sync` supertraits are required because the authentication
-/// middleware stores the secret store behind an `Arc<RwLock<...>>`, which
-/// requires `Send + Sync` for safe sharing across async tasks.
+/// middleware shares the secret store between async tasks.
 ///
 /// The `#[cfg_attr(test, mockall::automock)]` attribute generates a
 /// `MockSecretStore` type during test compilation for use in unit tests.

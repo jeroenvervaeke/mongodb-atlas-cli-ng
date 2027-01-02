@@ -45,10 +45,10 @@
 //! # Shared State
 //!
 //! All clones of an `Authentication<S>` service share the same token cache
-//! via `Arc<RwLock<TokenSource>>`. API keys never change, so they are not
-//! behind the lock. This means:
-//! - Concurrent requests can read the cached token in parallel (read lock).
-//! - Only token refresh requires exclusive access (write lock).
+//! via `Arc<Mutex<TokenSource>>`. API keys never change, so they are not
+//! behind the lock. The lock is held while a token is refreshed. This means:
+//! - Requests that need a token during a refresh wait for it, so a token is
+//!   refreshed once.
 //! - A token refreshed by one request is immediately available to all others.
 
 use std::fmt;
@@ -62,8 +62,8 @@ use http::header::AUTHORIZATION;
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
 use jiff::Timestamp;
-use tokio::sync::RwLock;
-use tower::{Layer, Service};
+use tokio::sync::Mutex;
+use tower::{Layer, Service, ServiceExt};
 use tracing::{debug, info, warn};
 
 use crate::config::auth_server::CachedAuthServerMetadata;
@@ -79,10 +79,9 @@ use super::oauth::{self, CachedToken, OAuthTokenResponse};
 /// How requests are authenticated.
 #[derive(Clone)]
 enum AuthMethod {
-    /// `Authorization: Bearer` with an OAuth2 access token. The lock allows
-    /// concurrent reads of the cached token while serializing writes (token
-    /// refresh).
-    Bearer(Arc<RwLock<TokenSource>>),
+    /// `Authorization: Bearer` with an OAuth2 access token. The lock is held
+    /// while the token is refreshed.
+    Bearer(Arc<Mutex<TokenSource>>),
 
     /// HTTP Digest authentication using API keys.
     ///
@@ -172,80 +171,109 @@ impl TokenSource {
         }
     }
 
-    /// Clear the cached token, forcing a refresh on the next request.
+    /// Acquire a new access token, cache it and persist it.
     ///
-    /// Used when the server rejects a token with 401 — the token may have
-    /// expired server-side even though we didn't track its expiry.
-    fn invalidate_token(&mut self) {
-        match self {
-            TokenSource::UserAccount { cached_token, .. }
-            | TokenSource::UserAccountLegacy { cached_token, .. }
-            | TokenSource::ServiceAccount { cached_token, .. } => {
-                *cached_token = None;
-            }
-        }
+    /// The request goes through `inner`, the service that also sends the API
+    /// requests.
+    async fn refresh<S, ReqBody, ResBody>(
+        &mut self,
+        inner: &mut S,
+    ) -> Result<String, AuthError<S::Error>>
+    where
+        S: Service<Request<ReqBody>, Response = Response<ResBody>>,
+        S::Future: Send,
+        S::Error: fmt::Debug,
+        ReqBody: From<Bytes>,
+        ResBody: Body,
+        ResBody::Error: fmt::Debug,
+    {
+        let endpoint = self.token_endpoint(inner).await?;
+        let (form_body, authorization) = self.token_request();
+
+        info!(endpoint = %endpoint, form_body_len = form_body.len(), "refreshing OAuth token");
+        inner.ready().await.map_err(AuthError::Inner)?;
+        let response = oauth::acquire_token(inner, &endpoint, form_body, authorization)
+            .await
+            .map_err(|e| {
+                warn!(error = %e, "token acquisition failed");
+                AuthError::TokenAcquisitionFailed(e.to_string())
+            })?;
+        info!("token refresh successful");
+
+        let token = CachedToken::from_response(&response);
+        debug!(
+            expires_at = ?token.expires_at,
+            has_new_refresh_token = response.refresh_token.is_some(),
+            "caching new token"
+        );
+        self.update_token(token, &response)?;
+
+        Ok(response.access_token)
     }
 
-    /// The Authorization Server whose metadata has to be discovered before a
-    /// token request can be built. `None` when the metadata is cached and
-    /// fresh, or when the auth method does not use an Authorization Server.
-    fn auth_server_to_discover(&self) -> Option<HttpsUrl> {
+    /// The endpoint that issues the tokens.
+    ///
+    /// A user account gets it from the metadata of its Authorization Server,
+    /// which is discovered first when it is missing or stale.
+    async fn token_endpoint<S, ReqBody, ResBody>(
+        &mut self,
+        inner: &mut S,
+    ) -> Result<String, AuthError<S::Error>>
+    where
+        S: Service<Request<ReqBody>, Response = Response<ResBody>>,
+        S::Error: fmt::Debug,
+        ReqBody: From<Bytes>,
+        ResBody: Body,
+        ResBody::Error: fmt::Debug,
+    {
         match self {
             TokenSource::UserAccount {
                 issuer, metadata, ..
-            } => {
-                let fresh = metadata
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.is_fresh_for(issuer, Timestamp::now()));
-                (!fresh).then(|| issuer.clone())
-            }
-            TokenSource::UserAccountLegacy { .. } | TokenSource::ServiceAccount { .. } => None,
+            } => match metadata {
+                Some(fresh) if fresh.is_fresh_for(issuer, Timestamp::now()) => {
+                    Ok(fresh.metadata.token_endpoint.to_string())
+                }
+                _ => {
+                    info!(issuer = %issuer, "discovering authorization server");
+                    inner.ready().await.map_err(AuthError::Inner)?;
+                    let discovered = auth_server::discover(inner, issuer)
+                        .await
+                        .map_err(|e| AuthError::TokenAcquisitionFailed(e.to_string()))?;
+
+                    let endpoint = discovered.metadata.token_endpoint.to_string();
+                    *metadata = Some(Box::new(discovered));
+                    Ok(endpoint)
+                }
+            },
+            TokenSource::UserAccountLegacy { token_endpoint, .. }
+            | TokenSource::ServiceAccount { token_endpoint, .. } => Ok(token_endpoint.clone()),
         }
     }
 
-    /// Store freshly discovered Authorization Server metadata.
-    fn set_auth_server_metadata(&mut self, discovered: CachedAuthServerMetadata) {
-        if let TokenSource::UserAccount { metadata, .. } = self {
-            *metadata = Some(Box::new(discovered));
-        }
-    }
-
-    /// Build the token endpoint URL, form-encoded body, and optional authorization header
-    /// for a token request.
+    /// The form-encoded body and the optional `Authorization` header of a
+    /// token request.
     ///
-    /// Returns `(endpoint_url, form_body, authorization_header)`. The form body is ready
-    /// to be sent as the body of a POST request with
-    /// `Content-Type: application/x-www-form-urlencoded`. The authorization header, when
-    /// present, should be sent as the `Authorization` request header.
+    /// The form body is ready to be sent as the body of a POST request with
+    /// `Content-Type: application/x-www-form-urlencoded`.
     ///
     /// For the client credentials grant (ServiceAccount), the Atlas token endpoint requires
     /// credentials in an `Authorization: Basic` header rather than the request body.
-    ///
-    /// Clones the necessary credential data so the request can be used
-    /// after the lock is released.
-    ///
-    /// Returns `None` for UserAccount until the metadata of its Authorization
-    /// Server is known (see
-    /// [`auth_server_to_discover`](Self::auth_server_to_discover)).
-    fn build_token_request(&self) -> Option<(String, String, Option<String>)> {
+    fn token_request(&self) -> (String, Option<String>) {
         match self {
             TokenSource::UserAccount {
                 refresh_token,
-                metadata,
                 client_id,
                 ..
             } => {
-                let token_endpoint = &metadata.as_ref()?.metadata.token_endpoint;
                 let form_body = url::form_urlencoded::Serializer::new(String::new())
                     .append_pair("grant_type", "refresh_token")
                     .append_pair("refresh_token", refresh_token)
                     .append_pair("client_id", client_id)
                     .finish();
-                Some((token_endpoint.to_string(), form_body, None))
+                (form_body, None)
             }
             TokenSource::UserAccountLegacy {
                 refresh_token,
-                token_endpoint,
                 client_id,
                 ..
             } => {
@@ -255,12 +283,11 @@ impl TokenSource {
                     .append_pair("scope", "openid profile offline_access")
                     .append_pair("grant_type", "refresh_token")
                     .finish();
-                Some((token_endpoint.clone(), form_body, None))
+                (form_body, None)
             }
             TokenSource::ServiceAccount {
                 client_id,
                 client_secret,
-                token_endpoint,
                 ..
             } => {
                 let form_body = url::form_urlencoded::Serializer::new(String::new())
@@ -270,8 +297,7 @@ impl TokenSource {
                     &base64::engine::general_purpose::STANDARD,
                     format!("{client_id}:{client_secret}"),
                 );
-                let authorization = format!("Basic {credentials}");
-                Some((token_endpoint.clone(), form_body, Some(authorization)))
+                (form_body, Some(format!("Basic {credentials}")))
             }
         }
     }
@@ -539,7 +565,7 @@ impl AuthenticationLayer {
 
     fn bearer(source: TokenSource) -> Self {
         AuthenticationLayer {
-            method: AuthMethod::Bearer(Arc::new(RwLock::new(source))),
+            method: AuthMethod::Bearer(Arc::new(Mutex::new(source))),
         }
     }
 
@@ -701,7 +727,7 @@ impl<S> Layer<S> for AuthenticationLayer {
 /// # Clone Semantics
 ///
 /// `Authentication<S>` is `Clone` when `S` is `Clone`. All clones share
-/// the same token cache via `Arc<RwLock<...>>`, so a token refreshed by
+/// the same token cache via `Arc<Mutex<...>>`, so a token refreshed by
 /// one clone is immediately available to all others. This is important
 /// because Tower's `ServiceBuilder` and connection pools may clone services.
 #[derive(Clone)]
@@ -807,14 +833,14 @@ where
 ///
 /// 1. Get the cached token (or refresh if expired/missing).
 /// 2. Attach `Authorization: Bearer <token>` and send the request.
-/// 3. If the server responds with 401, invalidate the cache, refresh
-///    the token, and retry the request once.
+/// 3. If the server responds with 401, get a token that is not the
+///    rejected one, and retry the request once.
 ///
 /// The retry-on-401 logic handles the case where the access token has
 /// expired server-side but we don't know its expiry (e.g., tokens
 /// loaded from the keychain without expiry metadata).
 async fn handle_bearer_auth<S, ReqBody, ResBody>(
-    tokens: Arc<RwLock<TokenSource>>,
+    tokens: Arc<Mutex<TokenSource>>,
     mut inner: S,
     req: Request<ReqBody>,
 ) -> Result<Response<ResBody>, AuthError<S::Error>>
@@ -827,7 +853,7 @@ where
     ResBody::Data: Send,
     ResBody::Error: Send + fmt::Debug,
 {
-    let access_token = get_or_refresh_token::<S, ReqBody, ResBody>(&tokens, inner.clone()).await?;
+    let access_token = usable_token(&tokens, inner.clone(), None).await?;
 
     debug!(token_len = access_token.len(), "attaching Bearer token");
 
@@ -854,12 +880,10 @@ where
     // The server rejected our token. This typically happens when the
     // access token expired server-side but we didn't know its expiry
     // (tokens loaded from the keychain have no expiry metadata).
-    // Invalidate the cache, refresh, and retry once.
+    // Refresh, unless another request already did, and retry once.
     info!("received 401, refreshing token and retrying");
 
-    tokens.write().await.invalidate_token();
-
-    let new_token = get_or_refresh_token::<S, ReqBody, ResBody>(&tokens, inner.clone()).await?;
+    let new_token = usable_token(&tokens, inner.clone(), Some(&access_token)).await?;
 
     debug!(token_len = new_token.len(), "retrying with refreshed token");
 
@@ -888,124 +912,39 @@ fn make_bearer_header<E>(token: &str) -> Result<HeaderValue, AuthError<E>> {
     })
 }
 
-/// Ensure we have a valid access token, refreshing if necessary.
+/// The access token to send: the cached one, or a new one when that one has
+/// expired or is the token the server `rejected`.
 ///
-/// This implements **double-checked locking** to minimize lock contention:
-///
-/// 1. **Read lock** (fast path): Check if the cached token is valid.
-///    Multiple concurrent requests can do this in parallel.
-/// 2. **Discover the Authorization Server** (no lock): Only for UserAccount
-///    without fresh metadata. GET the metadata that holds the token endpoint.
-///    **Build token request** (read lock): Clone the credentials needed
-///    for the refresh call, then release the lock.
-/// 3. **HTTP call** (no lock): Ready the inner service clone and POST
-///    to the token endpoint. This is the slow part, and we do it
-///    without holding any lock so other requests can still read the cache.
-/// 4. **Write lock** (slow path): Double-check the cache (another task
-///    might have refreshed while we waited), update the cached token,
-///    and persist to the secret store.
-///
-/// The double-check in step 4 prevents redundant refreshes: if two tasks
-/// both see an expired token and both attempt to refresh, the second one
-/// to acquire the write lock will find a fresh token and skip the update.
+/// The lock is held while the token is refreshed, so requests that need a
+/// token in the meantime wait for this refresh. Without it each of them
+/// starts its own refresh, and a refresh can replace the refresh token that
+/// the others are still sending.
 ///
 /// Takes an owned clone of the inner service (rather than a reference)
 /// to avoid requiring `S: Sync`. The clone is only used if a token
 /// refresh is actually needed.
-async fn get_or_refresh_token<S, ReqBody, ResBody>(
-    tokens: &RwLock<TokenSource>,
+async fn usable_token<S, ReqBody, ResBody>(
+    tokens: &Mutex<TokenSource>,
     mut inner: S,
+    rejected: Option<&str>,
 ) -> Result<String, AuthError<S::Error>>
 where
-    S: Service<Request<ReqBody>, Response = Response<ResBody>> + Clone + Send + 'static,
+    S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     S::Future: Send,
-    S::Error: Send + fmt::Debug,
-    ReqBody: From<Bytes> + Send + 'static,
-    ResBody: Body + Send + 'static,
-    ResBody::Data: Send,
-    ResBody::Error: Send + fmt::Debug,
+    S::Error: fmt::Debug,
+    ReqBody: From<Bytes>,
+    ResBody: Body,
+    ResBody::Error: fmt::Debug,
 {
-    // Step 1: Fast path — check the cached token under a read lock.
-    {
-        let guard = tokens.read().await;
-        if let Some(token) = guard.cached_token() {
-            if !token.is_expired() {
-                debug!(
-                    expires_at = ?token.expires_at,
-                    "using cached token (not expired)"
-                );
-                return Ok(token.access_token.clone());
-            }
-            debug!(expires_at = ?token.expires_at, "cached token is expired");
-        } else {
-            debug!("no cached token available");
+    let mut source = tokens.lock().await;
+
+    match source.cached_token() {
+        Some(token) if !token.is_expired() && rejected != Some(&token.access_token) => {
+            debug!(expires_at = ?token.expires_at, "using cached token");
+            Ok(token.access_token.clone())
         }
-    } // Read lock released.
-
-    // Step 2: Discover the Authorization Server if its token endpoint is unknown.
-    let issuer = tokens.read().await.auth_server_to_discover();
-    if let Some(issuer) = issuer {
-        info!(issuer = %issuer, "discovering authorization server");
-
-        std::future::poll_fn(|cx| inner.poll_ready(cx))
-            .await
-            .map_err(AuthError::Inner)?;
-
-        let metadata = auth_server::discover(&mut inner, &issuer)
-            .await
-            .map_err(|e| AuthError::TokenAcquisitionFailed(e.to_string()))?;
-
-        tokens.write().await.set_auth_server_metadata(metadata);
+        _ => source.refresh(&mut inner).await,
     }
-
-    // Build the token request params (clone credentials while under read lock).
-    let (endpoint, form_body, authorization) = {
-        let guard = tokens.read().await;
-        guard.build_token_request().ok_or_else(|| {
-            AuthError::TokenAcquisitionFailed(
-                "the authorization server has not been discovered".to_string(),
-            )
-        })?
-    }; // Read lock released.
-
-    info!(endpoint = %endpoint, form_body_len = form_body.len(), "refreshing OAuth token");
-
-    // Step 3: Ready the inner service clone and call the token endpoint.
-    std::future::poll_fn(|cx| inner.poll_ready(cx))
-        .await
-        .map_err(AuthError::Inner)?;
-
-    let response = oauth::acquire_token(&mut inner, &endpoint, form_body, authorization)
-        .await
-        .map_err(|e| {
-            warn!(error = %e, "token acquisition failed");
-            AuthError::TokenAcquisitionFailed(e.to_string())
-        })?;
-
-    info!("token refresh successful");
-
-    // Step 4: Write lock — update the cache and persist.
-    let mut guard = tokens.write().await;
-
-    // Double-check: another task might have refreshed while we were
-    // making the HTTP call. If so, use their (newer) token.
-    if let Some(token) = guard.cached_token()
-        && !token.is_expired()
-    {
-        debug!("another task already refreshed the token");
-        return Ok(token.access_token.clone());
-    }
-
-    let cached_token = CachedToken::from_response(&response);
-    let access_token = cached_token.access_token.clone();
-    debug!(
-        expires_at = ?cached_token.expires_at,
-        has_new_refresh_token = response.refresh_token.is_some(),
-        "caching new token"
-    );
-    guard.update_token(cached_token, &response)?;
-
-    Ok(access_token)
 }
 
 // ---------------------------------------------------------------------------
@@ -1113,7 +1052,6 @@ mod tests {
     use std::convert::Infallible;
     use std::sync::Mutex;
     use std::time::Duration;
-    use tower::ServiceExt as _;
 
     use crate::secrets::{MockSecretStore, Secret};
 
@@ -1180,7 +1118,12 @@ mod tests {
                 .pop_front()
                 .expect("MockHttpService: ran out of configured responses");
 
-            Box::pin(async move { Ok(response) })
+            Box::pin(async move {
+                // Like a real request, the response is not there yet: other
+                // requests get to run in the meantime.
+                tokio::task::yield_now().await;
+                Ok(response)
+            })
         }
     }
 
@@ -1405,6 +1348,66 @@ mod tests {
         let captured = mock_svc.take_captured_requests();
         let sent: Vec<_> = captured[0].headers.get_all(AUTHORIZATION).iter().collect();
         assert_eq!(sent, ["Bearer cached-token"]);
+    }
+
+    fn service_account_layer(cached_token: CachedToken) -> AuthenticationLayer {
+        AuthenticationLayer::bearer(TokenSource::ServiceAccount {
+            cached_token: Some(cached_token),
+            client_id: "my-client-id".into(),
+            client_secret: "my-client-secret".into(),
+            token_endpoint: "https://example.com/token".into(),
+            store: None,
+        })
+    }
+
+    fn token_requests(captured: &[CapturedRequest]) -> usize {
+        captured
+            .iter()
+            .filter(|request| request.uri == "https://example.com/token")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_with_an_expired_token_refresh_it_once() {
+        let expired = Timestamp::now() - Duration::from_secs(60);
+        let layer = service_account_layer(CachedToken::new("old-token".into(), Some(expired)));
+        let mock_svc = MockHttpService::new(vec![
+            token_endpoint_response("new-token", None, Some(3600)),
+            ok_response(),
+            ok_response(),
+        ]);
+
+        let (first, second) =
+            tokio::join!(call_api(&layer, &mock_svc), call_api(&layer, &mock_svc));
+
+        assert_eq!(first.unwrap(), StatusCode::OK);
+        assert_eq!(second.unwrap(), StatusCode::OK);
+        let captured = mock_svc.take_captured_requests();
+        assert_eq!(token_requests(&captured), 1);
+        assert_eq!(captured[1].headers[AUTHORIZATION], "Bearer new-token");
+        assert_eq!(captured[2].headers[AUTHORIZATION], "Bearer new-token");
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_with_a_rejected_token_refresh_it_once() {
+        let layer = service_account_layer(CachedToken::new("old-token".into(), None));
+        let mock_svc = MockHttpService::new(vec![
+            unauthorized_response(),
+            unauthorized_response(),
+            token_endpoint_response("new-token", None, Some(3600)),
+            ok_response(),
+            ok_response(),
+        ]);
+
+        let (first, second) =
+            tokio::join!(call_api(&layer, &mock_svc), call_api(&layer, &mock_svc));
+
+        assert_eq!(first.unwrap(), StatusCode::OK);
+        assert_eq!(second.unwrap(), StatusCode::OK);
+        let captured = mock_svc.take_captured_requests();
+        assert_eq!(token_requests(&captured), 1);
+        assert_eq!(captured[3].headers[AUTHORIZATION], "Bearer new-token");
+        assert_eq!(captured[4].headers[AUTHORIZATION], "Bearer new-token");
     }
 
     // -- Retry Tests --
@@ -1877,16 +1880,15 @@ mod tests {
         let AuthMethod::Bearer(tokens) = &layer.method else {
             panic!("a user account uses a bearer token");
         };
-        let request = tokens.blocking_read().build_token_request();
+        let request = tokens.blocking_lock().token_request();
 
         assert_eq!(
             request,
-            Some((
-                format!("{ISSUER}/token"),
+            (
                 "grant_type=refresh_token&refresh_token=old-refresh-token&client_id=test-client-id"
                     .to_string(),
                 None,
-            ))
+            )
         );
     }
 
