@@ -705,9 +705,7 @@ impl AuthenticationLayer {
             (AuthType::UserAccountLegacy, Secret::UserAccount(ua)) => {
                 debug!(
                     access_token_len = ua.access_token.len(),
-                    access_token_prefix = &ua.access_token[..ua.access_token.len().min(12)],
                     refresh_token_len = ua.refresh_token.len(),
-                    refresh_token_prefix = &ua.refresh_token[..ua.refresh_token.len().min(12)],
                     token_endpoint = %user_account_token_endpoint,
                     client_id = %client_id,
                     base_url = %base_url,
@@ -906,11 +904,7 @@ where
 {
     let access_token = get_or_refresh_token::<S, ReqBody, ResBody>(&state, inner.clone()).await?;
 
-    debug!(
-        token_prefix = &access_token[..access_token.len().min(8)],
-        token_len = access_token.len(),
-        "attaching Bearer token"
-    );
+    debug!(token_len = access_token.len(), "attaching Bearer token");
 
     // Save request parts for a potential retry (same pattern as digest auth).
     let method = req.method().clone();
@@ -945,11 +939,7 @@ where
 
     let new_token = get_or_refresh_token::<S, ReqBody, ResBody>(&state, inner.clone()).await?;
 
-    debug!(
-        token_prefix = &new_token[..new_token.len().min(8)],
-        token_len = new_token.len(),
-        "retrying with refreshed token"
-    );
+    debug!(token_len = new_token.len(), "retrying with refreshed token");
 
     // Rebuild the request with the new token.
     let mut retry_req = Request::new(body_clone);
@@ -1061,7 +1051,6 @@ where
     }; // Read lock released.
 
     info!(endpoint = %endpoint, form_body_len = form_body.len(), "refreshing OAuth token");
-    debug!(form_body = %form_body, "token request body");
 
     // Step 3: Ready the inner service clone and call the token endpoint.
     std::future::poll_fn(|cx| inner.poll_ready(cx))
