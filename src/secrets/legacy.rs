@@ -36,11 +36,13 @@ impl SecretStore for LegacySecretStore {
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
         let mut toml_table = get_toml_table(&self.path)?;
-        let mut profile_table = toml_table
+        let profile = toml_table
             .entry(profile_name.as_str())
-            .or_insert(toml::Value::Table(Table::new()));
-        let toml::Value::Table(profile_table) = &mut profile_table else {
-            return Ok(());
+            .or_insert(Value::Table(Table::new()));
+        let Value::Table(profile_table) = profile else {
+            return Err(SecretStoreError::InvalidKeyStoreFormat {
+                reason: format!("Profile {profile_name} is not a table"),
+            });
         };
 
         for (key, value) in secret.into_entries() {

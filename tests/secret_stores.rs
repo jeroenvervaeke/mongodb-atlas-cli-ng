@@ -188,6 +188,23 @@ fn legacy_store_rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
 }
 
 #[test]
+fn legacy_store_does_not_set_a_secret_in_a_profile_that_is_not_a_table() {
+    let file = file_with("default = 'not a table'\n");
+    let mut store = LegacySecretStore::new(file.path().to_path_buf());
+
+    let result = store.set(
+        &profile("default"),
+        Secret::ApiKeys(ApiKeys::new("public".into(), "private".into())),
+    );
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+    assert_eq!(content(&file), "default = 'not a table'\n");
+}
+
+#[test]
 fn legacy_store_get_api_keys_profile() {
     let expected = Secret::ApiKeys(ApiKeys::new(
         "api_keys-1234567890".to_string(),
