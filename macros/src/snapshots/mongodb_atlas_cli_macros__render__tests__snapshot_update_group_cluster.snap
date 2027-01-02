@@ -1,6 +1,6 @@
 ---
 source: macros/src/render.rs
-expression: formatted
+expression: "rendered(args, &minimal_struct(\"UpdateGroupClusterRequest\"))"
 ---
 mod __generated {
     #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,6 +1,6 @@
 ---
 source: macros/src/render.rs
-expression: "render_to_formatted_string(&code, &original)"
+expression: "rendered(args, &original)"
 ---
 mod __generated {
     #[allow(dead_code)]

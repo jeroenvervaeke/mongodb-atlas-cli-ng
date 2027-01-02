@@ -1,6 +1,6 @@
 ---
 source: macros/src/render.rs
-expression: formatted
+expression: "rendered(args, &minimal_struct(\"ListGroupClustersRequest\"))"
 ---
 mod __generated {
     #[allow(dead_code)]

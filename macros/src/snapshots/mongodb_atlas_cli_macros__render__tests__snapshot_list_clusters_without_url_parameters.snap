@@ -1,0 +1,40 @@
+---
+source: macros/src/render.rs
+expression: "rendered(args, &minimal_struct(\"ListClustersRequest\"))"
+---
+mod __generated {
+    #[allow(dead_code)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct ListClustersRequest {}
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    #[derive(::typed_builder::TypedBuilder)]
+    pub struct ListClustersOperation {
+        #[builder(default)]
+        pub pagination: ::mongodb_atlas_cli::atlas::paginated::PaginationRequest,
+    }
+    impl ::mongodb_atlas_cli::atlas::Operation for ListClustersOperation {
+        type Response = ::mongodb_atlas_cli::atlas::paginated::PaginatedResponse<
+            ClusterDescription20240805,
+        >;
+        fn method(&self) -> ::http::Method {
+            ::http::Method::GET
+        }
+        fn url(&self) -> String {
+            let mut url = "/api/atlas/v2/clusters".to_string();
+            self.pagination.append_to(&mut url);
+            url
+        }
+        fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+            ::mongodb_atlas_cli::atlas::Version::date(2024, 8, 5)
+        }
+        fn parse_response(
+            bytes: ::bytes::Bytes,
+        ) -> ::std::result::Result<
+            Self::Response,
+            ::mongodb_atlas_cli::atlas::OperationError,
+        > {
+            ::serde_json::from_slice(&bytes)
+                .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
+        }
+    }
+}

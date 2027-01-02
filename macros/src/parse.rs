@@ -1,26 +1,29 @@
-//! Parses the arguments of `#[operation]` and the `#[header]` fields of a struct into an IR.
+//! Parses the arguments of `#[operation]` and the `#[header]` fields of a struct.
 
 use std::collections::HashSet;
 
 use darling::{ast::NestedMeta, util::Flag, Error, FromField, FromMeta, Result};
 use jiff::civil::Date;
 use proc_macro2::TokenStream;
-use quote::ToTokens;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, Type};
 
-/// Intermediate representation after parsing the struct and its attributes.
+/// What `#[operation]` has to generate code for.
 #[derive(Debug, Clone)]
 pub struct ParsedInput {
-    pub struct_name: String,
-    pub method: String,
+    /// The name of the request struct.
+    pub request: Ident,
+    pub method: Ident,
     pub version: Version,
-    pub url_template: String,
-    pub url_param_names: Vec<String>,
-    pub is_paginated: bool,
-    pub response_type: String,
-    /// "json" (default) or "gzip"
-    pub response_format: String,
+    pub url: UrlTemplate,
+    pub response: Response,
     pub header_params: Vec<HeaderParam>,
+}
+
+impl ParsedInput {
+    /// Whether the request struct is sent as the body of the request.
+    pub fn has_body(&self) -> bool {
+        has_body(&self.method)
+    }
 }
 
 /// The version of the Atlas Admin API that an operation is written for.
@@ -29,6 +32,35 @@ pub enum Version {
     Date(Date),
     Preview,
     Upcoming(Date),
+}
+
+/// A URL with `{param}` placeholders, like `/groups/{group_id}/clusters`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlTemplate {
+    pub template: String,
+    pub params: Vec<Ident>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Response {
+    /// A binary download, always `bytes::Bytes`.
+    Gzip,
+    Json {
+        paginated: bool,
+        ty: Box<Type>,
+    },
+}
+
+impl Response {
+    pub fn is_paginated(&self) -> bool {
+        matches!(
+            self,
+            Self::Json {
+                paginated: true,
+                ..
+            }
+        )
+    }
 }
 
 /// An optional boolean header parameter of an operation.
@@ -44,36 +76,22 @@ pub struct HeaderParam {
 /// Parse the arguments of `#[operation(...)]` and the struct below it into `ParsedInput`.
 pub fn parse(args: TokenStream, item: &ItemStruct) -> Result<ParsedInput> {
     let args = OperationArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
-    let method = args.method.to_string();
 
     let mut errors = Error::accumulator();
     let header_params = errors.handle(parse_header_params(&item.fields));
-    if !has_body(&method) {
-        errors.handle(reject_unsent_fields(&method, &item.fields));
+    if !has_body(&args.method) {
+        errors.handle(reject_unsent_fields(&args.method, &item.fields));
     }
     let header_params = errors.finish_with(header_params)?.unwrap_or_default();
 
-    let (is_paginated, response_type, response_format) = match args.response {
-        Response::Gzip => (false, "bytes::Bytes".to_string(), "gzip"),
-        Response::Json { paginated, ty } => (paginated, ty.to_token_stream().to_string(), "json"),
-    };
-
     Ok(ParsedInput {
-        struct_name: item.ident.to_string(),
-        method,
+        request: item.ident.clone(),
+        method: args.method,
         version: args.version,
-        url_param_names: extract_url_param_names(&args.url),
-        url_template: args.url,
-        is_paginated,
-        response_type,
-        response_format: response_format.to_string(),
+        url: args.url,
+        response: args.response,
         header_params,
     })
-}
-
-/// Whether a request with this method sends the request struct as its body.
-pub fn has_body(method: &str) -> bool {
-    method != "GET" && method != "DELETE"
 }
 
 /// Whether a field has the `#[header(name = "Name")]` attribute.
@@ -81,17 +99,9 @@ pub fn is_header_param(field: &Field) -> bool {
     field.attrs.iter().any(|a| a.path().is_ident("header"))
 }
 
-/// Extract URL parameter names from a template string, e.g. "/groups/{group_id}/x" -> ["group_id"].
-pub fn extract_url_param_names(template: &str) -> Vec<String> {
-    let mut params = Vec::new();
-    let mut chars = template.chars();
-    while let Some(c) = chars.next() {
-        if c == '{' {
-            let param: String = chars.by_ref().take_while(|&c| c != '}').collect();
-            params.push(param);
-        }
-    }
-    params
+/// Whether a request with this method sends the request struct as its body.
+fn has_body(method: &Ident) -> bool {
+    method != "GET" && method != "DELETE"
 }
 
 /// The arguments of `#[operation(...)]`.
@@ -99,7 +109,7 @@ pub fn extract_url_param_names(template: &str) -> Vec<String> {
 struct OperationArgs {
     method: Ident,
     version: Version,
-    url: String,
+    url: UrlTemplate,
     #[darling(and_then = ResponseArgs::into_response)]
     response: Response,
 }
@@ -121,6 +131,32 @@ impl FromMeta for Version {
     }
 }
 
+impl FromMeta for UrlTemplate {
+    fn from_string(template: &str) -> Result<Self> {
+        let params = placeholders(template)
+            .map(|name| {
+                syn::parse_str(name).map_err(|_| {
+                    Error::custom(format!(
+                        "`{{{name}}}` is not a URL parameter: put a field name between the braces"
+                    ))
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            template: template.to_string(),
+            params,
+        })
+    }
+}
+
+/// What is between the braces of a template: `/groups/{group_id}/x` gives `group_id`.
+fn placeholders(template: &str) -> impl Iterator<Item = &str> {
+    template
+        .split('{')
+        .skip(1)
+        .map(|rest| rest.split_once('}').map_or(rest, |(name, _)| name))
+}
+
 /// A calendar date, written as `YYYY-MM-DD`.
 fn parse_date(date: &str) -> Option<Date> {
     let parsed: Date = date.parse().ok()?;
@@ -136,11 +172,6 @@ struct ResponseArgs {
     // `map` because darling reads `Vec<T>` as a `Type`, but not as an `Option<Type>`.
     #[darling(rename = "type", map = Some, default)]
     ty: Option<Type>,
-}
-
-enum Response {
-    Gzip,
-    Json { paginated: bool, ty: Box<Type> },
 }
 
 impl ResponseArgs {
@@ -220,7 +251,7 @@ fn parse_header_param(field: &Field) -> Result<HeaderParam> {
 }
 
 /// Without a body, only the header parameters of the request struct are sent.
-fn reject_unsent_fields(method: &str, fields: &Fields) -> Result<()> {
+fn reject_unsent_fields(method: &Ident, fields: &Fields) -> Result<()> {
     let mut errors = Error::accumulator();
     for field in fields.iter().filter(|field| !is_header_param(field)) {
         errors.push(
@@ -240,25 +271,18 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn extract_url_params_empty() {
-        assert!(extract_url_param_names("/api/foo").is_empty());
-    }
+    #[rstest]
+    #[case::none("/api/foo", &[])]
+    #[case::one("/api/groups/{group_id}/clusters", &["group_id"])]
+    #[case::several("/groups/{group_id}/clusters/{cluster_id}.gz", &["group_id", "cluster_id"])]
+    fn url_parameters_are_the_placeholders_of_the_template(
+        #[case] template: &str,
+        #[case] expected: &[&str],
+    ) {
+        let url = UrlTemplate::from_string(template).unwrap();
 
-    #[test]
-    fn extract_url_params_single() {
-        assert_eq!(
-            extract_url_param_names("/api/groups/{group_id}/clusters"),
-            vec!["group_id"]
-        );
-    }
-
-    #[test]
-    fn extract_url_params_multiple() {
-        assert_eq!(
-            extract_url_param_names("/groups/{group_id}/clusters/{cluster_id}"),
-            vec!["group_id", "cluster_id"]
-        );
+        assert_eq!(url.params, expected);
+        assert_eq!(url.template, template);
     }
 
     const ARGS: &str = r#"method = POST, version = "2024-08-05", url = "/x", response(type = T)"#;
@@ -286,24 +310,22 @@ mod tests {
             .collect()
     }
 
+    fn json(paginated: bool, ty: &str) -> Response {
+        Response::Json {
+            paginated,
+            ty: Box::new(syn::parse_str(ty).unwrap()),
+        }
+    }
+
     #[rstest]
-    #[case::json("response(type = T)", false, "T", "json")]
-    #[case::paginated("response(paginated, type = T)", true, "T", "json")]
-    #[case::generic("response(type = Vec<T>)", false, "Vec < T >", "json")]
-    #[case::gzip("response(gzip)", false, "bytes::Bytes", "gzip")]
-    fn response_arguments(
-        #[case] response: &str,
-        #[case] is_paginated: bool,
-        #[case] response_type: &str,
-        #[case] response_format: &str,
-    ) {
+    #[case::json("response(type = T)", json(false, "T"))]
+    #[case::paginated("response(paginated, type = T)", json(true, "T"))]
+    #[case::generic("response(type = Vec<T>)", json(false, "Vec<T>"))]
+    #[case::gzip("response(gzip)", Response::Gzip)]
+    fn response_arguments(#[case] response: &str, #[case] expected: Response) {
         let args = format!(r#"method = GET, version = "preview", url = "/x", {response}"#);
 
-        let parsed = parse_str(&args, "struct R {}").unwrap();
-
-        assert_eq!(parsed.is_paginated, is_paginated);
-        assert_eq!(parsed.response_type, response_type);
-        assert_eq!(parsed.response_format, response_format);
+        assert_eq!(parse_str(&args, "struct R {}").unwrap().response, expected);
     }
 
     #[rstest]
@@ -359,6 +381,13 @@ mod tests {
     #[case::url_without_quotes(
         r#"version = "preview", url = /x, response(type = T)"#,
         &[("expected an expression", "/")]
+    )]
+    #[case::url_parameter_is_not_a_field_name(
+        r#"version = "preview", url = "/groups/{group-id}/{}", response(type = T)"#,
+        &[(
+            "`{group-id}` is not a URL parameter: put a field name between the braces",
+            r#""/groups/{group-id}/{}""#,
+        )]
     )]
     #[case::url_is_a_number(
         r#"version = "preview", url = 5, response(type = T)"#,

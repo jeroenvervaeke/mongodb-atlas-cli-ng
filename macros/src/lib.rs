@@ -1,7 +1,6 @@
 //! Procedural macros for `mongodb-atlas-cli`: `#[operation]` attribute to generate
 //! `Operation` trait implementations from declarative request structs.
 
-mod model;
 mod parse;
 mod render;
 
@@ -46,10 +45,8 @@ use syn::parse_macro_input;
 #[proc_macro_attribute]
 pub fn operation(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::ItemStruct);
-    let parsed = match parse::parse(attr.into(), &item) {
-        Ok(p) => p,
-        Err(e) => return e.write_errors().into(),
-    };
-    let code = model::GeneratedCode::from_parsed(parsed);
-    render::render(&code, &item).into()
+    match parse::parse(attr.into(), &item) {
+        Ok(operation) => render::render(&operation, &item).into(),
+        Err(e) => e.write_errors().into(),
+    }
 }

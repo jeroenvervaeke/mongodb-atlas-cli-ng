@@ -1,31 +1,233 @@
-//! Renders `GeneratedCode` and the original struct into a `TokenStream`.
+//! Renders the parsed `#[operation]` and the original struct into a `TokenStream`.
 
 use jiff::civil::Date;
 use proc_macro2::{Literal, TokenStream};
-use quote::{quote, ToTokens};
-use syn::parse_str;
+use quote::{format_ident, quote, ToTokens};
+use syn::{Attribute, Fields, Ident, ItemStruct};
 
-use crate::model::{
-    GeneratedCode, GeneratedHeaderParams, GeneratedOperationImpl, GeneratedStruct, ResponseFormat,
-};
-use crate::parse::{is_header_param, Version};
+use crate::parse::{is_header_param, HeaderParam, ParsedInput, Response, Version};
 
-/// Header parameters move to their own struct, so the request struct loses them.
-fn strip_header_fields(fields: &mut syn::Fields) {
-    if let syn::Fields::Named(fields) = fields {
+/// Produce the full token stream: the original struct (without header fields),
+/// the url params struct and header params struct (if any), the operation struct and its impl.
+pub fn render(operation: &ParsedInput, original: &ItemStruct) -> TokenStream {
+    let names = Names::of(&operation.request);
+    let request_struct = render_request_struct(operation, original);
+    let url_params_struct = (!operation.url.params.is_empty())
+        .then(|| render_url_params_struct(&names.url_params, &operation.url.params));
+    let header_params_struct = (!operation.header_params.is_empty())
+        .then(|| render_header_params_struct(&names.header_params, &operation.header_params));
+    let operation_struct = render_operation_struct(operation, &names, &original.attrs);
+    let operation_impl = render_operation_impl(operation, &names.operation);
+
+    quote! {
+        #request_struct
+
+        #url_params_struct
+
+        #header_params_struct
+
+        #operation_struct
+
+        #operation_impl
+    }
+}
+
+/// The names of the generated types.
+struct Names {
+    operation: Ident,
+    url_params: Ident,
+    header_params: Ident,
+}
+
+impl Names {
+    /// `GetClusterRequest` gives `GetClusterOperation`: a `Request` suffix is left out.
+    fn of(request: &Ident) -> Self {
+        let request = request.to_string();
+        let base = request.strip_suffix("Request").unwrap_or(&request);
+        Self {
+            operation: format_ident!("{base}Operation"),
+            url_params: format_ident!("{base}OperationUrlParams"),
+            header_params: format_ident!("{base}OperationHeaderParams"),
+        }
+    }
+}
+
+/// The original struct. Header parameters move to their own struct, so it loses them.
+fn render_request_struct(operation: &ParsedInput, original: &ItemStruct) -> TokenStream {
+    let mut item = original.clone();
+    if let Fields::Named(fields) = &mut item.fields {
         fields.named = std::mem::take(&mut fields.named)
             .into_iter()
             .filter(|field| !is_header_param(field))
             .collect();
     }
+
+    if operation.has_body() {
+        // Body structs are serialized and sent as JSON; inject Serialize automatically
+        // so users don't have to add it manually.
+        item.attrs
+            .push(syn::parse_quote!(#[derive(::serde::Serialize)]));
+    } else {
+        // For GET/DELETE there is no body field referencing this struct, so inject
+        // #[allow(dead_code)] into the generated output so the user can still
+        // derive traits without seeing a dead_code warning in their own source.
+        item.attrs.insert(0, syn::parse_quote!(#[allow(dead_code)]));
+    }
+
+    item.to_token_stream()
 }
 
-fn path_from_type_string(s: &str) -> syn::Type {
-    if s == "PaginationRequest" {
-        parse_str::<syn::Type>("::mongodb_atlas_cli::atlas::paginated::PaginationRequest")
-            .expect("PaginationRequest path is valid")
+fn render_url_params_struct(name: &Ident, params: &[Ident]) -> TokenStream {
+    quote! {
+        #[derive(Debug, Default, Clone, PartialEq, Eq)]
+        #[derive(::typed_builder::TypedBuilder)]
+        pub struct #name {
+            #(pub #params: String),*
+        }
+    }
+}
+
+/// Every field is optional, so the builder takes the bare value and defaults to `None`.
+fn render_header_params_struct(name: &Ident, params: &[HeaderParam]) -> TokenStream {
+    let fields = params.iter().map(|p| {
+        let attrs = &p.attrs;
+        let field = &p.field;
+        quote! { #(#attrs)* #[builder(default, setter(strip_option))] pub #field: Option<bool> }
+    });
+    quote! {
+        #[derive(Debug, Default, Clone, PartialEq, Eq)]
+        #[derive(::typed_builder::TypedBuilder)]
+        pub struct #name {
+            #(#fields),*
+        }
+    }
+}
+
+/// The operation struct, with the derives of the original struct.
+/// `TypedBuilder` is always added so callers get a builder for free.
+fn render_operation_struct(
+    operation: &ParsedInput,
+    names: &Names,
+    original_attrs: &[Attribute],
+) -> TokenStream {
+    let Names {
+        operation: name,
+        url_params,
+        header_params,
+    } = names;
+    let request = &operation.request;
+    let derive_attrs = extract_derive_attrs(original_attrs);
+
+    let url_parameters =
+        (!operation.url.params.is_empty()).then(|| quote! { pub url_parameters: #url_params, });
+    let header_parameters = (!operation.header_params.is_empty()).then(|| {
+        quote! { #[builder(default)] pub header_parameters: #header_params, }
+    });
+    let pagination = operation.response.is_paginated().then(|| {
+        quote! {
+            #[builder(default)]
+            pub pagination: ::mongodb_atlas_cli::atlas::paginated::PaginationRequest,
+        }
+    });
+    let body = operation.has_body().then(|| quote! { pub body: #request, });
+
+    quote! {
+        #derive_attrs
+        #[derive(::typed_builder::TypedBuilder)]
+        pub struct #name {
+            #url_parameters
+            #header_parameters
+            #pagination
+            #body
+        }
+    }
+}
+
+/// Extract `#[derive(...)]` attributes from the original struct to forward onto generated types.
+/// Falls back to `#[derive(Debug)]` when the original has no derives.
+fn extract_derive_attrs(attrs: &[Attribute]) -> TokenStream {
+    let derives: Vec<_> = attrs
+        .iter()
+        .filter(|a| a.path().is_ident("derive"))
+        .collect();
+    if derives.is_empty() {
+        quote! { #[derive(Debug)] }
     } else {
-        parse_str::<syn::Type>(s).unwrap_or_else(|_| parse_str("()").unwrap())
+        quote! { #(#derives)* }
+    }
+}
+
+fn render_operation_impl(operation: &ParsedInput, struct_name: &Ident) -> TokenStream {
+    let method = &operation.method;
+    let version = version_to_tokens(&operation.version);
+    let url_body = render_url_body(operation);
+
+    let (response_ty, response_type_impl, parse_response) = match &operation.response {
+        Response::Gzip => (
+            quote! { bytes::Bytes },
+            quote! {
+                fn response_type(&self) -> ::mongodb_atlas_cli::atlas::ResponseType {
+                    ::mongodb_atlas_cli::atlas::ResponseType::Gzip
+                }
+            },
+            quote! { ::std::result::Result::Ok(bytes) },
+        ),
+        Response::Json { paginated, ty } => (
+            if *paginated {
+                quote! { ::mongodb_atlas_cli::atlas::paginated::PaginatedResponse<#ty> }
+            } else {
+                quote! { #ty }
+            },
+            quote! {},
+            quote! {
+                ::serde_json::from_slice(&bytes)
+                    .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
+            },
+        ),
+    };
+
+    let request_body_impl = operation.has_body().then(|| {
+        quote! {
+            fn request_body(&self) -> ::bytes::Bytes {
+                ::serde_json::to_vec(&self.body)
+                    .map(::bytes::Bytes::from)
+                    .unwrap_or_default()
+            }
+        }
+    });
+
+    let headers_impl = (!operation.header_params.is_empty())
+        .then(|| render_headers_impl(&operation.header_params));
+
+    quote! {
+        impl ::mongodb_atlas_cli::atlas::Operation for #struct_name {
+            type Response = #response_ty;
+
+            fn method(&self) -> ::http::Method {
+                ::http::Method::#method
+            }
+
+            fn url(&self) -> String {
+                #url_body
+            }
+
+            fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
+                #version
+            }
+
+            #response_type_impl
+
+            fn parse_response(
+                bytes: ::bytes::Bytes,
+            ) -> ::std::result::Result<Self::Response, ::mongodb_atlas_cli::atlas::OperationError>
+            {
+                #parse_response
+            }
+
+            #request_body_impl
+
+            #headers_impl
+        }
     }
 }
 
@@ -50,78 +252,54 @@ fn version_to_tokens(version: &Version) -> TokenStream {
     }
 }
 
-/// Extract `#[derive(...)]` attributes from the original struct to forward onto generated types.
-/// Falls back to `#[derive(Debug)]` when the original has no derives.
-fn extract_derive_attrs(attrs: &[syn::Attribute]) -> TokenStream {
-    let derives: Vec<_> = attrs
-        .iter()
-        .filter(|a| a.path().is_ident("derive"))
-        .collect();
-    if derives.is_empty() {
-        quote! { #[derive(Debug)] }
-    } else {
-        quote! { #(#derives)* }
-    }
-}
+fn render_url_body(operation: &ParsedInput) -> TokenStream {
+    let params = &operation.url.params;
+    let format_string = url_template_to_format_string(&operation.url.template);
 
-/// Emit the operation struct, forwarding the derive attributes from the original struct.
-/// `TypedBuilder` is always added so callers get a builder for free.
-fn emit_operation_struct(s: &GeneratedStruct, derive_attrs: TokenStream) -> TokenStream {
-    let name = syn::Ident::new(&s.name, proc_macro2::Span::call_site());
-    let fields = s.fields.iter().map(|f| {
-        let fname = syn::Ident::new(&f.name, proc_macro2::Span::call_site());
-        let fty = path_from_type_string(&f.ty);
-        let builder_attr = if f.builder_default {
-            quote! { #[builder(default)] }
+    if params.is_empty() {
+        if operation.response.is_paginated() {
+            quote! {
+                let mut url = #format_string.to_string();
+                self.pagination.append_to(&mut url);
+                url
+            }
         } else {
-            quote! {}
-        };
-        quote! { #builder_attr pub #fname: #fty }
-    });
-    quote! {
-        #derive_attrs
-        #[derive(::typed_builder::TypedBuilder)]
-        pub struct #name {
-            #(#fields),*
+            quote! {
+                #format_string.to_string()
+            }
+        }
+    } else if operation.response.is_paginated() {
+        quote! {
+            let mut url = format!(#format_string, #(self.url_parameters.#params),*);
+            self.pagination.append_to(&mut url);
+            url
+        }
+    } else {
+        quote! {
+            format!(#format_string, #(self.url_parameters.#params),*)
         }
     }
 }
 
-fn emit_url_params_struct(s: &GeneratedStruct) -> TokenStream {
-    let name = syn::Ident::new(&s.name, proc_macro2::Span::call_site());
-    let fields = s.fields.iter().map(|f| {
-        let fname = syn::Ident::new(&f.name, proc_macro2::Span::call_site());
-        quote! { pub #fname: String }
-    });
-    quote! {
-        #[derive(Debug, Default, Clone, PartialEq, Eq)]
-        #[derive(::typed_builder::TypedBuilder)]
-        pub struct #name {
-            #(#fields),*
+/// Convert a URL template with `{param}` placeholders to a format! string with `{}`.
+fn url_template_to_format_string(template: &str) -> String {
+    let mut result = String::new();
+    let mut chars = template.chars();
+    while let Some(c) = chars.next() {
+        if c == '{' {
+            result.push_str("{}");
+            // Skip past the param name and the closing '}' (take_while consumes it when checking)
+            let _: String = chars.by_ref().take_while(|&c| c != '}').collect();
+        } else {
+            result.push(c);
         }
     }
-}
-
-/// Every field is optional, so the builder takes the bare value and defaults to `None`.
-fn emit_header_params_struct(s: &GeneratedHeaderParams) -> TokenStream {
-    let name = syn::Ident::new(&s.name, proc_macro2::Span::call_site());
-    let fields = s.params.iter().map(|p| {
-        let attrs = &p.attrs;
-        let field = &p.field;
-        quote! { #(#attrs)* #[builder(default, setter(strip_option))] pub #field: Option<bool> }
-    });
-    quote! {
-        #[derive(Debug, Default, Clone, PartialEq, Eq)]
-        #[derive(::typed_builder::TypedBuilder)]
-        pub struct #name {
-            #(#fields),*
-        }
-    }
+    result
 }
 
 /// The `headers` method of an operation with header parameters.
-fn emit_headers_impl(s: &GeneratedHeaderParams) -> TokenStream {
-    let inserts = s.params.iter().map(|p| {
+fn render_headers_impl(params: &[HeaderParam]) -> TokenStream {
+    let inserts = params.iter().map(|p| {
         let field = &p.field;
         let header_name = &p.header_name;
         // `from_static` in a const rejects an invalid header name at compile time.
@@ -143,349 +321,153 @@ fn emit_headers_impl(s: &GeneratedHeaderParams) -> TokenStream {
     }
 }
 
-fn emit_operation_impl(
-    impl_: &GeneratedOperationImpl,
-    has_body: bool,
-    header_params: Option<&GeneratedHeaderParams>,
-) -> TokenStream {
-    let struct_name = syn::Ident::new(&impl_.struct_name, proc_macro2::Span::call_site());
-    let method = syn::Ident::new(&impl_.method, proc_macro2::Span::call_site());
-    let response_type = path_from_type_string(&impl_.response_type);
-    let version = version_to_tokens(&impl_.version);
-
-    let response_ty = if impl_.is_paginated {
-        quote! { ::mongodb_atlas_cli::atlas::paginated::PaginatedResponse<#response_type> }
-    } else {
-        quote! { #response_type }
-    };
-
-    let format_args: Vec<_> = impl_
-        .url_param_names
-        .iter()
-        .map(|n| {
-            let id = syn::Ident::new(n, proc_macro2::Span::call_site());
-            quote! { self.url_parameters.#id }
-        })
-        .collect();
-    let url_format_lit = syn::LitStr::new(&impl_.url_format_string, proc_macro2::Span::call_site());
-
-    let url_body = if impl_.url_param_names.is_empty() {
-        if impl_.is_paginated {
-            quote! {
-                let mut url = #url_format_lit.to_string();
-                self.pagination.append_to(&mut url);
-                url
-            }
-        } else {
-            quote! {
-                #url_format_lit.to_string()
-            }
-        }
-    } else if impl_.is_paginated {
-        quote! {
-            let mut url = format!(#url_format_lit, #(#format_args),*);
-            self.pagination.append_to(&mut url);
-            url
-        }
-    } else {
-        quote! {
-            format!(#url_format_lit, #(#format_args),*)
-        }
-    };
-
-    let request_body_impl = if has_body {
-        quote! {
-            fn request_body(&self) -> ::bytes::Bytes {
-                ::serde_json::to_vec(&self.body)
-                    .map(::bytes::Bytes::from)
-                    .unwrap_or_default()
-            }
-        }
-    } else {
-        quote! {}
-    };
-
-    let headers_impl = header_params.map(emit_headers_impl);
-
-    let response_type_impl = match impl_.response_format {
-        ResponseFormat::Json => quote! {},
-        ResponseFormat::Gzip => quote! {
-            fn response_type(&self) -> ::mongodb_atlas_cli::atlas::ResponseType {
-                ::mongodb_atlas_cli::atlas::ResponseType::Gzip
-            }
-        },
-    };
-
-    let parse_response_impl = match impl_.response_format {
-        ResponseFormat::Json => quote! {
-            fn parse_response(
-                bytes: ::bytes::Bytes,
-            ) -> ::std::result::Result<Self::Response, ::mongodb_atlas_cli::atlas::OperationError>
-            {
-                ::serde_json::from_slice(&bytes)
-                    .map_err(::mongodb_atlas_cli::atlas::OperationError::Deserialize)
-            }
-        },
-        ResponseFormat::Gzip => quote! {
-            fn parse_response(
-                bytes: ::bytes::Bytes,
-            ) -> ::std::result::Result<Self::Response, ::mongodb_atlas_cli::atlas::OperationError>
-            {
-                ::std::result::Result::Ok(bytes)
-            }
-        },
-    };
-
-    quote! {
-        impl ::mongodb_atlas_cli::atlas::Operation for #struct_name {
-            type Response = #response_ty;
-
-            fn method(&self) -> ::http::Method {
-                ::http::Method::#method
-            }
-
-            fn url(&self) -> String {
-                #url_body
-            }
-
-            fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-                #version
-            }
-
-            #response_type_impl
-
-            #parse_response_impl
-
-            #request_body_impl
-
-            #headers_impl
-        }
-    }
-}
-
-/// Format rendered token stream as a string for snapshot testing.
-#[cfg(test)]
-pub fn render_to_formatted_string(code: &GeneratedCode, original: &syn::ItemStruct) -> String {
-    let tokens = render(code, original);
-    // Wrap in a mod so we have a single parseable item (File expects top-level items).
-    let wrapped = quote::quote! {
-        mod __generated {
-            #tokens
-        }
-    };
-    let file = syn::parse2::<syn::File>(wrapped).expect("generated code should be valid Rust");
-    prettyplease::unparse(&file)
-}
-
-/// Produce the full token stream: the original struct (without header fields),
-/// the url params struct and header params struct (if any), the operation struct and its impl.
-pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
-    let derive_attrs = extract_derive_attrs(&original.attrs);
-    let url_params_blocks: Vec<_> = code
-        .url_params_struct
-        .as_ref()
-        .map(emit_url_params_struct)
-        .into_iter()
-        .collect();
-    let header_params_struct = code
-        .header_params_struct
-        .as_ref()
-        .map(emit_header_params_struct);
-    let operation_struct = emit_operation_struct(&code.operation_struct, derive_attrs);
-    let operation_impl = emit_operation_impl(
-        &code.operation_impl,
-        code.has_body,
-        code.header_params_struct.as_ref(),
-    );
-
-    let mut item = original.clone();
-    strip_header_fields(&mut item.fields);
-
-    if code.has_body {
-        // Body structs are serialized and sent as JSON; inject Serialize automatically
-        // so users don't have to add it manually.
-        let serialize: syn::Attribute = syn::parse_quote!(#[derive(::serde::Serialize)]);
-        item.attrs.push(serialize);
-    } else {
-        // For GET/DELETE there is no body field referencing this struct, so inject
-        // #[allow(dead_code)] into the generated output so the user can still
-        // derive traits without seeing a dead_code warning in their own source.
-        let allow_dead_code: syn::Attribute = syn::parse_quote!(#[allow(dead_code)]);
-        item.attrs.insert(0, allow_dead_code);
-    }
-
-    let original_struct = item.to_token_stream();
-
-    quote! {
-        #original_struct
-
-        #( #url_params_blocks )*
-
-        #header_params_struct
-
-        #operation_struct
-
-        #operation_impl
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use darling::FromMeta;
+    use rstest::rstest;
 
     use super::*;
-    use crate::model::GeneratedCode;
-    use crate::parse::ParsedInput;
+    use crate::parse::parse;
 
-    fn parsed(
-        struct_name: &str,
-        method: &str,
-        version: &str,
-        url_template: &str,
-        is_paginated: bool,
-        response_type: &str,
-    ) -> ParsedInput {
-        parsed_with_format(
-            struct_name,
-            method,
-            version,
-            url_template,
-            is_paginated,
-            response_type,
-            "json",
-        )
+    /// The generated code as formatted source, for snapshot testing.
+    fn rendered(args: TokenStream, original: &ItemStruct) -> String {
+        let operation = parse(args, original).unwrap();
+        let tokens = render(&operation, original);
+        // Wrap in a mod so we have a single parseable item (File expects top-level items).
+        let file = syn::parse2(quote! { mod __generated { #tokens } })
+            .expect("generated code should be valid Rust");
+        prettyplease::unparse(&file)
     }
 
-    fn parsed_with_format(
-        struct_name: &str,
-        method: &str,
-        version: &str,
-        url_template: &str,
-        is_paginated: bool,
-        response_type: &str,
-        response_format: &str,
-    ) -> ParsedInput {
-        ParsedInput {
-            struct_name: struct_name.to_string(),
-            method: method.to_string(),
-            version: Version::from_string(version).unwrap(),
-            url_template: url_template.to_string(),
-            url_param_names: crate::parse::extract_url_param_names(url_template),
-            is_paginated,
-            response_type: response_type.to_string(),
-            response_format: response_format.to_string(),
-            header_params: Vec::new(),
+    fn minimal_struct(name: &str) -> ItemStruct {
+        let name = format_ident!("{name}");
+        syn::parse_quote! {
+            #[derive(Debug, Clone, PartialEq, Eq)]
+            struct #name {}
         }
     }
 
-    fn minimal_struct(name: &str) -> syn::ItemStruct {
-        syn::parse_str(&format!(
-            "#[derive(Debug, Clone, PartialEq, Eq)] struct {} {{}}",
-            name
-        ))
-        .expect("valid struct")
+    #[rstest]
+    #[case::with_the_suffix("ListGroupClusterRequest", "ListGroupClusterOperation")]
+    #[case::without_the_suffix("ListClusters", "ListClustersOperation")]
+    fn the_operation_is_named_after_the_request_without_its_suffix(
+        #[case] request: &str,
+        #[case] operation: &str,
+    ) {
+        assert_eq!(Names::of(&format_ident!("{request}")).operation, operation);
+    }
+
+    #[test]
+    fn url_template_to_format_string_empty() {
+        assert_eq!(url_template_to_format_string(""), "");
+    }
+
+    #[test]
+    fn url_template_to_format_string_no_placeholders() {
+        assert_eq!(
+            url_template_to_format_string("/api/atlas/v2/clusters"),
+            "/api/atlas/v2/clusters"
+        );
+    }
+
+    #[test]
+    fn url_template_to_format_string_single_placeholder() {
+        assert_eq!(
+            url_template_to_format_string("/api/atlas/v2/groups/{group_id}/clusters"),
+            "/api/atlas/v2/groups/{}/clusters"
+        );
+    }
+
+    #[test]
+    fn url_template_to_format_string_multiple_placeholders() {
+        assert_eq!(
+            url_template_to_format_string("/groups/{group_id}/clusters/{cluster_name}"),
+            "/groups/{}/clusters/{}"
+        );
     }
 
     #[test]
     fn snapshot_get_group_cluster() {
-        let ir = parsed(
-            "GetGroupClusterRequest",
-            "GET",
-            "2024-08-05",
-            "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
-            false,
-            "ClusterDescription20240805",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("GetGroupClusterRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = GET,
+            version = "2024-08-05",
+            url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+            response(type = ClusterDescription20240805),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("GetGroupClusterRequest")));
     }
 
     #[test]
     fn snapshot_list_group_clusters() {
-        let ir = parsed(
-            "ListGroupClustersRequest",
-            "GET",
-            "2024-08-05",
-            "/api/atlas/v2/groups/{group_id}/clusters",
-            true,
-            "ClusterDescription20240805",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("ListGroupClustersRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = GET,
+            version = "2024-08-05",
+            url = "/api/atlas/v2/groups/{group_id}/clusters",
+            response(paginated, type = ClusterDescription20240805),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("ListGroupClustersRequest")));
+    }
+
+    #[test]
+    fn snapshot_list_clusters_without_url_parameters() {
+        let args = quote! {
+            method = GET,
+            version = "2024-08-05",
+            url = "/api/atlas/v2/clusters",
+            response(paginated, type = ClusterDescription20240805),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("ListClustersRequest")));
     }
 
     #[test]
     fn snapshot_delete_group_cluster() {
-        let ir = parsed(
-            "DeleteGroupClusterRequest",
-            "DELETE",
-            "2023-02-01",
-            "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
-            false,
-            "()",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("DeleteGroupClusterRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = DELETE,
+            version = "2023-02-01",
+            url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+            response(type = ()),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("DeleteGroupClusterRequest")));
     }
 
     #[test]
     fn snapshot_update_group_cluster() {
-        let ir = parsed(
-            "UpdateGroupClusterRequest",
-            "PATCH",
-            "2024-10-23",
-            "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
-            false,
-            "ClusterDescription20240805",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("UpdateGroupClusterRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = PATCH,
+            version = "2024-10-23",
+            url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+            response(type = ClusterDescription20240805),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("UpdateGroupClusterRequest")));
     }
 
     #[test]
     fn snapshot_create_group_cluster() {
-        let ir = parsed(
-            "CreateGroupClusterRequest",
-            "POST",
-            "2024-10-23",
-            "/api/atlas/v2/groups/{group_id}/clusters",
-            false,
-            "ClusterDescription20240805",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("CreateGroupClusterRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = POST,
+            version = "2024-10-23",
+            url = "/api/atlas/v2/groups/{group_id}/clusters",
+            response(type = ClusterDescription20240805),
+        };
+        insta::assert_snapshot!(rendered(args, &minimal_struct("CreateGroupClusterRequest")));
     }
 
     #[test]
     fn snapshot_download_group_cluster_log() {
-        let ir = parsed_with_format(
-            "DownloadGroupClusterLogRequest",
-            "GET",
-            "2023-02-01",
-            "/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz",
-            false,
-            "bytes :: Bytes", // defaulted automatically when gzip is used
-            "gzip",
-        );
-        let code = GeneratedCode::from_parsed(ir);
-        let original = minimal_struct("DownloadGroupClusterLogRequest");
-        let formatted = render_to_formatted_string(&code, &original);
-        insta::assert_snapshot!(formatted);
+        let args = quote! {
+            method = GET,
+            version = "2023-02-01",
+            url = "/api/atlas/v2/groups/{group_id}/clusters/{host_name}/logs/{log_name}.gz",
+            response(gzip),
+        };
+        insta::assert_snapshot!(rendered(
+            args,
+            &minimal_struct("DownloadGroupClusterLogRequest")
+        ));
     }
 
     #[test]
     fn snapshot_get_group_cluster_with_headers() {
-        let original: syn::ItemStruct = syn::parse_quote! {
+        let original: ItemStruct = syn::parse_quote! {
             #[derive(Debug)]
             struct GetGroupClusterRequest {
                 /// Return the values the client specified.
@@ -501,8 +483,6 @@ mod tests {
             url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
             response(type = ClusterDescription20240805),
         };
-        let ir = crate::parse::parse(args, &original).unwrap();
-        let code = GeneratedCode::from_parsed(ir);
-        insta::assert_snapshot!(render_to_formatted_string(&code, &original));
+        insta::assert_snapshot!(rendered(args, &original));
     }
 }
