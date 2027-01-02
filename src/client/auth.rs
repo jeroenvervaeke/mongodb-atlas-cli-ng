@@ -14,27 +14,6 @@
 //! - **ApiKeys** (HTTP Digest): Performs the digest challenge-response protocol
 //!   using a public/private key pair.
 //!
-//! # Tower Architecture
-//!
-//! Tower middleware uses two concepts: a [`Layer`] and a [`Service`].
-//!
-//! - A **Layer** is a factory: it takes an inner service and wraps it in a
-//!   new service. Think of it like a constructor for middleware.
-//! - A **Service** is the actual middleware: it intercepts requests, does work
-//!   (in our case, adding auth headers), and forwards them to the inner service.
-//!
-//! ```text
-//! ┌──────────────────────────┐
-//! │   AuthenticationLayer    │  ← Implements Layer<S>: creates Authentication<S>
-//! │ ┌──────────────────────┐ │
-//! │ │  Authentication<S>   │ │  ← Implements Service: adds auth headers
-//! │ │ ┌──────────────────┐ │ │
-//! │ │ │  Inner Service S │ │ │  ← The actual HTTP client
-//! │ │ └──────────────────┘ │ │
-//! │ └──────────────────────┘ │
-//! └──────────────────────────┘
-//! ```
-//!
 //! # Token Acquisition
 //!
 //! When an OAuth2 token needs refreshing, the middleware clones the inner
@@ -414,10 +393,6 @@ fn store_user_account_tokens(
     )
 }
 
-// ---------------------------------------------------------------------------
-// Layer
-// ---------------------------------------------------------------------------
-
 /// A Tower [`Layer`] that adds authentication to HTTP requests.
 ///
 /// Create one using the constructor for your auth type, then apply it
@@ -710,9 +685,6 @@ impl AuthenticationLayer {
     }
 }
 
-/// The Layer trait is Tower's factory pattern: given an inner service S,
-/// produce a new service that wraps it. This is how middleware is composed
-/// in a `ServiceBuilder` chain.
 impl<S> Layer<S> for AuthenticationLayer {
     type Service = Authentication<S>;
 
@@ -723,10 +695,6 @@ impl<S> Layer<S> for AuthenticationLayer {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Service
-// ---------------------------------------------------------------------------
 
 /// Tower [`Service`] that adds authentication headers to HTTP requests.
 ///
@@ -745,35 +713,6 @@ pub struct Authentication<S> {
     method: AuthMethod,
 }
 
-/// # Service Implementation
-///
-/// This is the core of the middleware. Key design decisions:
-///
-/// 1. **Boxed future (`Pin<Box<dyn Future>>`)**: We return a boxed future
-///    because `call()` needs to do variable amounts of async work (token
-///    refresh, digest challenge-response) depending on the auth method.
-///    A concrete future type would need to encode all possible paths,
-///    which is impractical.
-///
-/// 2. **Service swap pattern**: Before returning the future, we swap
-///    `self.inner` with a fresh clone. The already-readied service (from
-///    `poll_ready`) moves into the future, while a fresh clone replaces
-///    `self.inner` for the next request. This is a standard Tower pattern
-///    documented in the Tower guides.
-///
-/// 3. **`ReqBody: Clone`**: Required for digest auth, which may need to
-///    resend the same request body after computing the digest. Types like
-///    `Full<Bytes>` are cheaply cloneable (Bytes uses reference counting).
-///
-/// 4. **`ReqBody: From<Bytes>`**: Required for OAuth token refresh. The
-///    middleware constructs a form-encoded POST body and needs to wrap it
-///    in the same body type that the inner service accepts. `Full<Bytes>`
-///    implements `From<Bytes>`.
-///
-/// 5. **Token acquisition via inner service**: When a Bearer token needs
-///    refreshing, the middleware clones the inner service, readies it,
-///    and uses it to POST to the token endpoint. This keeps the transport
-///    consistent and avoids requiring a separate HTTP client.
 impl<S, ReqBody, ResBody> Service<Request<ReqBody>> for Authentication<S>
 where
     // Clone: needed for the swap pattern, for digest (two calls to inner),
@@ -793,36 +732,21 @@ where
 {
     type Response = Response<ResBody>;
     type Error = AuthError<S::Error>;
+    // Boxed, because how much work a request is depends on the auth method: a
+    // token refresh or a digest challenge can be part of it.
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
-    /// Delegate readiness to the inner service.
-    ///
-    /// Tower's contract: `poll_ready` must return `Ready(Ok(()))` before
-    /// `call` is invoked. We just forward to the inner service and map
-    /// its error into our `AuthError` type.
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
         self.inner.poll_ready(cx).map_err(AuthError::Inner)
     }
 
     fn call(&mut self, req: Request<ReqBody>) -> Self::Future {
-        // A cheap Arc reference increment.
         let method = self.method.clone();
 
-        // --- Service Swap Pattern ---
-        //
-        // Tower requires that poll_ready() is called before call(). After
-        // poll_ready succeeds, the service has reserved capacity for one
-        // request. We need to move this "readied" service into the async
-        // future, but we also need self.inner to be valid for future calls.
-        //
-        // Solution: clone self.inner (creating a fresh, un-readied copy),
-        // then swap so the readied service goes into the future and the
-        // fresh clone stays in self.inner. The caller will call poll_ready
-        // again before the next call, readying the fresh clone.
+        // `poll_ready` readied `self.inner`, so this request has to use that
+        // service. A clone takes its place and is readied before the next call.
         let mut inner = self.inner.clone();
         std::mem::swap(&mut self.inner, &mut inner);
-        // Now: `inner` = readied service (for this request)
-        //      `self.inner` = fresh clone (for future requests)
 
         Box::pin(async move {
             match method {
@@ -832,10 +756,6 @@ where
         })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Bearer Auth Flow
-// ---------------------------------------------------------------------------
 
 /// Handle Bearer token authentication (UserAccount, UserAccountLegacy or
 /// ServiceAccount).
@@ -879,8 +799,6 @@ where
         return Ok(response);
     }
 
-    // --- 401 Retry Flow ---
-    //
     // The server rejected our token. This typically happens when the
     // access token expired server-side but we didn't know its expiry
     // (tokens loaded from the keychain have no expiry metadata).
@@ -955,10 +873,6 @@ where
     }
 }
 
-// ---------------------------------------------------------------------------
-// Digest Auth Flow
-// ---------------------------------------------------------------------------
-
 /// Handle HTTP Digest authentication (ApiKeys).
 ///
 /// 1. Copy the request (we'll need the copy for the retry).
@@ -987,7 +901,6 @@ where
 
     let mut retry_req = clone_request(&req);
 
-    // --- Probe Request ---
     // Send the original request without authentication. The server will
     // respond with 401 + WWW-Authenticate if auth is required.
     debug!(uri = %req.uri(), method = %req.method(), "sending digest probe request");
@@ -1017,7 +930,6 @@ where
     };
     retry_req.headers_mut().insert(AUTHORIZATION, auth_header);
 
-    // --- Retry ---
     // The inner service was already used for the probe request. Tower
     // services may need poll_ready() again between calls, so we re-ready
     // the service before the retry.
@@ -1025,10 +937,6 @@ where
 
     inner.call(retry_req).await.map_err(AuthError::Inner)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -1044,8 +952,6 @@ mod tests {
     use std::time::Duration;
 
     use crate::secrets::{MockSecretStore, Secret};
-
-    // -- Mock HTTP Service --
 
     /// Records made by the mock HTTP service for later assertion.
     #[derive(Debug)]
@@ -1117,8 +1023,6 @@ mod tests {
         }
     }
 
-    // -- Test Helpers --
-
     fn ok_response() -> Response<Full<Bytes>> {
         Response::builder()
             .status(StatusCode::OK)
@@ -1171,8 +1075,6 @@ mod tests {
             .body(Full::new(Bytes::new()))
             .unwrap()
     }
-
-    // -- Bearer Auth Tests --
 
     #[tokio::test]
     async fn bearer_with_valid_cached_token_skips_refresh() {
@@ -1400,8 +1302,6 @@ mod tests {
         assert_eq!(captured[4].headers[AUTHORIZATION], "Bearer new-token");
     }
 
-    // -- Retry Tests --
-
     #[rstest]
     #[case::digest(
         AuthenticationLayer::api_keys("my-public-key".into(), "my-private-key".into()),
@@ -1446,8 +1346,6 @@ mod tests {
         let retry = captured.last().unwrap();
         assert_eq!(retry.headers["use-effective-instance-fields"], "true");
     }
-
-    // -- Client Credentials Tests --
 
     #[tokio::test]
     async fn client_credentials_acquires_token_when_none_cached() {
@@ -1553,8 +1451,6 @@ mod tests {
 
         assert_eq!(call_api(&layer, &mock_svc).await.unwrap(), StatusCode::OK);
     }
-
-    // -- Digest Auth Tests --
 
     #[tokio::test]
     async fn digest_handles_challenge_response_flow() {
@@ -1669,8 +1565,6 @@ mod tests {
         assert_eq!(captured.len(), 1, "should not retry for non-Digest 401");
     }
 
-    // -- Error Handling Tests --
-
     #[tokio::test]
     async fn token_acquisition_failure_returns_error() {
         let mut mock_store = MockSecretStore::new();
@@ -1737,8 +1631,6 @@ mod tests {
             "expected DigestAuthFailed, got: {err:?}"
         );
     }
-
-    // -- UserAccount (Authorization Server) Tests --
 
     use crate::config::session::MockUserAccountSessionStore;
 
@@ -2013,8 +1905,6 @@ mod tests {
             "expected TokenAcquisitionFailed with status 404, got: {err:?}"
         );
     }
-
-    // -- from_config Tests --
 
     use crate::config::Service as AtlasService;
 
