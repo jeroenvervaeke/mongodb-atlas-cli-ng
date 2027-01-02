@@ -11,6 +11,7 @@ use bytes::Bytes;
 use http::header::AUTHORIZATION;
 use http::{HeaderValue, Request, Response};
 use http_body::Body;
+use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Mutex;
 use tower::{Service, ServiceExt};
 use tracing::{debug, info};
@@ -123,7 +124,7 @@ where
 {
     let access_token = usable_token(&tokens, inner.clone(), None).await?;
 
-    debug!(token_len = access_token.len(), "attaching Bearer token");
+    debug!("attaching Bearer token");
 
     let mut retry_req = clone_request(&req);
 
@@ -146,7 +147,7 @@ where
 
     let new_token = usable_token(&tokens, inner.clone(), Some(&access_token)).await?;
 
-    debug!(token_len = new_token.len(), "retrying with refreshed token");
+    debug!("retrying with refreshed token");
 
     retry_req
         .headers_mut()
@@ -173,8 +174,8 @@ where
 async fn usable_token<S, ReqBody, ResBody>(
     tokens: &Mutex<TokenSource>,
     mut inner: S,
-    rejected: Option<&str>,
-) -> Result<String, AuthError<S::Error>>
+    rejected: Option<&SecretString>,
+) -> Result<SecretString, AuthError<S::Error>>
 where
     S: Service<Request<ReqBody>, Response = Response<ResBody>>,
     S::Future: Send,
@@ -186,7 +187,11 @@ where
     let mut source = tokens.lock().await;
 
     match source.cached_token() {
-        Some(token) if !token.is_expired() && rejected != Some(&token.access_token) => {
+        Some(token)
+            if !token.is_expired()
+                && rejected.map(ExposeSecret::expose_secret)
+                    != Some(token.access_token.expose_secret()) =>
+        {
             debug!(expires_at = ?token.expires_at, "using cached token");
             Ok(token.access_token.clone())
         }
@@ -194,8 +199,8 @@ where
     }
 }
 
-fn make_bearer_header<E>(token: &str) -> Result<HeaderValue, AuthError<E>> {
-    HeaderValue::from_str(&format!("Bearer {token}")).map_err(|e| {
+fn make_bearer_header<E>(token: &SecretString) -> Result<HeaderValue, AuthError<E>> {
+    HeaderValue::from_str(&format!("Bearer {}", token.expose_secret())).map_err(|e| {
         AuthError::TokenAcquisitionFailed(format!("token contains invalid header characters: {e}"))
     })
 }

@@ -6,6 +6,7 @@ use bytes::Bytes;
 use http::{Request, Response};
 use http_body::Body;
 use jiff::Timestamp;
+use secrecy::{ExposeSecret, SecretString};
 use tower::{Service, ServiceExt};
 use tracing::{debug, info, warn};
 
@@ -104,7 +105,7 @@ impl TokenSource {
     pub(super) async fn refresh<S, ReqBody, ResBody>(
         &mut self,
         inner: &mut S,
-    ) -> Result<String, AuthError<S::Error>>
+    ) -> Result<SecretString, AuthError<S::Error>>
     where
         S: Service<Request<ReqBody>, Response = Response<ResBody>>,
         S::Future: Send,
@@ -301,7 +302,7 @@ impl TokenSource {
                         Secret::ServiceAccount(crate::secrets::ServiceAccount {
                             client_id: client_id.clone(),
                             client_secret: client_secret.clone(),
-                            access_token: Some(response.access_token.clone()),
+                            access_token: Some(response.access_token.expose_secret().to_owned()),
                             token_expires_at,
                         }),
                     )?;
@@ -325,7 +326,7 @@ fn store_user_account_tokens(
     // token, replace ours. This is a security best practice that
     // limits the window during which a leaked token is usable.
     if let Some(rotated) = &response.refresh_token {
-        refresh_token.clone_from(rotated);
+        rotated.expose_secret().clone_into(refresh_token);
     }
 
     // Persist so the refreshed tokens survive across CLI invocations.
@@ -334,7 +335,7 @@ fn store_user_account_tokens(
     secret_store.set(
         profile_name,
         Secret::UserAccount(UserAccount::new(
-            response.access_token.clone(),
+            response.access_token.expose_secret().to_owned(),
             refresh_token.clone(),
         )),
     )

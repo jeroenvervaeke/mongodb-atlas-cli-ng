@@ -28,6 +28,7 @@ use http::{Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
 use jiff::{SignedDuration, Timestamp};
+use secrecy::SecretString;
 use serde::Deserialize;
 use tower::Service;
 use tracing::{debug, warn};
@@ -45,12 +46,12 @@ use tracing::{debug, warn};
 #[derive(Debug, Clone, Deserialize)]
 pub struct OAuthTokenResponse {
     /// The access token issued by the authorization server.
-    pub access_token: String,
+    pub access_token: SecretString,
 
     /// An optional new refresh token. When present, the old refresh token
     /// should be replaced — this is called "token rotation" and is a
     /// security best practice to limit the impact of leaked tokens.
-    pub refresh_token: Option<String>,
+    pub refresh_token: Option<SecretString>,
 
     /// The lifetime of the access token in seconds.
     /// If `None`, the token has no known expiry.
@@ -165,8 +166,8 @@ where
 /// request and only refreshes when the token has expired (or is about to).
 #[derive(Debug, Clone)]
 pub struct CachedToken {
-    /// The access token string, suitable for use in an `Authorization: Bearer` header.
-    pub access_token: String,
+    /// The access token, for use in an `Authorization: Bearer` header.
+    pub access_token: SecretString,
 
     /// When the token expires. `None` means the token has no known expiry
     /// and is treated as valid until the server rejects it.
@@ -178,7 +179,7 @@ pub struct CachedToken {
 const TOKEN_EXPIRY_BUFFER: SignedDuration = SignedDuration::from_secs(30);
 
 impl CachedToken {
-    pub fn new(access_token: String, expires_at: Option<Timestamp>) -> Self {
+    pub fn new(access_token: SecretString, expires_at: Option<Timestamp>) -> Self {
         CachedToken {
             access_token,
             expires_at,
@@ -208,6 +209,7 @@ impl CachedToken {
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
+    use secrecy::ExposeSecret;
 
     use super::*;
 
@@ -227,6 +229,29 @@ mod tests {
             CachedToken::new("t".into(), expires_at).is_expired(),
             expected
         );
+    }
+
+    #[test]
+    fn debug_output_of_a_token_response_hides_the_tokens() {
+        let response = OAuthTokenResponse {
+            access_token: "the-access-token".into(),
+            refresh_token: Some("the-refresh-token".into()),
+            expires_in: Some(3600),
+        };
+
+        let debug = format!("{response:?}");
+
+        assert!(!debug.contains("the-access-token"), "{debug}");
+        assert!(!debug.contains("the-refresh-token"), "{debug}");
+    }
+
+    #[test]
+    fn debug_output_of_a_cached_token_hides_the_token() {
+        let token = CachedToken::new("the-access-token".into(), None);
+
+        let debug = format!("{token:?}");
+
+        assert!(!debug.contains("the-access-token"), "{debug}");
     }
 
     #[test]
@@ -272,8 +297,14 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(response.access_token, "my-token");
-        assert_eq!(response.refresh_token.as_deref(), Some("my-refresh"));
+        assert_eq!(response.access_token.expose_secret(), "my-token");
+        assert_eq!(
+            response
+                .refresh_token
+                .as_ref()
+                .map(ExposeSecret::expose_secret),
+            Some("my-refresh")
+        );
         assert_eq!(response.expires_in, Some(3600));
     }
 
@@ -282,8 +313,8 @@ mod tests {
         let response: OAuthTokenResponse =
             serde_json::from_str(r#"{"access_token": "minimal"}"#).unwrap();
 
-        assert_eq!(response.access_token, "minimal");
-        assert_eq!(response.refresh_token, None);
+        assert_eq!(response.access_token.expose_secret(), "minimal");
+        assert!(response.refresh_token.is_none());
         assert_eq!(response.expires_in, None);
     }
 

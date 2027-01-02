@@ -109,7 +109,10 @@ impl AuthenticationLayer {
         profile_name: ProfileName,
     ) -> Self {
         Self::bearer(TokenSource::UserAccount {
-            cached_token: Some(CachedToken::new(account.access_token, session.token_expiry)),
+            cached_token: Some(CachedToken::new(
+                account.access_token.into(),
+                session.token_expiry,
+            )),
             refresh_token: account.refresh_token,
             issuer,
             metadata: session.auth_server_metadata.map(Box::new),
@@ -145,7 +148,7 @@ impl AuthenticationLayer {
         secret_store: Box<dyn SecretStore>,
         profile_name: ProfileName,
     ) -> Self {
-        let cached_token = access_token.map(|token| CachedToken::new(token, None));
+        let cached_token = access_token.map(|token| CachedToken::new(token.into(), None));
 
         Self::bearer(TokenSource::UserAccountLegacy {
             cached_token,
@@ -184,7 +187,8 @@ impl AuthenticationLayer {
         token_endpoint: String,
         store: Option<(Box<dyn SecretStore>, ProfileName)>,
     ) -> Self {
-        let cached_token = access_token.map(|token| CachedToken::new(token, token_expires_at));
+        let cached_token =
+            access_token.map(|token| CachedToken::new(token.into(), token_expires_at));
 
         Self::bearer(TokenSource::ServiceAccount {
             cached_token,
