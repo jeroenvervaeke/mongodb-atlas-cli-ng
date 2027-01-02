@@ -1,9 +1,6 @@
-use std::{
-    fmt,
-    str::FromStr,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{fmt, str::FromStr};
 
+use jiff::Timestamp;
 use toml::{Table, Value};
 
 use crate::{
@@ -173,38 +170,6 @@ impl SecretKey {
     }
 }
 
-/// Seconds since the Unix epoch: an instant, as opposed to the OAuth
-/// `expires_in` *duration* it is usually derived from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UnixTimestamp(pub u64);
-
-impl UnixTimestamp {
-    /// `None` if `time` is before the Unix epoch.
-    pub fn from_system_time(time: SystemTime) -> Option<Self> {
-        time.duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|d| Self(d.as_secs()))
-    }
-
-    pub fn to_system_time(self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(self.0)
-    }
-}
-
-impl fmt::Display for UnixTimestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl FromStr for UnixTimestamp {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse().map(Self)
-    }
-}
-
 /// Placeholder for secret fields in `Debug` output so a stray `{:?}` never
 /// leaks credentials into logs.
 const REDACTED: &str = "[redacted]";
@@ -245,11 +210,12 @@ impl Secret {
                     SecretKey::ServiceAccountAccessToken,
                     service_account.access_token,
                 ),
+                // Stored as seconds since the Unix epoch.
                 (
                     SecretKey::ServiceAccountTokenExpiresAt,
                     service_account
                         .token_expires_at
-                        .map(|expires_at| expires_at.to_string()),
+                        .map(|expires_at| expires_at.as_second().to_string()),
                 ),
             ],
         }
@@ -278,7 +244,8 @@ impl Secret {
                 access_token: get(SecretKey::ServiceAccountAccessToken)?,
                 // A token with an unreadable expiry is used until the server rejects it.
                 token_expires_at: get(SecretKey::ServiceAccountTokenExpiresAt)?
-                    .and_then(|expires_at| expires_at.parse().ok()),
+                    .and_then(|seconds| seconds.parse().ok())
+                    .and_then(|seconds| Timestamp::from_second(seconds).ok()),
             }),
         }))
     }
@@ -341,9 +308,8 @@ pub struct ServiceAccount {
     /// Cached access token. When present, the auth middleware uses it directly
     /// instead of making a token endpoint request on the first call.
     pub access_token: Option<String>,
-    /// When the cached access token should be proactively refreshed (already
-    /// has the 30-second buffer subtracted). `None` if no expiry is known.
-    pub token_expires_at: Option<UnixTimestamp>,
+    /// When the cached access token expires. `None` if no expiry is known.
+    pub token_expires_at: Option<Timestamp>,
 }
 
 impl ServiceAccount {
@@ -438,7 +404,7 @@ mod tests {
         client_id: "a".into(),
         client_secret: "b".into(),
         access_token: Some("c".into()),
-        token_expires_at: Some(UnixTimestamp(1_700_000_000)),
+        token_expires_at: Some(Timestamp::from_second(1_700_000_000).unwrap()),
     }))]
     fn a_secret_is_read_back_from_its_entries(#[case] secret: Secret) {
         let entries = secret.clone().into_entries();
@@ -483,13 +449,18 @@ mod tests {
     }
 
     #[test]
-    fn unix_timestamp_round_trips_through_string_and_system_time() {
-        let ts = UnixTimestamp(1_700_000_000);
-        assert_eq!(ts.to_string().parse::<UnixTimestamp>().unwrap(), ts);
-        assert_eq!(
-            UnixTimestamp::from_system_time(ts.to_system_time()),
-            Some(ts)
-        );
+    fn a_token_expiry_is_stored_as_seconds_since_the_unix_epoch() {
+        let secret = Secret::ServiceAccount(ServiceAccount {
+            token_expires_at: Some("2023-11-14T22:13:20Z".parse().unwrap()),
+            ..ServiceAccount::new("a".into(), "b".into())
+        });
+
+        let entries = secret.into_entries();
+
+        assert!(entries.contains(&(
+            SecretKey::ServiceAccountTokenExpiresAt,
+            Some("1700000000".to_string())
+        )));
     }
 
     #[test]
@@ -499,13 +470,13 @@ mod tests {
                 client_id: "CLIENT".into(),
                 client_secret: "S3CR3T".into(),
                 access_token: Some("T0K3N".into()),
-                token_expires_at: Some(UnixTimestamp(1)),
+                token_expires_at: Some(Timestamp::from_second(1).unwrap()),
             }),
             Secret::ApiKeys(ApiKeys::new("PUBL1C".into(), "PR1V4T3".into())),
             Secret::UserAccount(UserAccount::new("T0K3N".into(), "R3FR3SH".into())),
         ];
         let out = format!("{secrets:?}");
-        for shown in ["CLIENT", "PUBL1C", "UnixTimestamp(1)"] {
+        for shown in ["CLIENT", "PUBL1C", "1970-01-01T00:00:01Z"] {
             assert!(out.contains(shown), "{out}");
         }
         for hidden in ["S3CR3T", "T0K3N", "PR1V4T3", "R3FR3SH"] {

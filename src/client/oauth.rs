@@ -21,18 +21,16 @@
 //! 3. Users don't need to construct or wire up a separate HTTP client.
 
 use std::fmt;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::Duration;
 
 use bytes::{Buf, Bytes};
 use http::{Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tower::Service;
 use tracing::{debug, warn};
-
-use crate::secrets::UnixTimestamp;
 
 /// The response from an OAuth2 token endpoint.
 ///
@@ -165,12 +163,6 @@ where
 /// Tokens are cached to avoid making token endpoint requests on every API call.
 /// The middleware checks [`is_expired()`](CachedToken::is_expired) before each
 /// request and only refreshes when the token has expired (or is about to).
-///
-/// # Expiry buffer
-///
-/// When a token response includes `expires_in`, we subtract a 30-second buffer
-/// from the expiry time. This ensures we refresh *before* the token actually
-/// expires, avoiding race conditions where a token expires in-flight.
 #[derive(Debug, Clone)]
 pub struct CachedToken {
     /// The access token string, suitable for use in an `Authorization: Bearer` header.
@@ -178,55 +170,27 @@ pub struct CachedToken {
 
     /// When the token expires. `None` means the token has no known expiry
     /// and is treated as valid until the server rejects it.
-    pub expires_at: Option<Instant>,
+    pub expires_at: Option<Timestamp>,
 }
 
-/// Buffer subtracted from token expiry to account for clock skew and network
-/// latency. We refresh 30 seconds early to avoid using an almost-expired token.
-const TOKEN_EXPIRY_BUFFER: Duration = Duration::from_secs(30);
+/// How long before its expiry a token counts as expired, to account for clock
+/// skew and network latency: a token must not expire in flight.
+const TOKEN_EXPIRY_BUFFER: SignedDuration = SignedDuration::from_secs(30);
 
 impl CachedToken {
-    /// Create a new cached token with no known expiry.
-    ///
-    /// This is typically used when loading a pre-existing token from the
-    /// secret store, where we don't have information about when it was
-    /// issued or when it expires.
-    pub fn new(access_token: String) -> Self {
+    pub fn new(access_token: String, expires_at: Option<Timestamp>) -> Self {
         CachedToken {
             access_token,
-            expires_at: None,
-        }
-    }
-
-    /// Create a cached token from an access token and the moment it expires.
-    ///
-    /// Like [`from_response`](Self::from_response), the token counts as
-    /// expired a buffer before `expiry`.
-    pub fn with_expiry(access_token: String, expiry: Timestamp) -> Self {
-        // A negative remaining lifetime means the token has already expired.
-        let remaining = Duration::try_from(expiry - Timestamp::now()).unwrap_or(Duration::ZERO);
-
-        CachedToken {
-            access_token,
-            expires_at: Instant::now().checked_add(remaining.saturating_sub(TOKEN_EXPIRY_BUFFER)),
-        }
-    }
-
-    /// Create a cached token from an OAuth2 token response.
-    ///
-    /// If the response includes `expires_in`, the expiry time is calculated
-    /// as `now + expires_in - buffer`. The buffer ensures we refresh before
-    /// the token actually expires.
-    pub fn from_response(response: &OAuthTokenResponse) -> Self {
-        let expires_at = response.expires_in.map(|secs| {
-            // saturating_sub prevents underflow if expires_in < buffer
-            Instant::now() + Duration::from_secs(secs).saturating_sub(TOKEN_EXPIRY_BUFFER)
-        });
-
-        CachedToken {
-            access_token: response.access_token.clone(),
             expires_at,
         }
+    }
+
+    /// Create a cached token from an OAuth2 token response that was just received.
+    pub fn from_response(response: &OAuthTokenResponse) -> Self {
+        Self::new(
+            response.access_token.clone(),
+            response.expiry(Timestamp::now()),
+        )
     }
 
     /// Check if the token has expired (or is about to expire).
@@ -235,82 +199,34 @@ impl CachedToken {
     /// it's expired without expiry information, so we assume it's valid
     /// and let the server tell us otherwise.
     pub fn is_expired(&self) -> bool {
-        self.expires_at.is_some_and(|exp| Instant::now() >= exp)
-    }
-
-    /// Convert this token's expiry to a Unix timestamp for persistent storage.
-    ///
-    /// The stored value already includes the 30-second buffer that was
-    /// subtracted when the token was first cached, so loading it back via
-    /// [`from_unix_expiry`](Self::from_unix_expiry) will reproduce the same
-    /// proactive-refresh behaviour without double-applying the buffer.
-    ///
-    /// Returns `None` if the token has no tracked expiry or if the expiry
-    /// has already passed (nothing useful to store).
-    pub fn expires_at_as_unix(&self) -> Option<UnixTimestamp> {
-        let remaining = self.expires_at?.checked_duration_since(Instant::now())?;
-        UnixTimestamp::from_system_time(SystemTime::now() + remaining)
-    }
-
-    /// Reconstruct a `CachedToken` from an access token and a Unix timestamp
-    /// that was previously stored via [`expires_at_as_unix`](Self::expires_at_as_unix).
-    ///
-    /// Returns `None` if the timestamp is already in the past, indicating
-    /// the token has expired and a fresh one must be acquired.
-    pub fn from_unix_expiry(access_token: String, expires_at: UnixTimestamp) -> Option<Self> {
-        let remaining = expires_at
-            .to_system_time()
-            .duration_since(SystemTime::now())
-            .ok()?;
-        Some(CachedToken {
-            access_token,
-            expires_at: Some(Instant::now() + remaining),
+        self.expires_at.is_some_and(|expires_at| {
+            expires_at.duration_since(Timestamp::now()) <= TOKEN_EXPIRY_BUFFER
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use jiff::SignedDuration;
+    use rstest::rstest;
 
     use super::*;
 
-    #[test]
-    fn cached_token_without_expiry_is_not_expired() {
-        let token = CachedToken::new("test-token".into());
-        assert!(!token.is_expired());
-    }
+    #[rstest]
+    #[case::no_known_expiry(None, false)]
+    #[case::expires_later(Some(3600), false)]
+    #[case::expires_within_the_buffer(Some(10), true)]
+    #[case::has_expired(Some(-3600), true)]
+    fn a_token_is_expired_a_buffer_before_its_expiry(
+        #[case] expires_in: Option<i64>,
+        #[case] expected: bool,
+    ) {
+        let expires_at =
+            expires_in.map(|seconds| Timestamp::now() + SignedDuration::from_secs(seconds));
 
-    #[test]
-    fn cached_token_with_future_expiry_is_not_expired() {
-        let token = CachedToken {
-            access_token: "test-token".into(),
-            expires_at: Some(Instant::now() + Duration::from_secs(3600)),
-        };
-        assert!(!token.is_expired());
-    }
-
-    #[test]
-    fn cached_token_with_past_expiry_is_expired() {
-        let token = CachedToken {
-            access_token: "test-token".into(),
-            expires_at: Some(Instant::now() - Duration::from_secs(60)),
-        };
-        assert!(token.is_expired());
-    }
-
-    #[test]
-    fn with_expiry_expires_a_buffer_before_the_expiry() {
-        let token = |seconds| {
-            CachedToken::with_expiry(
-                "t".into(),
-                Timestamp::now() + SignedDuration::from_secs(seconds),
-            )
-        };
-
-        assert!(!token(3600).is_expired());
-        assert!(token(10).is_expired());
-        assert!(token(-3600).is_expired());
+        assert_eq!(
+            CachedToken::new("t".into(), expires_at).is_expired(),
+            expected
+        );
     }
 
     #[test]
@@ -331,30 +247,22 @@ mod tests {
     }
 
     #[test]
-    fn from_response_computes_expiry_with_buffer() {
-        let response = OAuthTokenResponse {
+    fn from_response_expires_when_the_response_says() {
+        let response = |expires_in| OAuthTokenResponse {
             access_token: "access".into(),
             refresh_token: None,
-            expires_in: Some(3600),
+            expires_in,
         };
-        let token = CachedToken::from_response(&response);
+        let before = Timestamp::now();
 
-        // The token should expire roughly at now + 3600 - 30 = now + 3570 seconds
-        assert!(!token.is_expired());
-        assert!(token.expires_at.is_some());
-    }
+        let expiring = CachedToken::from_response(&response(Some(3600)));
+        let lasting = CachedToken::from_response(&response(None));
 
-    #[test]
-    fn from_response_without_expiry_creates_non_expiring_token() {
-        let response = OAuthTokenResponse {
-            access_token: "access".into(),
-            refresh_token: None,
-            expires_in: None,
-        };
-        let token = CachedToken::from_response(&response);
-
-        assert!(!token.is_expired());
-        assert!(token.expires_at.is_none());
+        let expected = before + SignedDuration::from_hours(1);
+        assert!(expiring.expires_at.is_some_and(|expires_at| {
+            expires_at >= expected && expires_at <= expected + SignedDuration::from_secs(5)
+        }));
+        assert_eq!(lasting.expires_at, None);
     }
 
     #[test]

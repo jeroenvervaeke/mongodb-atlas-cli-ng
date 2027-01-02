@@ -69,7 +69,7 @@ use tracing::{debug, info, warn};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ApiKeys, ProfileName, Secret, SecretStore, UnixTimestamp, UserAccount};
+use crate::secrets::{ApiKeys, ProfileName, Secret, SecretStore, UserAccount};
 
 use super::auth_server;
 use super::digest;
@@ -358,6 +358,7 @@ impl TokenSource {
                 profile_name,
                 ..
             } => {
+                let token_expires_at = new_token.expires_at;
                 *cached_token = Some(new_token);
 
                 // Persist the acquired token so subsequent process invocations
@@ -369,9 +370,7 @@ impl TokenSource {
                             client_id: client_id.clone(),
                             client_secret: client_secret.clone(),
                             access_token: Some(response.access_token.clone()),
-                            token_expires_at: cached_token
-                                .as_ref()
-                                .and_then(|t| t.expires_at_as_unix()),
+                            token_expires_at,
                         }),
                     )?;
                 }
@@ -443,13 +442,8 @@ impl AuthenticationLayer {
         session_store: Box<dyn UserAccountSessionStore>,
         profile_name: ProfileName,
     ) -> Self {
-        let cached_token = match session.token_expiry {
-            Some(expiry) => CachedToken::with_expiry(account.access_token, expiry),
-            None => CachedToken::new(account.access_token),
-        };
-
         Self::bearer(TokenSource::UserAccount {
-            cached_token: Some(cached_token),
+            cached_token: Some(CachedToken::new(account.access_token, session.token_expiry)),
             refresh_token: account.refresh_token,
             issuer,
             metadata: session.auth_server_metadata.map(Box::new),
@@ -485,7 +479,7 @@ impl AuthenticationLayer {
         secret_store: Box<dyn SecretStore>,
         profile_name: ProfileName,
     ) -> Self {
-        let cached_token = access_token.map(CachedToken::new);
+        let cached_token = access_token.map(|token| CachedToken::new(token, None));
 
         Self::bearer(TokenSource::UserAccountLegacy {
             cached_token,
@@ -509,9 +503,9 @@ impl AuthenticationLayer {
     ///
     /// * `access_token` - A pre-existing access token to seed the cache (avoids
     ///   a token endpoint round-trip on the first request).
-    /// * `token_expires_at` - When `access_token` should be proactively
-    ///   refreshed. Ignored when `access_token` is `None`. If the timestamp
-    ///   is already in the past, the token is treated as expired and not cached.
+    /// * `token_expires_at` - When `access_token` expires. Ignored when
+    ///   `access_token` is `None`. Without it the token is used until the
+    ///   server rejects it.
     /// * `client_id` / `client_secret` - OAuth2 client credentials.
     /// * `token_endpoint` - URL to POST to when acquiring or refreshing tokens.
     /// * `secret_store` - Optional store for persisting acquired tokens.
@@ -519,18 +513,15 @@ impl AuthenticationLayer {
     ///   `secret_store` is `Some`).
     pub fn service_account(
         access_token: Option<String>,
-        token_expires_at: Option<UnixTimestamp>,
+        token_expires_at: Option<Timestamp>,
         client_id: String,
         client_secret: String,
         token_endpoint: String,
         secret_store: Option<Box<dyn SecretStore>>,
         profile_name: Option<ProfileName>,
     ) -> Self {
-        let cached_token = match (access_token, token_expires_at) {
-            (Some(token), Some(expires_at)) => CachedToken::from_unix_expiry(token, expires_at),
-            (Some(token), None) => Some(CachedToken::new(token)),
-            (None, _) => None,
-        };
+        let cached_token = access_token.map(|token| CachedToken::new(token, token_expires_at));
+
         Self::bearer(TokenSource::ServiceAccount {
             cached_token,
             client_id,
@@ -1259,7 +1250,7 @@ mod tests {
     #[tokio::test]
     async fn bearer_with_valid_cached_token_skips_refresh() {
         let layer = AuthenticationLayer::bearer(TokenSource::UserAccountLegacy {
-            cached_token: Some(CachedToken::new("cached-access-token".into())),
+            cached_token: Some(CachedToken::new("cached-access-token".into(), None)),
             refresh_token: "test-refresh-token".into(),
             token_endpoint: "https://example.com/token".into(),
             client_id: "test-client-id".into(),
@@ -1295,10 +1286,10 @@ mod tests {
 
     #[tokio::test]
     async fn bearer_refreshes_expired_token_and_persists() {
-        let expired_token = CachedToken {
-            access_token: "old-token".into(),
-            expires_at: Some(std::time::Instant::now() - Duration::from_secs(60)),
-        };
+        let expired_token = CachedToken::new(
+            "old-token".into(),
+            Some(Timestamp::now() - Duration::from_secs(60)),
+        );
 
         let mut mock_store = MockSecretStore::new();
         mock_store
@@ -1518,7 +1509,7 @@ mod tests {
     #[tokio::test]
     async fn client_credentials_reuses_valid_cached_token() {
         let layer = AuthenticationLayer::bearer(TokenSource::ServiceAccount {
-            cached_token: Some(CachedToken::new("cached-service-token".into())),
+            cached_token: Some(CachedToken::new("cached-service-token".into(), None)),
             client_id: "my-client-id".into(),
             client_secret: "my-client-secret".into(),
             token_endpoint: "https://example.com/token".into(),
@@ -1546,6 +1537,39 @@ mod tests {
             captured[0].headers.get(AUTHORIZATION).unwrap(),
             "Bearer cached-service-token"
         );
+    }
+
+    #[tokio::test]
+    async fn client_credentials_persists_the_token_with_its_expiry() {
+        let before = Timestamp::now();
+        let mut mock_store = MockSecretStore::new();
+        mock_store
+            .expect_set()
+            .withf(move |profile, secret| {
+                profile == "default"
+                    && matches!(secret, Secret::ServiceAccount(account)
+                        if account.access_token.as_deref() == Some("service-token")
+                            && account
+                                .token_expires_at
+                                .is_some_and(|expiry| expiry >= before + Duration::from_secs(3600)))
+            })
+            .times(1)
+            .returning(|_, _| Ok(()));
+        let layer = AuthenticationLayer::service_account(
+            None,
+            None,
+            "my-client-id".into(),
+            "my-client-secret".into(),
+            "https://example.com/token".into(),
+            Some(Box::new(mock_store)),
+            Some("default".parse().unwrap()),
+        );
+        let mock_svc = MockHttpService::new(vec![
+            token_endpoint_response("service-token", None, Some(3600)),
+            ok_response(),
+        ]);
+
+        assert_eq!(call_api(&layer, &mock_svc).await.unwrap(), StatusCode::OK);
     }
 
     // -- Digest Auth Tests --
