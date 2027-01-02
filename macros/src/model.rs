@@ -34,7 +34,6 @@ pub struct GeneratedStruct {
 pub struct GeneratedField {
     pub name: String,
     pub ty: String,
-    pub is_public: bool,
     pub builder_default: bool,
 }
 
@@ -61,7 +60,6 @@ pub struct GeneratedOperationImpl {
 /// Full generated output model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedCode {
-    pub original_struct_name: String,
     pub has_body: bool,
     pub url_params_struct: Option<GeneratedStruct>,
     pub header_params_struct: Option<GeneratedHeaderParams>,
@@ -137,7 +135,6 @@ impl GeneratedCode {
                     .map(|n| GeneratedField {
                         name: n.clone(),
                         ty: "String".to_string(),
-                        is_public: true,
                         builder_default: false,
                     })
                     .collect(),
@@ -155,7 +152,6 @@ impl GeneratedCode {
             operation_fields.push(GeneratedField {
                 name: "url_parameters".to_string(),
                 ty: url_params_name,
-                is_public: true,
                 builder_default: false,
             });
         }
@@ -163,7 +159,6 @@ impl GeneratedCode {
             operation_fields.push(GeneratedField {
                 name: "header_parameters".to_string(),
                 ty: header_params_name,
-                is_public: true,
                 builder_default: true,
             });
         }
@@ -171,7 +166,6 @@ impl GeneratedCode {
             operation_fields.push(GeneratedField {
                 name: "pagination".to_string(),
                 ty: "PaginationRequest".to_string(),
-                is_public: true,
                 builder_default: true,
             });
         }
@@ -180,7 +174,6 @@ impl GeneratedCode {
             operation_fields.push(GeneratedField {
                 name: "body".to_string(),
                 ty: ir.struct_name.clone(),
-                is_public: true,
                 builder_default: false,
             });
         }
@@ -194,7 +187,6 @@ impl GeneratedCode {
         };
 
         GeneratedCode {
-            original_struct_name: ir.struct_name.clone(),
             has_body,
             url_params_struct,
             header_params_struct,

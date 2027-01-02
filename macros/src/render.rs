@@ -62,17 +62,12 @@ fn emit_operation_struct(s: &GeneratedStruct, derive_attrs: TokenStream) -> Toke
     let fields = s.fields.iter().map(|f| {
         let fname = syn::Ident::new(&f.name, proc_macro2::Span::call_site());
         let fty = path_from_type_string(&f.ty);
-        let vis = if f.is_public {
-            quote! { pub }
-        } else {
-            quote! {}
-        };
         let builder_attr = if f.builder_default {
             quote! { #[builder(default)] }
         } else {
             quote! {}
         };
-        quote! { #builder_attr #vis #fname: #fty }
+        quote! { #builder_attr pub #fname: #fty }
     });
     quote! {
         #derive_attrs
