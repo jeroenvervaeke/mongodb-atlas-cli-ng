@@ -45,7 +45,8 @@
 //! # Shared State
 //!
 //! All clones of an `Authentication<S>` service share the same token cache
-//! via `Arc<RwLock<AuthState>>`. This means:
+//! via `Arc<RwLock<TokenSource>>`. API keys never change, so they are not
+//! behind the lock. This means:
 //! - Concurrent requests can read the cached token in parallel (read lock).
 //! - Only token refresh requires exclusive access (write lock).
 //! - A token refreshed by one request is immediately available to all others.
@@ -68,32 +69,35 @@ use tracing::{debug, info, warn};
 use crate::config::auth_server::CachedAuthServerMetadata;
 use crate::config::{AtlasCLIConfig, AuthType, UserAccountSession, UserAccountSessionStore};
 use crate::https_url::HttpsUrl;
-use crate::secrets::{ProfileName, Secret, SecretStore, UnixTimestamp, UserAccount};
+use crate::secrets::{ApiKeys, ProfileName, Secret, SecretStore, UnixTimestamp, UserAccount};
 
 use super::auth_server;
 use super::digest;
 use super::error::{AuthError, FromConfigError};
 use super::oauth::{self, CachedToken, OAuthTokenResponse};
 
-// ---------------------------------------------------------------------------
-// Auth State
-// ---------------------------------------------------------------------------
+/// How requests are authenticated.
+#[derive(Clone)]
+enum AuthMethod {
+    /// `Authorization: Bearer` with an OAuth2 access token. The lock allows
+    /// concurrent reads of the cached token while serializing writes (token
+    /// refresh).
+    Bearer(Arc<RwLock<TokenSource>>),
 
-/// The mutable authentication state, protected by an [`RwLock`].
-///
-/// This struct is shared (via `Arc<RwLock<...>>`) between all clones of
-/// the [`Authentication`] service. The RwLock allows concurrent reads
-/// of the cached token while serializing writes (token refresh).
-pub struct AuthState {
-    pub(crate) method: AuthMethod,
+    /// HTTP Digest authentication using API keys.
+    ///
+    /// Uses the challenge-response protocol: sends a probe request,
+    /// gets a 401 with a nonce, computes a digest hash, and retries.
+    /// No tokens are cached — each request goes through the challenge.
+    Digest(Arc<ApiKeys>),
 }
 
-/// The authentication method and its associated credentials/state.
+/// The credentials that access tokens are acquired with, and the last token.
 ///
 /// Each variant carries the data needed for its specific auth flow.
 /// The cached tokens are mutable (updated on refresh), while the
 /// credentials themselves are fixed for the lifetime of the middleware.
-pub enum AuthMethod {
+enum TokenSource {
     /// OAuth2 Bearer authentication with refresh token support, for tokens
     /// issued by the dedicated Authorization Server.
     ///
@@ -157,50 +161,15 @@ pub enum AuthMethod {
         /// The profile name used as the key in `secret_store`.
         profile_name: Option<ProfileName>,
     },
-
-    /// HTTP Digest authentication using API keys.
-    ///
-    /// Uses the challenge-response protocol: sends a probe request,
-    /// gets a 401 with a nonce, computes a digest hash, and retries.
-    /// No tokens are cached — each request goes through the challenge.
-    ApiKeys {
-        /// The public API key (used as the digest "username").
-        public_key: String,
-        /// The private API key (used as the digest "password").
-        private_key: String,
-    },
 }
 
-/// Lightweight discriminant for [`AuthMethod`].
-///
-/// Used to determine which auth flow to execute without holding a lock
-/// on the full `AuthState` during potentially slow I/O operations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AuthMethodKind {
-    UserAccount,
-    UserAccountLegacy,
-    ServiceAccount,
-    ApiKeys,
-}
-
-impl AuthMethod {
-    fn kind(&self) -> AuthMethodKind {
-        match self {
-            AuthMethod::UserAccount { .. } => AuthMethodKind::UserAccount,
-            AuthMethod::UserAccountLegacy { .. } => AuthMethodKind::UserAccountLegacy,
-            AuthMethod::ServiceAccount { .. } => AuthMethodKind::ServiceAccount,
-            AuthMethod::ApiKeys { .. } => AuthMethodKind::ApiKeys,
-        }
-    }
-
+impl TokenSource {
     /// Returns a reference to the cached token, if one exists.
-    /// ApiKeys auth doesn't use cached tokens, so it always returns None.
     fn cached_token(&self) -> Option<&CachedToken> {
         match self {
-            AuthMethod::UserAccount { cached_token, .. }
-            | AuthMethod::UserAccountLegacy { cached_token, .. }
-            | AuthMethod::ServiceAccount { cached_token, .. } => cached_token.as_ref(),
-            AuthMethod::ApiKeys { .. } => None,
+            TokenSource::UserAccount { cached_token, .. }
+            | TokenSource::UserAccountLegacy { cached_token, .. }
+            | TokenSource::ServiceAccount { cached_token, .. } => cached_token.as_ref(),
         }
     }
 
@@ -210,12 +179,11 @@ impl AuthMethod {
     /// expired server-side even though we didn't track its expiry.
     fn invalidate_token(&mut self) {
         match self {
-            AuthMethod::UserAccount { cached_token, .. }
-            | AuthMethod::UserAccountLegacy { cached_token, .. }
-            | AuthMethod::ServiceAccount { cached_token, .. } => {
+            TokenSource::UserAccount { cached_token, .. }
+            | TokenSource::UserAccountLegacy { cached_token, .. }
+            | TokenSource::ServiceAccount { cached_token, .. } => {
                 *cached_token = None;
             }
-            AuthMethod::ApiKeys { .. } => {}
         }
     }
 
@@ -224,7 +192,7 @@ impl AuthMethod {
     /// fresh, or when the auth method does not use an Authorization Server.
     fn auth_server_to_discover(&self) -> Option<HttpsUrl> {
         match self {
-            AuthMethod::UserAccount {
+            TokenSource::UserAccount {
                 issuer, metadata, ..
             } => {
                 let fresh = metadata
@@ -232,15 +200,13 @@ impl AuthMethod {
                     .is_some_and(|metadata| metadata.is_fresh_for(issuer, Timestamp::now()));
                 (!fresh).then(|| issuer.clone())
             }
-            AuthMethod::UserAccountLegacy { .. }
-            | AuthMethod::ServiceAccount { .. }
-            | AuthMethod::ApiKeys { .. } => None,
+            TokenSource::UserAccountLegacy { .. } | TokenSource::ServiceAccount { .. } => None,
         }
     }
 
     /// Store freshly discovered Authorization Server metadata.
     fn set_auth_server_metadata(&mut self, discovered: CachedAuthServerMetadata) {
-        if let AuthMethod::UserAccount { metadata, .. } = self {
+        if let TokenSource::UserAccount { metadata, .. } = self {
             *metadata = Some(Box::new(discovered));
         }
     }
@@ -264,7 +230,7 @@ impl AuthMethod {
     /// [`auth_server_to_discover`](Self::auth_server_to_discover)).
     fn build_token_request(&self) -> Option<(String, String, Option<String>)> {
         match self {
-            AuthMethod::UserAccount {
+            TokenSource::UserAccount {
                 refresh_token,
                 metadata,
                 client_id,
@@ -278,7 +244,7 @@ impl AuthMethod {
                     .finish();
                 Some((token_endpoint.to_string(), form_body, None))
             }
-            AuthMethod::UserAccountLegacy {
+            TokenSource::UserAccountLegacy {
                 refresh_token,
                 token_endpoint,
                 client_id,
@@ -292,7 +258,7 @@ impl AuthMethod {
                     .finish();
                 Some((token_endpoint.clone(), form_body, None))
             }
-            AuthMethod::ServiceAccount {
+            TokenSource::ServiceAccount {
                 client_id,
                 client_secret,
                 token_endpoint,
@@ -308,7 +274,6 @@ impl AuthMethod {
                 let authorization = format!("Basic {credentials}");
                 Some((token_endpoint.clone(), form_body, Some(authorization)))
             }
-            AuthMethod::ApiKeys { .. } => None,
         }
     }
 
@@ -322,7 +287,7 @@ impl AuthMethod {
         response: &OAuthTokenResponse,
     ) -> Result<(), AuthError<E>> {
         match self {
-            AuthMethod::UserAccount {
+            TokenSource::UserAccount {
                 cached_token,
                 refresh_token,
                 issuer,
@@ -356,7 +321,7 @@ impl AuthMethod {
 
                 Ok(())
             }
-            AuthMethod::UserAccountLegacy {
+            TokenSource::UserAccountLegacy {
                 cached_token,
                 refresh_token,
                 secret_store,
@@ -385,7 +350,7 @@ impl AuthMethod {
 
                 Ok(())
             }
-            AuthMethod::ServiceAccount {
+            TokenSource::ServiceAccount {
                 cached_token,
                 client_id,
                 client_secret,
@@ -413,7 +378,6 @@ impl AuthMethod {
 
                 Ok(())
             }
-            AuthMethod::ApiKeys { .. } => Ok(()),
         }
     }
 }
@@ -447,8 +411,7 @@ impl AuthMethod {
 /// All services created by this layer share the same token cache.
 #[derive(Clone)]
 pub struct AuthenticationLayer {
-    /// Shared mutable auth state (cached tokens, credentials, etc.).
-    state: Arc<RwLock<AuthState>>,
+    method: AuthMethod,
 }
 
 impl AuthenticationLayer {
@@ -485,20 +448,16 @@ impl AuthenticationLayer {
             None => CachedToken::new(account.access_token),
         };
 
-        AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccount {
-                    cached_token: Some(cached_token),
-                    refresh_token: account.refresh_token,
-                    issuer,
-                    metadata: session.auth_server_metadata.map(Box::new),
-                    client_id,
-                    secret_store,
-                    session_store,
-                    profile_name,
-                },
-            })),
-        }
+        Self::bearer(TokenSource::UserAccount {
+            cached_token: Some(cached_token),
+            refresh_token: account.refresh_token,
+            issuer,
+            metadata: session.auth_server_metadata.map(Box::new),
+            client_id,
+            secret_store,
+            session_store,
+            profile_name,
+        })
     }
 
     /// Create a layer for **UserAccountLegacy** authentication.
@@ -528,18 +487,14 @@ impl AuthenticationLayer {
     ) -> Self {
         let cached_token = access_token.map(CachedToken::new);
 
-        AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccountLegacy {
-                    cached_token,
-                    refresh_token,
-                    token_endpoint,
-                    client_id,
-                    secret_store,
-                    profile_name,
-                },
-            })),
-        }
+        Self::bearer(TokenSource::UserAccountLegacy {
+            cached_token,
+            refresh_token,
+            token_endpoint,
+            client_id,
+            secret_store,
+            profile_name,
+        })
     }
 
     /// Create a layer for **ServiceAccount** authentication.
@@ -576,18 +531,14 @@ impl AuthenticationLayer {
             (Some(token), None) => Some(CachedToken::new(token)),
             (None, _) => None,
         };
-        AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::ServiceAccount {
-                    cached_token,
-                    client_id,
-                    client_secret,
-                    token_endpoint,
-                    secret_store,
-                    profile_name,
-                },
-            })),
-        }
+        Self::bearer(TokenSource::ServiceAccount {
+            cached_token,
+            client_id,
+            client_secret,
+            token_endpoint,
+            secret_store,
+            profile_name,
+        })
     }
 
     /// Create a layer for **ApiKeys** (HTTP Digest) authentication.
@@ -596,12 +547,13 @@ impl AuthenticationLayer {
     /// are involved — each request may trigger a 401 → digest → retry cycle.
     pub fn api_keys(public_key: String, private_key: String) -> Self {
         AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::ApiKeys {
-                    public_key,
-                    private_key,
-                },
-            })),
+            method: AuthMethod::Digest(Arc::new(ApiKeys::new(public_key, private_key))),
+        }
+    }
+
+    fn bearer(source: TokenSource) -> Self {
+        AuthenticationLayer {
+            method: AuthMethod::Bearer(Arc::new(RwLock::new(source))),
         }
     }
 
@@ -747,7 +699,7 @@ impl<S> Layer<S> for AuthenticationLayer {
     fn layer(&self, service: S) -> Self::Service {
         Authentication {
             inner: service,
-            state: self.state.clone(),
+            method: self.method.clone(),
         }
     }
 }
@@ -770,7 +722,7 @@ impl<S> Layer<S> for AuthenticationLayer {
 #[derive(Clone)]
 pub struct Authentication<S> {
     inner: S,
-    state: Arc<RwLock<AuthState>>,
+    method: AuthMethod,
 }
 
 /// # Service Implementation
@@ -833,8 +785,8 @@ where
     }
 
     fn call(&mut self, req: Request<ReqBody>) -> Self::Future {
-        // Clone the shared state — this is a cheap Arc reference increment.
-        let state = self.state.clone();
+        // A cheap Arc reference increment.
+        let method = self.method.clone();
 
         // --- Service Swap Pattern ---
         //
@@ -853,21 +805,9 @@ where
         //      `self.inner` = fresh clone (for future requests)
 
         Box::pin(async move {
-            // Briefly acquire a read lock to determine the auth method.
-            // We release it immediately to avoid holding the lock during
-            // potentially slow network I/O.
-            let method_kind = {
-                let guard = state.read().await;
-                guard.method.kind()
-            };
-
-            debug!(auth_method = ?method_kind, "authenticating request");
-
-            match method_kind {
-                AuthMethodKind::UserAccount
-                | AuthMethodKind::UserAccountLegacy
-                | AuthMethodKind::ServiceAccount => handle_bearer_auth(state, inner, req).await,
-                AuthMethodKind::ApiKeys => handle_digest_auth(state, inner, req).await,
+            match method {
+                AuthMethod::Bearer(tokens) => handle_bearer_auth(tokens, inner, req).await,
+                AuthMethod::Digest(keys) => handle_digest_auth(&keys, inner, req).await,
             }
         })
     }
@@ -889,7 +829,7 @@ where
 /// expired server-side but we don't know its expiry (e.g., tokens
 /// loaded from the keychain without expiry metadata).
 async fn handle_bearer_auth<S, ReqBody, ResBody>(
-    state: Arc<RwLock<AuthState>>,
+    tokens: Arc<RwLock<TokenSource>>,
     mut inner: S,
     req: Request<ReqBody>,
 ) -> Result<Response<ResBody>, AuthError<S::Error>>
@@ -902,7 +842,7 @@ where
     ResBody::Data: Send,
     ResBody::Error: Send + fmt::Debug,
 {
-    let access_token = get_or_refresh_token::<S, ReqBody, ResBody>(&state, inner.clone()).await?;
+    let access_token = get_or_refresh_token::<S, ReqBody, ResBody>(&tokens, inner.clone()).await?;
 
     debug!(token_len = access_token.len(), "attaching Bearer token");
 
@@ -932,12 +872,9 @@ where
     // Invalidate the cache, refresh, and retry once.
     info!("received 401, refreshing token and retrying");
 
-    {
-        let mut guard = state.write().await;
-        guard.method.invalidate_token();
-    }
+    tokens.write().await.invalidate_token();
 
-    let new_token = get_or_refresh_token::<S, ReqBody, ResBody>(&state, inner.clone()).await?;
+    let new_token = get_or_refresh_token::<S, ReqBody, ResBody>(&tokens, inner.clone()).await?;
 
     debug!(token_len = new_token.len(), "retrying with refreshed token");
 
@@ -991,7 +928,7 @@ fn make_bearer_header<E>(token: &str) -> Result<HeaderValue, AuthError<E>> {
 /// to avoid requiring `S: Sync`. The clone is only used if a token
 /// refresh is actually needed.
 async fn get_or_refresh_token<S, ReqBody, ResBody>(
-    state: &Arc<RwLock<AuthState>>,
+    tokens: &RwLock<TokenSource>,
     mut inner: S,
 ) -> Result<String, AuthError<S::Error>>
 where
@@ -1005,8 +942,8 @@ where
 {
     // Step 1: Fast path — check the cached token under a read lock.
     {
-        let guard = state.read().await;
-        if let Some(token) = guard.method.cached_token() {
+        let guard = tokens.read().await;
+        if let Some(token) = guard.cached_token() {
             if !token.is_expired() {
                 debug!(
                     expires_at = ?token.expires_at,
@@ -1021,7 +958,7 @@ where
     } // Read lock released.
 
     // Step 2: Discover the Authorization Server if its token endpoint is unknown.
-    let issuer = state.read().await.method.auth_server_to_discover();
+    let issuer = tokens.read().await.auth_server_to_discover();
     if let Some(issuer) = issuer {
         info!(issuer = %issuer, "discovering authorization server");
 
@@ -1033,19 +970,15 @@ where
             .await
             .map_err(|e| AuthError::TokenAcquisitionFailed(e.to_string()))?;
 
-        state
-            .write()
-            .await
-            .method
-            .set_auth_server_metadata(metadata);
+        tokens.write().await.set_auth_server_metadata(metadata);
     }
 
     // Build the token request params (clone credentials while under read lock).
     let (endpoint, form_body, authorization) = {
-        let guard = state.read().await;
-        guard.method.build_token_request().ok_or_else(|| {
+        let guard = tokens.read().await;
+        guard.build_token_request().ok_or_else(|| {
             AuthError::TokenAcquisitionFailed(
-                "auth method does not support token acquisition".to_string(),
+                "the authorization server has not been discovered".to_string(),
             )
         })?
     }; // Read lock released.
@@ -1067,11 +1000,11 @@ where
     info!("token refresh successful");
 
     // Step 4: Write lock — update the cache and persist.
-    let mut guard = state.write().await;
+    let mut guard = tokens.write().await;
 
     // Double-check: another task might have refreshed while we were
     // making the HTTP call. If so, use their (newer) token.
-    if let Some(token) = guard.method.cached_token()
+    if let Some(token) = guard.cached_token()
         && !token.is_expired()
     {
         debug!("another task already refreshed the token");
@@ -1085,7 +1018,7 @@ where
         has_new_refresh_token = response.refresh_token.is_some(),
         "caching new token"
     );
-    guard.method.update_token(cached_token, &response)?;
+    guard.update_token(cached_token, &response)?;
 
     Ok(access_token)
 }
@@ -1096,17 +1029,16 @@ where
 
 /// Handle HTTP Digest authentication (ApiKeys).
 ///
-/// 1. Extract credentials from state.
-/// 2. Save the request parts (we'll need them to rebuild the request).
-/// 3. Send a "probe" request without authentication.
-/// 4. If 401 + Digest challenge:
+/// 1. Save the request parts (we'll need them to rebuild the request).
+/// 2. Send a "probe" request without authentication.
+/// 3. If 401 + Digest challenge:
 ///    a. Parse the challenge (nonce, realm, algorithm, etc.).
 ///    b. Compute the digest response hash.
 ///    c. Rebuild the request with the `Authorization: Digest ...` header.
 ///    d. Re-ready the inner service and send the retry.
-/// 5. If not 401, return the response as-is.
+/// 4. If not 401, return the response as-is.
 async fn handle_digest_auth<S, ReqBody, ResBody>(
-    state: Arc<RwLock<AuthState>>,
+    keys: &ApiKeys,
     mut inner: S,
     mut req: Request<ReqBody>,
 ) -> Result<Response<ResBody>, AuthError<S::Error>>
@@ -1117,22 +1049,6 @@ where
     ReqBody: Clone + Send + 'static,
     ResBody: Body + Send + 'static,
 {
-    // Extract credentials (read lock, released immediately).
-    let (username, password) = {
-        let guard = state.read().await;
-        match &guard.method {
-            AuthMethod::ApiKeys {
-                public_key,
-                private_key,
-            } => (public_key.clone(), private_key.clone()),
-            _ => {
-                return Err(AuthError::DigestAuthFailed(
-                    "expected ApiKeys auth method".to_string(),
-                ));
-            }
-        }
-    };
-
     // The caller may have set its own `Authorization` header. Drop it: the
     // probe must go out without one.
     req.headers_mut().remove(AUTHORIZATION);
@@ -1174,8 +1090,8 @@ where
     // --- Compute Digest ---
     let auth_header = digest::compute_authorization_header(
         &mut challenge,
-        &username,
-        &password,
+        &keys.public_api_key,
+        &keys.private_api_key,
         method.as_str(),
         &uri_path,
     )?;
@@ -1347,18 +1263,14 @@ mod tests {
 
     #[tokio::test]
     async fn bearer_with_valid_cached_token_skips_refresh() {
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccountLegacy {
-                    cached_token: Some(CachedToken::new("cached-access-token".into())),
-                    refresh_token: "test-refresh-token".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    client_id: "test-client-id".into(),
-                    secret_store: Box::new(MockSecretStore::new()),
-                    profile_name: "default".parse().unwrap(),
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::UserAccountLegacy {
+            cached_token: Some(CachedToken::new("cached-access-token".into())),
+            refresh_token: "test-refresh-token".into(),
+            token_endpoint: "https://example.com/token".into(),
+            client_id: "test-client-id".into(),
+            secret_store: Box::new(MockSecretStore::new()),
+            profile_name: "default".parse().unwrap(),
+        });
 
         // Only one response needed — no token refresh, just the API call.
         let mock_svc = MockHttpService::new(vec![ok_response()]);
@@ -1409,18 +1321,14 @@ mod tests {
             .times(1)
             .returning(|_, _| Ok(()));
 
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccountLegacy {
-                    cached_token: Some(expired_token),
-                    refresh_token: "old-refresh-token".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    client_id: "test-client-id".into(),
-                    secret_store: Box::new(mock_store),
-                    profile_name: "default".parse().unwrap(),
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::UserAccountLegacy {
+            cached_token: Some(expired_token),
+            refresh_token: "old-refresh-token".into(),
+            token_endpoint: "https://example.com/token".into(),
+            client_id: "test-client-id".into(),
+            secret_store: Box::new(mock_store),
+            profile_name: "default".parse().unwrap(),
+        });
 
         // Two responses: first for token refresh, then for the API call.
         let mock_svc = MockHttpService::new(vec![
@@ -1458,18 +1366,14 @@ mod tests {
         let mut mock_store = MockSecretStore::new();
         mock_store.expect_set().times(1).returning(|_, _| Ok(()));
 
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccountLegacy {
-                    cached_token: None,
-                    refresh_token: "my-refresh-token".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    client_id: "test-client-id".into(),
-                    secret_store: Box::new(mock_store),
-                    profile_name: "default".parse().unwrap(),
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::UserAccountLegacy {
+            cached_token: None,
+            refresh_token: "my-refresh-token".into(),
+            token_endpoint: "https://example.com/token".into(),
+            client_id: "test-client-id".into(),
+            secret_store: Box::new(mock_store),
+            profile_name: "default".parse().unwrap(),
+        });
 
         // Two responses: token refresh + API call.
         let mock_svc = MockHttpService::new(vec![
@@ -1576,18 +1480,14 @@ mod tests {
 
     #[tokio::test]
     async fn client_credentials_acquires_token_when_none_cached() {
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::ServiceAccount {
-                    cached_token: None,
-                    client_id: "my-client-id".into(),
-                    client_secret: "my-client-secret".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    secret_store: None,
-                    profile_name: None,
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::ServiceAccount {
+            cached_token: None,
+            client_id: "my-client-id".into(),
+            client_secret: "my-client-secret".into(),
+            token_endpoint: "https://example.com/token".into(),
+            secret_store: None,
+            profile_name: None,
+        });
 
         // Two responses: token acquisition + API call.
         let mock_svc = MockHttpService::new(vec![
@@ -1622,18 +1522,14 @@ mod tests {
 
     #[tokio::test]
     async fn client_credentials_reuses_valid_cached_token() {
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::ServiceAccount {
-                    cached_token: Some(CachedToken::new("cached-service-token".into())),
-                    client_id: "my-client-id".into(),
-                    client_secret: "my-client-secret".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    secret_store: None,
-                    profile_name: None,
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::ServiceAccount {
+            cached_token: Some(CachedToken::new("cached-service-token".into())),
+            client_id: "my-client-id".into(),
+            client_secret: "my-client-secret".into(),
+            token_endpoint: "https://example.com/token".into(),
+            secret_store: None,
+            profile_name: None,
+        });
 
         // Only one response — no token refresh needed.
         let mock_svc = MockHttpService::new(vec![ok_response()]);
@@ -1780,18 +1676,14 @@ mod tests {
         // set() should never be called since acquisition fails.
         mock_store.expect_set().never();
 
-        let layer = AuthenticationLayer {
-            state: Arc::new(RwLock::new(AuthState {
-                method: AuthMethod::UserAccountLegacy {
-                    cached_token: None,
-                    refresh_token: "my-refresh-token".into(),
-                    token_endpoint: "https://example.com/token".into(),
-                    client_id: "test-client-id".into(),
-                    secret_store: Box::new(mock_store),
-                    profile_name: "default".parse().unwrap(),
-                },
-            })),
-        };
+        let layer = AuthenticationLayer::bearer(TokenSource::UserAccountLegacy {
+            cached_token: None,
+            refresh_token: "my-refresh-token".into(),
+            token_endpoint: "https://example.com/token".into(),
+            client_id: "test-client-id".into(),
+            secret_store: Box::new(mock_store),
+            profile_name: "default".parse().unwrap(),
+        });
 
         // Return a 400 error from the token endpoint.
         let error_response = Response::builder()
@@ -1974,7 +1866,10 @@ mod tests {
             MockUserAccountSessionStore::new(),
         );
 
-        let request = layer.state.blocking_read().method.build_token_request();
+        let AuthMethod::Bearer(tokens) = &layer.method else {
+            panic!("a user account uses a bearer token");
+        };
+        let request = tokens.blocking_read().build_token_request();
 
         assert_eq!(
             request,
