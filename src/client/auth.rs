@@ -252,16 +252,16 @@ impl AuthenticationLayer {
     ///     secrets::get_secret_store,
     /// };
     ///
-    /// let config = config::load_config(Some("default")).unwrap();
-    /// let secret_store = get_secret_store().unwrap();
-    /// let session_store = config::get_session_store("default").unwrap();
+    /// let config = config::load_config(Some("default"))?;
+    /// let secret_store = get_secret_store()?;
+    /// let session_store = config::get_session_store("default")?;
     ///
     /// let auth_layer = AuthenticationLayer::from_config(
     ///     &config,
     ///     "default",
     ///     secret_store,
     ///     session_store,
-    /// ).unwrap();
+    /// )?;
     /// ```
     pub fn from_config(
         config: &AtlasCLIConfig,
