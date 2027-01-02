@@ -7,6 +7,8 @@ use super::{Operation, OperationError};
 use crate::client::AuthenticationLayer;
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, SecretStore};
+#[cfg(not(target_os = "wasi"))]
+pub use crate::transport::HttpClientError;
 use crate::transport::{HttpClient, http_client};
 
 #[derive(thiserror::Error, Debug)]
@@ -22,6 +24,10 @@ pub enum AtlasClientError {
 
     #[error("failed to create auth layer: {0}")]
     Auth(#[from] crate::client::FromConfigError),
+
+    #[cfg(not(target_os = "wasi"))]
+    #[error("failed to create the HTTP client: {0}")]
+    HttpClient(#[from] HttpClientError),
 }
 
 /// High-level client for the MongoDB Atlas Admin API.
@@ -53,7 +59,7 @@ impl AtlasClient {
     ) -> Result<Self, AtlasClientError> {
         let auth_layer =
             AuthenticationLayer::from_config(&config, profile, secret_store, session_store)?;
-        Ok(Self::build(config, auth_layer))
+        Self::build(config, auth_layer)
     }
 
     /// Build using a named profile — config and secret store loaded from default paths.
@@ -97,11 +103,19 @@ impl AtlasClient {
         &self.config
     }
 
-    fn build(config: AtlasCLIConfig, auth_layer: AuthenticationLayer) -> Self {
-        Self {
+    fn build(
+        config: AtlasCLIConfig,
+        auth_layer: AuthenticationLayer,
+    ) -> Result<Self, AtlasClientError> {
+        #[cfg(not(target_os = "wasi"))]
+        let http_client = http_client()?;
+        #[cfg(target_os = "wasi")]
+        let http_client = http_client();
+
+        Ok(Self {
             config,
-            http_client: http_client(),
+            http_client,
             auth_layer,
-        }
+        })
     }
 }
