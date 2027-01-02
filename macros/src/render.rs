@@ -212,7 +212,10 @@ fn render_operation_impl(operation: &ParsedInput, struct_name: &Ident) -> TokenS
             }
 
             fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-                #version
+                // A constant is built when the code is compiled, so a date
+                // that does not exist cannot panic in the running program.
+                const VERSION: ::mongodb_atlas_cli::atlas::Version = #version;
+                VERSION
             }
 
             #response_type_impl
@@ -232,7 +235,7 @@ fn render_operation_impl(operation: &ParsedInput, struct_name: &Ident) -> TokenS
 }
 
 fn version_to_tokens(version: &Version) -> TokenStream {
-    // Without a suffix, so the literals take the types of the constructor.
+    // Without a suffix, so the literals take the types of `jiff::civil::date`.
     let arguments = |date: &Date| {
         let year = Literal::i16_unsuffixed(date.year());
         let month = Literal::i8_unsuffixed(date.month());
@@ -242,12 +245,12 @@ fn version_to_tokens(version: &Version) -> TokenStream {
     match version {
         Version::Date(date) => {
             let date = arguments(date);
-            quote! { ::mongodb_atlas_cli::atlas::Version::date(#date) }
+            quote! { ::mongodb_atlas_cli::atlas::Version::Date(::mongodb_atlas_cli::atlas::__date(#date)) }
         }
-        Version::Preview => quote! { ::mongodb_atlas_cli::atlas::Version::preview() },
+        Version::Preview => quote! { ::mongodb_atlas_cli::atlas::Version::Preview },
         Version::Upcoming(date) => {
             let date = arguments(date);
-            quote! { ::mongodb_atlas_cli::atlas::Version::upcoming(#date) }
+            quote! { ::mongodb_atlas_cli::atlas::Version::Upcoming(::mongodb_atlas_cli::atlas::__date(#date)) }
         }
     }
 }

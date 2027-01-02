@@ -150,7 +150,7 @@ mod tests {
             "/clusters".to_string()
         }
         fn version(&self) -> Version {
-            Version::date(2024, 8, 5)
+            Version::Date(jiff::civil::date(2024, 8, 5))
         }
         fn request_body(&self) -> Bytes {
             Bytes::from_static(b"{}")

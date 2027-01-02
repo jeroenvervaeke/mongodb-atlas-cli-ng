@@ -29,7 +29,10 @@ mod __generated {
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024, 10, 23)
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__date(2024, 10, 23),
+            );
+            VERSION
         }
         fn parse_response(
             bytes: ::bytes::Bytes,

@@ -16,28 +16,6 @@ pub enum Version {
     Upcoming(Date),
 }
 
-impl Version {
-    /// # Panics
-    ///
-    /// Panics if the date does not exist, like [`jiff::civil::date`]. In a
-    /// constant that is a compile error. For a date that is not a literal,
-    /// use [`Date::new`] and [`Version::Date`].
-    pub const fn date(year: i16, month: i8, day: i8) -> Self {
-        Self::Date(jiff::civil::date(year, month, day))
-    }
-
-    pub const fn preview() -> Self {
-        Self::Preview
-    }
-
-    /// # Panics
-    ///
-    /// Panics if the date does not exist, like [`Version::date`].
-    pub const fn upcoming(year: i16, month: i8, day: i8) -> Self {
-        Self::Upcoming(jiff::civil::date(year, month, day))
-    }
-}
-
 #[derive(thiserror::Error, Debug, PartialEq, Eq)]
 pub enum VersionError {
     #[error("missing prefix")]
@@ -94,16 +72,17 @@ impl fmt::Display for Version {
 
 #[cfg(test)]
 mod tests {
+    use jiff::civil::date;
     use rstest::rstest;
 
     use super::*;
 
     #[rstest]
-    #[case::date(Version::date(2024, 10, 23), "application/vnd.atlas.2024-10-23")]
-    #[case::padded_date(Version::date(2024, 1, 5), "application/vnd.atlas.2024-01-05")]
-    #[case::preview(Version::preview(), "application/vnd.atlas.preview")]
+    #[case::date(Version::Date(date(2024, 10, 23)), "application/vnd.atlas.2024-10-23")]
+    #[case::padded_date(Version::Date(date(2024, 1, 5)), "application/vnd.atlas.2024-01-05")]
+    #[case::preview(Version::Preview, "application/vnd.atlas.preview")]
     #[case::upcoming(
-        Version::upcoming(2024, 10, 23),
+        Version::Upcoming(date(2024, 10, 23)),
         "application/vnd.atlas.2024-10-23.upcoming"
     )]
     fn a_version_is_written_and_read_as_a_media_type(

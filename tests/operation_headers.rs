@@ -63,7 +63,7 @@ impl Operation for NotSync {
         "/cluster".to_string()
     }
     fn version(&self) -> Version {
-        Version::date(2024, 8, 5)
+        Version::Date(jiff::civil::date(2024, 8, 5))
     }
     fn parse_response(_: Bytes) -> Result<(), OperationError> {
         Ok(())
@@ -84,7 +84,7 @@ impl Operation for GetCluster {
         "/cluster".to_string()
     }
     fn version(&self) -> Version {
-        Version::date(2024, 8, 5)
+        Version::Date(jiff::civil::date(2024, 8, 5))
     }
     fn headers(&self) -> HeaderMap {
         HeaderMap::from_iter([

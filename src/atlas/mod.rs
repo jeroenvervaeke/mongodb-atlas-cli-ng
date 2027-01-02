@@ -14,6 +14,10 @@ mod version;
 pub use execute::{AtlasApiError, OperationError};
 pub use version::Version;
 
+/// For the code that `#[operation]` generates.
+#[doc(hidden)]
+pub use jiff::civil::date as __date;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResponseType {
     #[default]
