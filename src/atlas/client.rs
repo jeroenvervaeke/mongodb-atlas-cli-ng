@@ -1,9 +1,9 @@
 use http::{HeaderValue, header::USER_AGENT};
-use tower::{ServiceBuilder, ServiceExt};
+use tower::ServiceBuilder;
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
-use super::Operation;
-use super::layer::{OperationError, OperationLayer};
+use super::execute::execute;
+use super::{Operation, OperationError};
 use crate::client::AuthenticationLayer;
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, SecretStore};
@@ -26,7 +26,7 @@ pub enum AtlasClientError {
 
 /// High-level client for the MongoDB Atlas Admin API.
 ///
-/// Wraps the Tower middleware stack (HTTPS, auth, decompression, operation layer)
+/// Wraps the Tower middleware stack (HTTPS, auth, decompression)
 /// so callers can pass an [`Operation`] and get back the typed response directly.
 ///
 /// # Construction
@@ -77,8 +77,7 @@ impl AtlasClient {
     where
         O: Operation + Send + 'static,
     {
-        let svc = ServiceBuilder::new()
-            .layer(OperationLayer::new(self.config.clone()))
+        let service = ServiceBuilder::new()
             .layer(SetRequestHeaderLayer::overriding(
                 USER_AGENT,
                 HeaderValue::from_static(concat!(
@@ -90,7 +89,7 @@ impl AtlasClient {
             .layer(DecompressionLayer::new())
             .service(self.http_client.clone());
 
-        svc.oneshot(op).await
+        execute(op, self.config.base_url(), service).await
     }
 
     /// Returns the underlying config.

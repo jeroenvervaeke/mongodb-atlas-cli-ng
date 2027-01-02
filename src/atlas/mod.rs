@@ -7,11 +7,11 @@ use http::{HeaderMap, Method};
 pub use mongodb_atlas_cli_macros::operation;
 
 pub mod client;
-pub mod layer;
+mod execute;
 pub mod paginated;
 mod version;
 
-pub use layer::OperationError;
+pub use execute::{AtlasApiError, OperationError};
 pub use version::Version;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,5 +56,5 @@ pub trait Operation {
     /// The macro generates this automatically:
     /// - JSON operations deserialize with `serde_json`.
     /// - Gzip / binary operations return the bytes as-is.
-    fn parse_response(bytes: Bytes) -> Result<Self::Response, layer::OperationError>;
+    fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError>;
 }

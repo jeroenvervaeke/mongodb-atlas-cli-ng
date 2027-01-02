@@ -3,6 +3,8 @@
 //! A TCP server inside the test plays the Atlas API.
 #![cfg(not(target_os = "wasi"))]
 
+use std::cell::Cell;
+
 use bytes::Bytes;
 use http::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
 use http::{HeaderMap, HeaderName, HeaderValue, Method};
@@ -38,6 +40,34 @@ async fn execute_sends_operation_headers_and_keeps_the_client_headers() {
     );
     assert_eq!(all(&sent, AUTHORIZATION), ["Bearer access-token"]);
     assert!(all(&sent, CONTENT_TYPE).is_empty());
+}
+
+#[test]
+fn execute_can_be_spawned_for_an_operation_that_is_not_sync() {
+    fn assert_send(_: &impl Send) {}
+    let client = client_for("http://localhost".to_string());
+
+    assert_send(&client.execute(NotSync(Cell::new(()))));
+}
+
+/// `Send` but not `Sync`, because of the `Cell`.
+struct NotSync(Cell<()>);
+
+impl Operation for NotSync {
+    type Response = ();
+
+    fn method(&self) -> Method {
+        Method::GET
+    }
+    fn url(&self) -> String {
+        "/cluster".to_string()
+    }
+    fn version(&self) -> Version {
+        Version::date(2024, 8, 5)
+    }
+    fn parse_response(_: Bytes) -> Result<(), OperationError> {
+        Ok(())
+    }
 }
 
 /// Sets a header of its own, and every header the client sets for a request
