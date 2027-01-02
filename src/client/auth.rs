@@ -866,12 +866,7 @@ where
 
     debug!(token_len = access_token.len(), "attaching Bearer token");
 
-    // Save request parts for a potential retry (same pattern as digest auth).
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let version = req.version();
-    let headers = req.headers().clone();
-    let body_clone = req.body().clone();
+    let mut retry_req = clone_request(&req);
 
     let mut req = req;
     req.headers_mut()
@@ -896,23 +891,27 @@ where
 
     debug!(token_len = new_token.len(), "retrying with refreshed token");
 
-    // Rebuild the request with the new token.
-    let mut retry_req = Request::new(body_clone);
-    *retry_req.method_mut() = method;
-    *retry_req.uri_mut() = uri;
-    *retry_req.version_mut() = version;
-    *retry_req.headers_mut() = headers;
     retry_req
         .headers_mut()
         .insert(AUTHORIZATION, make_bearer_header(&new_token)?);
 
-    std::future::poll_fn(|cx| inner.poll_ready(cx))
-        .await
-        .map_err(AuthError::Inner)?;
+    inner.ready().await.map_err(AuthError::Inner)?;
 
     let response = inner.call(retry_req).await.map_err(AuthError::Inner)?;
     debug!(status = %response.status(), "retry response received");
     Ok(response)
+}
+
+/// A copy of a request, to send it a second time. `http::Request` does not
+/// implement `Clone`, because its extensions can hold anything. They are not
+/// copied.
+fn clone_request<B: Clone>(request: &Request<B>) -> Request<B> {
+    let mut clone = Request::new(request.body().clone());
+    *clone.method_mut() = request.method().clone();
+    *clone.uri_mut() = request.uri().clone();
+    *clone.version_mut() = request.version();
+    *clone.headers_mut() = request.headers().clone();
+    clone
 }
 
 fn make_bearer_header<E>(token: &str) -> Result<HeaderValue, AuthError<E>> {
@@ -962,12 +961,12 @@ where
 
 /// Handle HTTP Digest authentication (ApiKeys).
 ///
-/// 1. Save the request parts (we'll need them to rebuild the request).
+/// 1. Copy the request (we'll need the copy for the retry).
 /// 2. Send a "probe" request without authentication.
 /// 3. If 401 + Digest challenge:
 ///    a. Parse the challenge (nonce, realm, algorithm, etc.).
 ///    b. Compute the digest response hash.
-///    c. Rebuild the request with the `Authorization: Digest ...` header.
+///    c. Add the `Authorization: Digest ...` header to the copy.
 ///    d. Re-ready the inner service and send the retry.
 /// 4. If not 401, return the response as-is.
 async fn handle_digest_auth<S, ReqBody, ResBody>(
@@ -986,36 +985,29 @@ where
     // probe must go out without one.
     req.headers_mut().remove(AUTHORIZATION);
 
-    // Save request parts for the retry. We can't clone Request<ReqBody>
-    // directly (http::Request doesn't implement Clone), so we save the
-    // individual components before the probe request consumes `req`.
-    let method = req.method().clone();
-    let uri = req.uri().clone();
-    let version = req.version();
-    let headers = req.headers().clone();
-    let body_clone = req.body().clone();
-
-    // The URI path is used in the digest hash computation.
-    // path_and_query() includes the query string, which is important
-    // for generating the correct digest response.
-    let uri_path = uri
-        .path_and_query()
-        .map(|pq| pq.as_str().to_string())
-        .unwrap_or_else(|| "/".to_string());
+    let mut retry_req = clone_request(&req);
 
     // --- Probe Request ---
     // Send the original request without authentication. The server will
     // respond with 401 + WWW-Authenticate if auth is required.
-    debug!(uri = %uri, method = %method, "sending digest probe request");
+    debug!(uri = %req.uri(), method = %req.method(), "sending digest probe request");
     let probe_response = inner.call(req).await.map_err(AuthError::Inner)?;
     debug!(status = %probe_response.status(), "probe response received");
+
+    // The URI path is used in the digest hash computation.
+    // path_and_query() includes the query string, which is important
+    // for generating the correct digest response.
+    let uri_path = retry_req
+        .uri()
+        .path_and_query()
+        .map_or("/", |path_and_query| path_and_query.as_str());
 
     let Some(auth_header) = digest::authorization_header(
         &probe_response,
         &keys.public_api_key,
         &keys.private_api_key,
-        method.as_str(),
-        &uri_path,
+        retry_req.method().as_str(),
+        uri_path,
     )?
     else {
         debug!("no digest challenge in response, passing through");
@@ -1023,24 +1015,13 @@ where
         // require auth, or it uses a different auth scheme.
         return Ok(probe_response);
     };
-
-    // --- Rebuild Request ---
-    // Construct a new request with the original method/uri/headers/body
-    // plus the computed Authorization header.
-    let mut retry_req = Request::new(body_clone);
-    *retry_req.method_mut() = method;
-    *retry_req.uri_mut() = uri;
-    *retry_req.version_mut() = version;
-    *retry_req.headers_mut() = headers;
     retry_req.headers_mut().insert(AUTHORIZATION, auth_header);
 
     // --- Retry ---
     // The inner service was already used for the probe request. Tower
     // services may need poll_ready() again between calls, so we re-ready
     // the service before the retry.
-    std::future::poll_fn(|cx| inner.poll_ready(cx))
-        .await
-        .map_err(AuthError::Inner)?;
+    inner.ready().await.map_err(AuthError::Inner)?;
 
     inner.call(retry_req).await.map_err(AuthError::Inner)
 }
