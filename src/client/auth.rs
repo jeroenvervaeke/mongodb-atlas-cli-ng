@@ -1077,24 +1077,19 @@ where
     let probe_response = inner.call(req).await.map_err(AuthError::Inner)?;
     debug!(status = %probe_response.status(), "probe response received");
 
-    // Check for a Digest challenge in the response.
-    let Some(mut challenge) = digest::extract_digest_challenge(&probe_response)? else {
+    let Some(auth_header) = digest::authorization_header(
+        &probe_response,
+        &keys.public_api_key,
+        &keys.private_api_key,
+        method.as_str(),
+        &uri_path,
+    )?
+    else {
         debug!("no digest challenge in response, passing through");
         // Not a 401 or not a Digest challenge. The endpoint might not
         // require auth, or it uses a different auth scheme.
         return Ok(probe_response);
     };
-
-    debug!("digest challenge received, computing response");
-
-    // --- Compute Digest ---
-    let auth_header = digest::compute_authorization_header(
-        &mut challenge,
-        &keys.public_api_key,
-        &keys.private_api_key,
-        method.as_str(),
-        &uri_path,
-    )?;
 
     // --- Rebuild Request ---
     // Construct a new request with the original method/uri/headers/body

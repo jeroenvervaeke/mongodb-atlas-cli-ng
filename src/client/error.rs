@@ -5,6 +5,7 @@
 //! middleware wraps the inner service's error type, allowing callers to handle
 //! errors from either the middleware or the underlying HTTP client.
 
+use super::digest::DigestError;
 use crate::config::SaveUserAccountSessionError;
 use crate::secrets::{InvalidProfileName, SecretStoreError};
 
@@ -60,7 +61,7 @@ pub enum AuthError<E> {
     /// - The digest algorithm is unsupported
     /// - The authorization header couldn't be constructed
     #[error("digest authentication failed: {0}")]
-    DigestAuthFailed(String),
+    DigestAuthFailed(#[from] DigestError),
 
     /// Failed to persist a refreshed token to the secret store.
     #[error("secret store error: {0}")]
