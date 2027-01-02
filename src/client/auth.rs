@@ -33,6 +33,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use secrecy::SecretString;
 use tokio::sync::Mutex;
 use tower::Layer;
 use tracing::debug;
@@ -113,7 +114,7 @@ impl AuthenticationLayer {
                 account.access_token.into(),
                 session.token_expiry,
             )),
-            refresh_token: account.refresh_token,
+            refresh_token: account.refresh_token.into(),
             issuer,
             metadata: session.auth_server_metadata.map(Box::new),
             client_id,
@@ -141,14 +142,14 @@ impl AuthenticationLayer {
     /// * `secret_store` - Persists refreshed tokens across CLI invocations.
     /// * `profile_name` - CLI profile name (key for the secret store).
     pub fn user_account_legacy(
-        access_token: Option<String>,
-        refresh_token: String,
+        access_token: Option<SecretString>,
+        refresh_token: SecretString,
         token_endpoint: String,
         client_id: String,
         secret_store: Box<dyn SecretStore>,
         profile_name: ProfileName,
     ) -> Self {
-        let cached_token = access_token.map(|token| CachedToken::new(token.into(), None));
+        let cached_token = access_token.map(|token| CachedToken::new(token, None));
 
         Self::bearer(TokenSource::UserAccountLegacy {
             cached_token,
@@ -180,15 +181,14 @@ impl AuthenticationLayer {
     /// * `store` - Optional secret store for persisting acquired tokens, and
     ///   the profile to store them under.
     pub fn service_account(
-        access_token: Option<String>,
+        access_token: Option<SecretString>,
         token_expires_at: Option<Timestamp>,
         client_id: String,
-        client_secret: String,
+        client_secret: SecretString,
         token_endpoint: String,
         store: Option<(Box<dyn SecretStore>, ProfileName)>,
     ) -> Self {
-        let cached_token =
-            access_token.map(|token| CachedToken::new(token.into(), token_expires_at));
+        let cached_token = access_token.map(|token| CachedToken::new(token, token_expires_at));
 
         Self::bearer(TokenSource::ServiceAccount {
             cached_token,
@@ -314,16 +314,14 @@ impl AuthenticationLayer {
             }
             (AuthType::UserAccountLegacy, Secret::UserAccount(ua)) => {
                 debug!(
-                    access_token_len = ua.access_token.len(),
-                    refresh_token_len = ua.refresh_token.len(),
                     token_endpoint = %user_account_token_endpoint,
                     client_id = %client_id,
                     base_url = %base_url,
                     "loaded UserAccountLegacy credentials from secret store"
                 );
                 Ok(Self::user_account_legacy(
-                    Some(ua.access_token),
-                    ua.refresh_token,
+                    Some(ua.access_token.into()),
+                    ua.refresh_token.into(),
                     user_account_token_endpoint,
                     client_id.to_string(),
                     secret_store,
@@ -331,10 +329,10 @@ impl AuthenticationLayer {
                 ))
             }
             (AuthType::ServiceAccount, Secret::ServiceAccount(sa)) => Ok(Self::service_account(
-                sa.access_token,
+                sa.access_token.map(Into::into),
                 sa.token_expires_at,
                 sa.client_id,
-                sa.client_secret,
+                sa.client_secret.into(),
                 service_account_token_endpoint,
                 Some((secret_store, profile_name)),
             )),

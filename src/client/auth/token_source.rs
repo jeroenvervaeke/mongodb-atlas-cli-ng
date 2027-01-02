@@ -35,7 +35,7 @@ pub(super) enum TokenSource {
     /// metadata to the [`UserAccountSessionStore`].
     UserAccount {
         cached_token: Option<CachedToken>,
-        refresh_token: String,
+        refresh_token: SecretString,
         /// The Authorization Server that issued the tokens.
         issuer: HttpsUrl,
         /// The cached discovery document of `issuer`.
@@ -60,7 +60,7 @@ pub(super) enum TokenSource {
     /// [`SecretStore`].
     UserAccountLegacy {
         cached_token: Option<CachedToken>,
-        refresh_token: String,
+        refresh_token: SecretString,
         token_endpoint: String,
         /// The Atlas CLI's OAuth2 client_id (public, not a secret).
         client_id: String,
@@ -79,7 +79,7 @@ pub(super) enum TokenSource {
     ServiceAccount {
         cached_token: Option<CachedToken>,
         client_id: String,
-        client_secret: String,
+        client_secret: SecretString,
         token_endpoint: String,
         /// When present, acquired tokens are persisted in this store, under
         /// this profile, so they survive across process invocations
@@ -194,7 +194,7 @@ impl TokenSource {
             } => {
                 let form_body = url::form_urlencoded::Serializer::new(String::new())
                     .append_pair("grant_type", "refresh_token")
-                    .append_pair("refresh_token", refresh_token)
+                    .append_pair("refresh_token", refresh_token.expose_secret())
                     .append_pair("client_id", client_id)
                     .finish();
                 (form_body, None)
@@ -206,7 +206,7 @@ impl TokenSource {
             } => {
                 let form_body = url::form_urlencoded::Serializer::new(String::new())
                     .append_pair("client_id", client_id)
-                    .append_pair("refresh_token", refresh_token)
+                    .append_pair("refresh_token", refresh_token.expose_secret())
                     .append_pair("scope", "openid profile offline_access")
                     .append_pair("grant_type", "refresh_token")
                     .finish();
@@ -222,7 +222,7 @@ impl TokenSource {
                     .finish();
                 let credentials = base64::Engine::encode(
                     &base64::engine::general_purpose::STANDARD,
-                    format!("{client_id}:{client_secret}"),
+                    format!("{client_id}:{}", client_secret.expose_secret()),
                 );
                 (form_body, Some(format!("Basic {credentials}")))
             }
@@ -301,7 +301,7 @@ impl TokenSource {
                         profile_name,
                         Secret::ServiceAccount(crate::secrets::ServiceAccount {
                             client_id: client_id.clone(),
-                            client_secret: client_secret.clone(),
+                            client_secret: client_secret.expose_secret().to_owned(),
                             access_token: Some(response.access_token.expose_secret().to_owned()),
                             token_expires_at,
                         }),
@@ -317,7 +317,7 @@ impl TokenSource {
 /// Keeps the tokens of a refreshed user account, in memory and in the secret
 /// store.
 fn store_user_account_tokens(
-    refresh_token: &mut String,
+    refresh_token: &mut SecretString,
     secret_store: &mut dyn SecretStore,
     profile_name: &ProfileName,
     response: &OAuthTokenResponse,
@@ -326,7 +326,7 @@ fn store_user_account_tokens(
     // token, replace ours. This is a security best practice that
     // limits the window during which a leaked token is usable.
     if let Some(rotated) = &response.refresh_token {
-        rotated.expose_secret().clone_into(refresh_token);
+        refresh_token.clone_from(rotated);
     }
 
     // Persist so the refreshed tokens survive across CLI invocations.
@@ -336,7 +336,7 @@ fn store_user_account_tokens(
         profile_name,
         Secret::UserAccount(UserAccount::new(
             response.access_token.expose_secret().to_owned(),
-            refresh_token.clone(),
+            refresh_token.expose_secret().to_owned(),
         )),
     )
 }
