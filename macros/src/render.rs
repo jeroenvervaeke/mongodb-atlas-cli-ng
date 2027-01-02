@@ -281,12 +281,14 @@ fn render_headers_impl(params: &[HeaderParam]) -> TokenStream {
     let inserts = params.iter().map(|p| {
         let field = &p.field;
         let header_name = &p.header_name;
-        // `from_static` in a const rejects an invalid header name at compile time.
+        // `from_static` panics on an invalid name or value. In a const that is
+        // a compile error, and it cannot happen in the running program.
         quote! {
             if let ::std::option::Option::Some(value) = self.header_parameters.#field {
                 const NAME: ::http::HeaderName = ::http::HeaderName::from_static(#header_name);
-                let value = if value { "true" } else { "false" };
-                headers.insert(NAME, ::http::HeaderValue::from_static(value));
+                const TRUE: ::http::HeaderValue = ::http::HeaderValue::from_static("true");
+                const FALSE: ::http::HeaderValue = ::http::HeaderValue::from_static("false");
+                headers.insert(NAME, if value { TRUE } else { FALSE });
             }
         }
     });

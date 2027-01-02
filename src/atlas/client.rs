@@ -11,6 +11,11 @@ use crate::secrets::{self, SecretStore};
 pub use crate::transport::HttpClientError;
 use crate::transport::{HttpClient, http_client};
 
+/// `from_static` panics on an invalid value. In a const that is a compile
+/// error, and it cannot happen in the running program.
+const USER_AGENT_VALUE: HeaderValue =
+    HeaderValue::from_static(concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION")));
+
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
     #[error("failed to load config: {0}")]
@@ -86,10 +91,7 @@ impl AtlasClient {
         let service = ServiceBuilder::new()
             .layer(SetRequestHeaderLayer::overriding(
                 USER_AGENT,
-                HeaderValue::from_static(concat!(
-                    "mongodb-atlas-cli-ng/",
-                    env!("CARGO_PKG_VERSION")
-                )),
+                USER_AGENT_VALUE,
             ))
             .layer(self.auth_layer.clone())
             .layer(DecompressionLayer::new())

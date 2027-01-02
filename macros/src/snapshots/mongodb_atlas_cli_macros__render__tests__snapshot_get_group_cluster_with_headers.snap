@@ -65,8 +65,13 @@ mod __generated {
                 const NAME: ::http::HeaderName = ::http::HeaderName::from_static(
                     "use-effective-instance-fields",
                 );
-                let value = if value { "true" } else { "false" };
-                headers.insert(NAME, ::http::HeaderValue::from_static(value));
+                const TRUE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "true",
+                );
+                const FALSE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "false",
+                );
+                headers.insert(NAME, if value { TRUE } else { FALSE });
             }
             if let ::std::option::Option::Some(value) = self
                 .header_parameters
@@ -75,8 +80,13 @@ mod __generated {
                 const NAME: ::http::HeaderName = ::http::HeaderName::from_static(
                     "use-effective-fields-replication-specs",
                 );
-                let value = if value { "true" } else { "false" };
-                headers.insert(NAME, ::http::HeaderValue::from_static(value));
+                const TRUE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "true",
+                );
+                const FALSE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "false",
+                );
+                headers.insert(NAME, if value { TRUE } else { FALSE });
             }
             headers
         }
