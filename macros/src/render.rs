@@ -256,28 +256,20 @@ fn render_url_body(operation: &ParsedInput) -> TokenStream {
     let params = &operation.url.params;
     let template = &operation.url.template;
 
-    if params.is_empty() {
-        if operation.response.is_paginated() {
-            quote! {
-                let mut url = #template.to_string();
-                self.pagination.append_to(&mut url);
-                url
-            }
-        } else {
-            quote! {
-                #template.to_string()
-            }
-        }
-    } else if operation.response.is_paginated() {
+    let url = if params.is_empty() {
+        quote! { #template.to_string() }
+    } else {
+        quote! { format!(#template, #(#params = self.url_parameters.#params),*) }
+    };
+
+    if operation.response.is_paginated() {
         quote! {
-            let mut url = format!(#template, #(#params = self.url_parameters.#params),*);
+            let mut url = #url;
             self.pagination.append_to(&mut url);
             url
         }
     } else {
-        quote! {
-            format!(#template, #(#params = self.url_parameters.#params),*)
-        }
+        url
     }
 }
 
