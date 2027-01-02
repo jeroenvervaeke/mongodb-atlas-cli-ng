@@ -155,11 +155,10 @@ enum TokenSource {
         client_id: String,
         client_secret: String,
         token_endpoint: String,
-        /// When present, acquired tokens are persisted here so they survive
-        /// across process invocations (analogous to `UserAccount`).
-        secret_store: Option<Box<dyn SecretStore>>,
-        /// The profile name used as the key in `secret_store`.
-        profile_name: Option<ProfileName>,
+        /// When present, acquired tokens are persisted in this store, under
+        /// this profile, so they survive across process invocations
+        /// (analogous to `UserAccount`).
+        store: Option<(Box<dyn SecretStore>, ProfileName)>,
     },
 }
 
@@ -354,8 +353,7 @@ impl TokenSource {
                 cached_token,
                 client_id,
                 client_secret,
-                secret_store,
-                profile_name,
+                store,
                 ..
             } => {
                 let token_expires_at = new_token.expires_at;
@@ -363,9 +361,9 @@ impl TokenSource {
 
                 // Persist the acquired token so subsequent process invocations
                 // can reuse it without hitting the token endpoint again.
-                if let (Some(store), Some(name)) = (secret_store.as_mut(), profile_name.as_ref()) {
-                    store.set(
-                        name,
+                if let Some((secret_store, profile_name)) = store {
+                    secret_store.set(
+                        profile_name,
                         Secret::ServiceAccount(crate::secrets::ServiceAccount {
                             client_id: client_id.clone(),
                             client_secret: client_secret.clone(),
@@ -508,17 +506,15 @@ impl AuthenticationLayer {
     ///   server rejects it.
     /// * `client_id` / `client_secret` - OAuth2 client credentials.
     /// * `token_endpoint` - URL to POST to when acquiring or refreshing tokens.
-    /// * `secret_store` - Optional store for persisting acquired tokens.
-    /// * `profile_name` - Profile key for the secret store (required when
-    ///   `secret_store` is `Some`).
+    /// * `store` - Optional secret store for persisting acquired tokens, and
+    ///   the profile to store them under.
     pub fn service_account(
         access_token: Option<String>,
         token_expires_at: Option<Timestamp>,
         client_id: String,
         client_secret: String,
         token_endpoint: String,
-        secret_store: Option<Box<dyn SecretStore>>,
-        profile_name: Option<ProfileName>,
+        store: Option<(Box<dyn SecretStore>, ProfileName)>,
     ) -> Self {
         let cached_token = access_token.map(|token| CachedToken::new(token, token_expires_at));
 
@@ -527,8 +523,7 @@ impl AuthenticationLayer {
             client_id,
             client_secret,
             token_endpoint,
-            secret_store,
-            profile_name,
+            store,
         })
     }
 
@@ -669,8 +664,7 @@ impl AuthenticationLayer {
                 sa.client_id,
                 sa.client_secret,
                 service_account_token_endpoint,
-                Some(secret_store),
-                Some(profile_name),
+                Some((secret_store, profile_name)),
             )),
             (AuthType::ApiKeys, Secret::ApiKeys(keys)) => {
                 Ok(Self::api_keys(keys.public_api_key, keys.private_api_key))
@@ -1395,7 +1389,6 @@ mod tests {
             "my-client-secret".into(),
             "http://auth.example.com/token".into(),
             None,
-            None,
         );
         let mock_svc = MockHttpService::new(vec![ok_response()]);
         let mut request = get_request("http://api.example.com/test");
@@ -1428,7 +1421,6 @@ mod tests {
             "my-client-id".into(),
             "my-client-secret".into(),
             "http://auth.example.com/token".into(),
-            None,
             None,
         ),
         vec![
@@ -1471,8 +1463,7 @@ mod tests {
             client_id: "my-client-id".into(),
             client_secret: "my-client-secret".into(),
             token_endpoint: "https://example.com/token".into(),
-            secret_store: None,
-            profile_name: None,
+            store: None,
         });
 
         // Two responses: token acquisition + API call.
@@ -1513,8 +1504,7 @@ mod tests {
             client_id: "my-client-id".into(),
             client_secret: "my-client-secret".into(),
             token_endpoint: "https://example.com/token".into(),
-            secret_store: None,
-            profile_name: None,
+            store: None,
         });
 
         // Only one response — no token refresh needed.
@@ -1561,8 +1551,7 @@ mod tests {
             "my-client-id".into(),
             "my-client-secret".into(),
             "https://example.com/token".into(),
-            Some(Box::new(mock_store)),
-            Some("default".parse().unwrap()),
+            Some((Box::new(mock_store), "default".parse().unwrap())),
         );
         let mock_svc = MockHttpService::new(vec![
             token_endpoint_response("service-token", None, Some(3600)),
