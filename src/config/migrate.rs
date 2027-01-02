@@ -12,27 +12,18 @@
 use toml::{Table, Value};
 
 use super::version::ConfigVersion;
-use crate::secrets::SecretKey;
+use crate::secrets::SecretKind;
 
 const AUTH_TYPE: &str = "auth_type";
 const USER_ACCOUNT: &str = "user_account";
 const USER_ACCOUNT_LEGACY: &str = "user_account_legacy";
 
-/// The auth type of version 2 that each pair of credentials stands for, in
+/// The auth type of version 2 that the credentials of each kind stand for, in
 /// the order the Go Atlas CLI looks for them.
-const AUTH_TYPE_OF_CREDENTIALS: [([SecretKey; 2], &str); 3] = [
-    (
-        [SecretKey::PublicApiKey, SecretKey::PrivateApiKey],
-        "api_keys",
-    ),
-    (
-        [SecretKey::AccessToken, SecretKey::RefreshToken],
-        USER_ACCOUNT,
-    ),
-    (
-        [SecretKey::ClientId, SecretKey::ClientSecret],
-        "service_account",
-    ),
+const AUTH_TYPE_OF_CREDENTIALS: [(SecretKind, &str); 3] = [
+    (SecretKind::ApiKeys, "api_keys"),
+    (SecretKind::UserAccount, USER_ACCOUNT),
+    (SecretKind::ServiceAccount, "service_account"),
 ];
 
 /// Rewrites `profile`, as written by `version`, to the latest version.
@@ -50,7 +41,7 @@ pub(super) fn to_latest(version: ConfigVersion, profile: &mut Table) {
 fn set_auth_type_from_credentials(profile: &mut Table) {
     let auth_type = AUTH_TYPE_OF_CREDENTIALS
         .into_iter()
-        .find(|(credentials, _)| credentials.iter().all(|key| key.is_set_in(profile)))
+        .find(|(kind, _)| kind.credentials().iter().all(|key| key.is_set_in(profile)))
         .map(|(_, auth_type)| auth_type);
 
     if let Some(auth_type) = auth_type {

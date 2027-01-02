@@ -224,6 +224,64 @@ impl Secret {
             Secret::UserAccount(_) => SecretKind::UserAccount,
         }
     }
+
+    /// The entries this secret is stored as. An entry without a value is
+    /// cleared, so a cached token never outlives the credentials it was
+    /// issued to.
+    pub(crate) fn into_entries(self) -> Vec<(SecretKey, Option<String>)> {
+        match self {
+            Secret::ApiKeys(api_keys) => vec![
+                (SecretKey::PublicApiKey, Some(api_keys.public_api_key)),
+                (SecretKey::PrivateApiKey, Some(api_keys.private_api_key)),
+            ],
+            Secret::UserAccount(user_account) => vec![
+                (SecretKey::AccessToken, Some(user_account.access_token)),
+                (SecretKey::RefreshToken, Some(user_account.refresh_token)),
+            ],
+            Secret::ServiceAccount(service_account) => vec![
+                (SecretKey::ClientId, Some(service_account.client_id)),
+                (SecretKey::ClientSecret, Some(service_account.client_secret)),
+                (
+                    SecretKey::ServiceAccountAccessToken,
+                    service_account.access_token,
+                ),
+                (
+                    SecretKey::ServiceAccountTokenExpiresAt,
+                    service_account
+                        .token_expires_at
+                        .map(|expires_at| expires_at.to_string()),
+                ),
+            ],
+        }
+    }
+
+    /// The secret of `kind` that a store holds, read one entry at a time with
+    /// `get`. `None` if the store lacks one of its credentials.
+    pub(crate) fn from_entries<E>(
+        kind: SecretKind,
+        mut get: impl FnMut(SecretKey) -> Result<Option<String>, E>,
+    ) -> Result<Option<Self>, E> {
+        let [first, second] = kind.credentials();
+        let Some(first) = get(first)? else {
+            return Ok(None);
+        };
+        let Some(second) = get(second)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(match kind {
+            SecretKind::ApiKeys => Secret::ApiKeys(ApiKeys::new(first, second)),
+            SecretKind::UserAccount => Secret::UserAccount(UserAccount::new(first, second)),
+            SecretKind::ServiceAccount => Secret::ServiceAccount(ServiceAccount {
+                client_id: first,
+                client_secret: second,
+                access_token: get(SecretKey::ServiceAccountAccessToken)?,
+                // A token with an unreadable expiry is used until the server rejects it.
+                token_expires_at: get(SecretKey::ServiceAccountTokenExpiresAt)?
+                    .and_then(|expires_at| expires_at.parse().ok()),
+            }),
+        }))
+    }
 }
 
 /// Which [`Secret`] a profile authenticates with.
@@ -233,6 +291,17 @@ pub enum SecretKind {
     ServiceAccount,
     /// The tokens of both user account auth types.
     UserAccount,
+}
+
+impl SecretKind {
+    /// The two entries every secret of this kind has.
+    pub(crate) const fn credentials(self) -> [SecretKey; 2] {
+        match self {
+            SecretKind::ApiKeys => [SecretKey::PublicApiKey, SecretKey::PrivateApiKey],
+            SecretKind::ServiceAccount => [SecretKey::ClientId, SecretKey::ClientSecret],
+            SecretKind::UserAccount => [SecretKey::AccessToken, SecretKey::RefreshToken],
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -359,6 +428,45 @@ mod tests {
     #[case(ServiceAccount::new("a".into(), "b".into()).into(), SecretKind::ServiceAccount)]
     fn each_secret_is_of_its_own_kind(#[case] secret: Secret, #[case] expected: SecretKind) {
         assert_eq!(secret.kind(), expected);
+    }
+
+    #[rstest::rstest]
+    #[case::api_keys(ApiKeys::new("a".into(), "b".into()).into())]
+    #[case::user_account(UserAccount::new("a".into(), "b".into()).into())]
+    #[case::service_account(ServiceAccount::new("a".into(), "b".into()).into())]
+    #[case::service_account_with_a_token(Secret::ServiceAccount(ServiceAccount {
+        client_id: "a".into(),
+        client_secret: "b".into(),
+        access_token: Some("c".into()),
+        token_expires_at: Some(UnixTimestamp(1_700_000_000)),
+    }))]
+    fn a_secret_is_read_back_from_its_entries(#[case] secret: Secret) {
+        let entries = secret.clone().into_entries();
+
+        let read = Secret::from_entries(secret.kind(), |key| {
+            let entry = entries.iter().find(|(entry, _)| *entry == key);
+            Ok::<_, std::convert::Infallible>(entry.and_then(|(_, value)| value.clone()))
+        });
+
+        assert_eq!(read, Ok(Some(secret)));
+    }
+
+    #[rstest::rstest]
+    fn a_secret_without_one_of_its_credentials_is_absent(
+        #[values(
+            SecretKind::ApiKeys,
+            SecretKind::UserAccount,
+            SecretKind::ServiceAccount
+        )]
+        kind: SecretKind,
+        #[values(0, 1)] missing: usize,
+    ) {
+        let read = Secret::from_entries(kind, |key| {
+            let value = (key != kind.credentials()[missing]).then(|| "value".to_string());
+            Ok::<_, std::convert::Infallible>(value)
+        });
+
+        assert_eq!(read, Ok(None));
     }
 
     #[rstest::rstest]
