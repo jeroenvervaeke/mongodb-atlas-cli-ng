@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.5.0] - 2027-01-02
+
+### 🚀 Features
+
+- *(wasi)* Support wasm32-wasip3 behind a `wasi` feature ([#78](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/78))
+- *(config)* [**breaking**] Load config versions 1 and 2 ([#80](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/80))
+- *(atlas)* Allow an operation to send request headers ([#90](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/90))
+- *(macros)* [**breaking**] Parse the `#[operation]` arguments with darling ([#94](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/94))
+
+### 🐛 Bug Fixes
+
+- *(secrets)* Reject keychain commands that `security -i` would split ([#91](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/91))
+
+### 🚜 Refactor
+
+- [**breaking**] Replace chrono with jiff ([#92](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/92))
+
+### ⚙️ Miscellaneous Tasks
+
+- Build and test wasm32-wasip3 ([#83](https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng/pull/83))
+
 ## [0.4.0] - 2026-11-18
 
 ### 🚀 Features
