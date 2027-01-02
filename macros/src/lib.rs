@@ -1,6 +1,24 @@
 //! Procedural macros for `mongodb-atlas-cli`: `#[operation]` attribute to generate
 //! `Operation` trait implementations from declarative request structs.
 
+// Code outside tests must not panic. `clippy::unreachable` is left out, because
+// the code that darling derives has an `unreachable!`.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unimplemented,
+        clippy::unwrap_in_result,
+        clippy::panic_in_result_fn,
+        clippy::get_unwrap,
+        clippy::string_slice,
+        clippy::arithmetic_side_effects
+    )
+)]
+
 mod parse;
 mod render;
 

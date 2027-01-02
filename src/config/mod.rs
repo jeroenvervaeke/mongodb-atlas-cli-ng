@@ -197,6 +197,13 @@ impl Service {
 
     /// The Authorization Server that issues `user_account` tokens for this
     /// service environment.
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::expect_used,
+            reason = "both literals are valid, which a test checks"
+        )
+    )]
     pub fn default_auth_server_issuer(&self) -> HttpsUrl {
         let issuer = match self {
             Service::Cloud => "https://authorize.mongodb.com",
