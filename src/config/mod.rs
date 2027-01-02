@@ -13,7 +13,10 @@ mod migrate;
 pub mod session;
 mod version;
 
-pub use file::{ParseConfigFileError, ProfileNotATable, ReadConfigFileError};
+pub use crate::toml_file::{
+    ProfileNotATable, ReadTomlFileError, UpdateProfileError, WriteTomlFileError,
+};
+pub use file::{ParseConfigFileError, ReadConfigFileError};
 pub use version::InvalidConfigVersion;
 
 pub use session::{

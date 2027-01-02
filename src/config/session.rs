@@ -3,21 +3,17 @@
 //! The Go Atlas CLI keeps it in the profile of the config file, also when
 //! the tokens themselves live in the keyring.
 
-use std::{
-    fmt,
-    path::{Path, PathBuf},
-    str::FromStr,
-};
+use std::{fmt, path::PathBuf, str::FromStr};
 
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, de};
-use toml::{Table, Value};
 use tracing::warn;
 
 use super::auth_server::CachedAuthServerMetadata;
 use crate::{
     https_url::HttpsUrl,
     path::{GetCLICfgFilePathError, config_file},
+    toml_file::{UpdateProfileError, update_profile},
 };
 
 const TOKEN_EXPIRY: &str = "token_expiry";
@@ -52,23 +48,11 @@ pub trait UserAccountSessionStore: Send + Sync {
 
 #[derive(thiserror::Error, Debug)]
 pub enum SaveUserAccountSessionError {
-    #[error("Failed to read config file {0}: {1}")]
-    ReadFile(PathBuf, std::io::Error),
-
-    #[error("Failed to parse config file: {0}")]
-    ParseFile(#[from] toml::de::Error),
-
-    #[error("Profile {0} is not a table")]
-    ProfileNotATable(String),
-
     #[error("Failed to serialize the authorization server metadata: {0}")]
     SerializeMetadata(#[from] serde_json::Error),
 
-    #[error("Failed to serialize config file: {0}")]
-    SerializeFile(#[from] toml::ser::Error),
-
-    #[error("Failed to write config file {0}: {1}")]
-    WriteFile(PathBuf, std::io::Error),
+    #[error(transparent)]
+    UpdateProfile(#[from] UpdateProfileError),
 }
 
 /// The session store for `profile_name` in the default config file.
@@ -105,51 +89,21 @@ impl UserAccountSessionStore for ConfigFileSessionStore {
             .map(serde_json::to_string)
             .transpose()?;
 
-        let mut config = read_config(&self.path)?;
-        let profile = config
-            .entry(self.profile_name.as_str())
-            .or_insert_with(|| Value::Table(Table::new()));
-        let Value::Table(profile) = profile else {
-            return Err(SaveUserAccountSessionError::ProfileNotATable(
-                self.profile_name.clone(),
-            ));
-        };
-
-        set_or_remove(
-            profile,
-            TOKEN_EXPIRY,
-            session
-                .token_expiry
-                // Precision 0 writes whole seconds.
-                .map(|expiry| format!("{expiry:.0}")),
-        );
-        set_or_remove(
-            profile,
-            AUTH_SERVER_ISSUER,
-            session.auth_server_issuer.clone().map(String::from),
-        );
-        set_or_remove(profile, AUTH_SERVER_METADATA, auth_server_metadata);
-
-        let content = toml::to_string(&config)?;
-        std::fs::write(&self.path, content)
-            .map_err(|e| SaveUserAccountSessionError::WriteFile(self.path.clone(), e))
-    }
-}
-
-fn read_config(path: &Path) -> Result<Table, SaveUserAccountSessionError> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| SaveUserAccountSessionError::ReadFile(path.to_path_buf(), e))?;
-    Ok(toml::from_str(&content)?)
-}
-
-fn set_or_remove(table: &mut Table, key: &str, value: Option<String>) {
-    match value {
-        Some(value) => {
-            table.insert(key.to_string(), value.into());
-        }
-        None => {
-            table.remove(key);
-        }
+        let entries = [
+            (
+                TOKEN_EXPIRY,
+                session
+                    .token_expiry
+                    // Precision 0 writes whole seconds.
+                    .map(|expiry| format!("{expiry:.0}")),
+            ),
+            (
+                AUTH_SERVER_ISSUER,
+                session.auth_server_issuer.clone().map(String::from),
+            ),
+            (AUTH_SERVER_METADATA, auth_server_metadata),
+        ];
+        Ok(update_profile(&self.path, &self.profile_name, entries)?)
     }
 }
 

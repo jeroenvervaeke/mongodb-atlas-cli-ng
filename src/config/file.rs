@@ -12,6 +12,7 @@ use super::{
     migrate,
     version::{ConfigVersion, InvalidConfigVersion},
 };
+use crate::toml_file::ProfileNotATable;
 
 const VERSION: &str = "version";
 const GLOBAL_ORIGIN: &str = "global";
@@ -41,10 +42,6 @@ pub enum ParseConfigFileError {
     #[error(transparent)]
     InvalidVersion(#[from] InvalidConfigVersion),
 }
-
-#[derive(thiserror::Error, Debug, PartialEq, Eq)]
-#[error("Profile {0} is not a table")]
-pub struct ProfileNotATable(String);
 
 impl ConfigFile {
     pub(super) fn read(path: &Path) -> Result<Self, ReadConfigFileError> {

@@ -1,5 +1,4 @@
 use std::{
-    fs::read_to_string,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -7,6 +6,9 @@ use std::{
 use toml::{Table, Value};
 
 use super::{ProfileName, Secret, SecretKey, SecretKind, SecretStore, SecretStoreError};
+use crate::toml_file::{
+    self, ReadTomlFileError, UpdateProfileError, WriteTomlFileError, update_profile,
+};
 
 pub struct LegacySecretStore {
     path: PathBuf,
@@ -35,30 +37,11 @@ impl SecretStore for LegacySecretStore {
     }
 
     fn set(&mut self, profile_name: &ProfileName, secret: Secret) -> Result<(), SecretStoreError> {
-        let mut toml_table = get_toml_table(&self.path)?;
-        let profile = toml_table
-            .entry(profile_name.as_str())
-            .or_insert(Value::Table(Table::new()));
-        let Value::Table(profile_table) = profile else {
-            return Err(SecretStoreError::InvalidKeyStoreFormat {
-                reason: format!("Profile {profile_name} is not a table"),
-            });
-        };
-
-        for (key, value) in secret.into_entries() {
-            match value {
-                Some(value) => {
-                    profile_table.insert(key.as_str().to_string(), value.into());
-                }
-                None => {
-                    profile_table.remove(key.as_str());
-                }
-            }
-        }
-
-        save_toml_table(&self.path, toml_table)?;
-
-        Ok(())
+        let entries = secret.into_entries();
+        let entries = entries
+            .into_iter()
+            .map(|(key, value)| (key.as_str(), value));
+        Ok(update_profile(&self.path, profile_name.as_str(), entries)?)
     }
 
     fn delete(&mut self, profile_name: &ProfileName) -> Result<(), SecretStoreError> {
@@ -76,37 +59,19 @@ impl SecretStore for LegacySecretStore {
         // Saving re-serialises the whole file and drops its comments and
         // formatting, so only save when this profile held a secret.
         if held_a_secret {
-            save_toml_table(&self.path, toml_table)?;
+            toml_file::write(&self.path, &toml_table)?;
         }
         Ok(())
     }
 }
 
-fn get_toml_table(path: impl AsRef<Path>) -> Result<Table, SecretStoreError> {
-    let file_content = read_to_string(path).map_err(unavailable)?;
-    parse_toml_table(&file_content)
-}
-
-/// Like [`get_toml_table`], with `None` for a file that does not exist: it
-/// holds no secrets.
+/// `None` for a file that does not exist: it holds no secrets.
 fn find_toml_table(path: &Path) -> Result<Option<Table>, SecretStoreError> {
-    match read_to_string(path) {
-        Ok(file_content) => parse_toml_table(&file_content).map(Some),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(unavailable(e)),
+    match toml_file::read(path) {
+        Ok(table) => Ok(Some(table)),
+        Err(ReadTomlFileError::ReadFile(_, e)) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
     }
-}
-
-fn unavailable(error: std::io::Error) -> SecretStoreError {
-    SecretStoreError::KeyStoreUnavailable {
-        reason: error.to_string(),
-    }
-}
-
-fn parse_toml_table(file_content: &str) -> Result<Table, SecretStoreError> {
-    toml::from_str(file_content).map_err(|e| SecretStoreError::InvalidKeyStoreFormat {
-        reason: e.to_string(),
-    })
 }
 
 fn get_optional_string(table: &Table, key: SecretKey) -> Result<Option<String>, SecretStoreError> {
@@ -122,11 +87,34 @@ fn get_optional_string(table: &Table, key: SecretKey) -> Result<Option<String>, 
     }
 }
 
-fn save_toml_table(path: impl AsRef<Path>, table: Table) -> Result<(), SecretStoreError> {
-    let file_content = toml::to_string(&table).map_err(|e| SecretStoreError::Serialization {
-        reason: e.to_string(),
-    })?;
-    std::fs::write(path, file_content).map_err(unavailable)?;
+impl From<ReadTomlFileError> for SecretStoreError {
+    fn from(error: ReadTomlFileError) -> Self {
+        let reason = error.to_string();
+        match error {
+            ReadTomlFileError::ReadFile(..) => Self::KeyStoreUnavailable { reason },
+            ReadTomlFileError::ParseFile(_) => Self::InvalidKeyStoreFormat { reason },
+        }
+    }
+}
 
-    Ok(())
+impl From<WriteTomlFileError> for SecretStoreError {
+    fn from(error: WriteTomlFileError) -> Self {
+        let reason = error.to_string();
+        match error {
+            WriteTomlFileError::SerializeFile(_) => Self::Serialization { reason },
+            WriteTomlFileError::WriteFile(..) => Self::KeyStoreUnavailable { reason },
+        }
+    }
+}
+
+impl From<UpdateProfileError> for SecretStoreError {
+    fn from(error: UpdateProfileError) -> Self {
+        match error {
+            UpdateProfileError::Read(error) => error.into(),
+            UpdateProfileError::ProfileNotATable(error) => Self::InvalidKeyStoreFormat {
+                reason: error.to_string(),
+            },
+            UpdateProfileError::Write(error) => error.into(),
+        }
+    }
 }
