@@ -200,9 +200,15 @@ where
 }
 
 fn make_bearer_header<E>(token: &SecretString) -> Result<HeaderValue, AuthError<E>> {
-    HeaderValue::from_str(&format!("Bearer {}", token.expose_secret())).map_err(|e| {
-        AuthError::TokenAcquisitionFailed(format!("token contains invalid header characters: {e}"))
-    })
+    let mut header =
+        HeaderValue::from_str(&format!("Bearer {}", token.expose_secret())).map_err(|e| {
+            AuthError::TokenAcquisitionFailed(format!(
+                "token contains invalid header characters: {e}"
+            ))
+        })?;
+    // Keeps the token out of the debug output of the request.
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 /// Handle HTTP Digest authentication (ApiKeys).

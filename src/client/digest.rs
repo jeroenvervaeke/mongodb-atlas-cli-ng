@@ -96,7 +96,10 @@ pub fn authorization_header<B>(
     };
     let answer = challenge.respond(&context).map_err(DigestError::Answer)?;
 
-    Ok(Some(HeaderValue::from_str(&answer.to_string())?))
+    let mut header = HeaderValue::from_str(&answer.to_string())?;
+    // Keeps the answer out of the debug output of the request.
+    header.set_sensitive(true);
+    Ok(Some(header))
 }
 
 /// The Digest challenge of a `401 Unauthorized` response, if it has one.

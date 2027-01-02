@@ -24,7 +24,8 @@ use std::fmt;
 use std::time::Duration;
 
 use bytes::{Buf, Bytes};
-use http::{Request, Response};
+use http::header::{AUTHORIZATION, CONTENT_TYPE};
+use http::{HeaderValue, Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
 use jiff::{SignedDuration, Timestamp};
@@ -118,14 +119,17 @@ where
     debug!(endpoint = %endpoint, "POSTing to token endpoint");
 
     let body = ReqBody::from(Bytes::from(form_body));
-    let mut builder =
-        Request::post(endpoint).header("Content-Type", "application/x-www-form-urlencoded");
-    if let Some(auth) = authorization {
-        builder = builder.header("Authorization", auth);
-    }
-    let request = builder
+    let mut request = Request::post(endpoint)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(body)
         .map_err(|e| OAuthError::HttpError(format!("failed to build token request: {e}")))?;
+    if let Some(authorization) = authorization {
+        let mut header = HeaderValue::try_from(authorization)
+            .map_err(|e| OAuthError::HttpError(format!("failed to build token request: {e}")))?;
+        // Keeps the client credentials out of the debug output of the request.
+        header.set_sensitive(true);
+        request.headers_mut().insert(AUTHORIZATION, header);
+    }
 
     let response = inner
         .call(request)

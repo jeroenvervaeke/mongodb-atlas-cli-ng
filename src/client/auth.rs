@@ -817,6 +817,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bearer_flow_marks_its_authorization_headers_as_sensitive() {
+        let layer = AuthenticationLayer::bearer(TokenSource::ServiceAccount {
+            cached_token: None,
+            client_id: "my-client-id".into(),
+            client_secret: "my-client-secret".into(),
+            token_endpoint: "https://example.com/token".into(),
+            store: None,
+        });
+        let mock_svc = MockHttpService::new(vec![
+            token_endpoint_response("service-token", None, Some(3600)),
+            ok_response(),
+        ]);
+
+        call_api(&layer, &mock_svc).await.unwrap();
+
+        let captured = mock_svc.take_captured_requests();
+        assert!(
+            captured[0].headers[AUTHORIZATION].is_sensitive(),
+            "client credentials of the token request"
+        );
+        assert!(
+            captured[1].headers[AUTHORIZATION].is_sensitive(),
+            "bearer token of the API request"
+        );
+    }
+
+    #[tokio::test]
     async fn client_credentials_reuses_valid_cached_token() {
         let layer = AuthenticationLayer::bearer(TokenSource::ServiceAccount {
             cached_token: Some(CachedToken::new("cached-service-token".into(), None)),
@@ -922,6 +949,17 @@ mod tests {
             auth_str.contains("username=\"my-public-key\""),
             "expected username in digest header, got: {auth_str}"
         );
+    }
+
+    #[tokio::test]
+    async fn digest_flow_marks_its_authorization_header_as_sensitive() {
+        let layer = AuthenticationLayer::api_keys("my-public-key".into(), "my-private-key".into());
+        let mock_svc = MockHttpService::new(vec![digest_challenge_response(), ok_response()]);
+
+        call_api(&layer, &mock_svc).await.unwrap();
+
+        let captured = mock_svc.take_captured_requests();
+        assert!(captured[1].headers[AUTHORIZATION].is_sensitive());
     }
 
     #[tokio::test]
