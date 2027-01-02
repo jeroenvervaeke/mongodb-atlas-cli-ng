@@ -274,7 +274,7 @@ mod tests {
             "/api/v2/items".to_string()
         }
         fn version(&self) -> Version {
-            Version::date(2024, 1, 1)
+            Version::Date(jiff::civil::date(2024, 1, 1))
         }
         fn headers(&self) -> HeaderMap {
             HeaderMap::from_iter([(
@@ -349,6 +349,6 @@ mod tests {
             pagination: PaginationRequest::default(),
         };
         assert_eq!(op.method(), Method::GET);
-        assert_eq!(op.version(), Version::date(2024, 1, 1));
+        assert_eq!(op.version(), Version::Date(jiff::civil::date(2024, 1, 1)));
     }
 }

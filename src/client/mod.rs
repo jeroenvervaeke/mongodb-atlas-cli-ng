@@ -43,6 +43,6 @@ pub mod digest;
 pub mod error;
 pub mod oauth;
 
-pub use auth::{AuthMethod, Authentication, AuthenticationLayer};
+pub use auth::{Authentication, AuthenticationLayer};
 pub use error::{AuthError, FromConfigError};
 pub use oauth::{CachedToken, OAuthError, OAuthTokenResponse};

@@ -1,7 +1,6 @@
 ---
 source: macros/src/render.rs
-assertion_line: 351
-expression: formatted
+expression: "rendered(args, &minimal_struct(\"ListGroupClustersRequest\"))"
 ---
 mod __generated {
     #[allow(dead_code)]
@@ -28,13 +27,17 @@ mod __generated {
         }
         fn url(&self) -> String {
             let mut url = format!(
-                "/api/atlas/v2/groups/{}/clusters", self.url_parameters.group_id
+                "/api/atlas/v2/groups/{group_id}/clusters", group_id = self
+                .url_parameters.group_id
             );
             self.pagination.append_to(&mut url);
             url
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024u16, 8u8, 5u8)
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__date(2024, 8, 5),
+            );
+            VERSION
         }
         fn parse_response(
             bytes: ::bytes::Bytes,

@@ -1,17 +1,13 @@
 use std::fmt;
-use std::future::Future;
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::{BodyExt, Full};
 use serde::Deserialize;
-use tower::{Layer, Service};
+use tower::{Service, ServiceExt};
 
 use super::Operation;
-use crate::config::AtlasCLIConfig;
 
 /// Error body returned by the Atlas Admin API on non-2xx responses.
 #[derive(Debug, Deserialize)]
@@ -61,100 +57,47 @@ pub enum OperationError {
     BuildRequest(http::Error),
 }
 
-/// Tower [`Layer`] that converts [`Operation`] implementors into HTTP requests,
-/// sends them through the inner service, and deserializes the response body
-/// into `Operation::Response`.
-#[derive(Clone)]
-pub struct OperationLayer {
-    config: AtlasCLIConfig,
-}
-
-impl OperationLayer {
-    pub fn new(config: AtlasCLIConfig) -> Self {
-        Self { config }
-    }
-}
-
-impl<S: Clone> Layer<S> for OperationLayer {
-    type Service = OperationService<S>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        OperationService {
-            inner,
-            config: self.config.clone(),
-        }
-    }
-}
-
-/// Tower [`Service`] that accepts any [`Operation`] and returns `Operation::Response`.
-///
-/// For each incoming operation it:
-/// 1. Joins the config's `base_url` with the operation's path
-/// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body,
-///    plus the operation's own headers
-/// 3. Forwards the request to the inner service
-/// 4. Converts the response body into `Operation::Response` via `Operation::parse_response`
-#[derive(Clone)]
-pub struct OperationService<S> {
-    inner: S,
-    config: AtlasCLIConfig,
-}
-
-impl<S, O, ResBody> Service<O> for OperationService<S>
+/// Sends `op` to the API at `base_url` through `service`, and converts the
+/// response into `Operation::Response`.
+pub(super) async fn execute<O, S, ResBody>(
+    op: O,
+    base_url: &str,
+    service: S,
+) -> Result<O::Response, OperationError>
 where
-    O: Operation + Send + 'static,
-    S: Service<Request<Full<Bytes>>, Response = Response<ResBody>> + Clone + Send + 'static,
+    O: Operation,
+    S: Service<Request<Full<Bytes>>, Response = Response<ResBody>>,
     S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-    S::Future: Send,
-    ResBody: Body + Send + 'static,
+    ResBody: Body,
     ResBody::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
-    ResBody::Data: Send,
 {
-    type Response = O::Response;
-    type Error = OperationError;
-    type Future = Pin<Box<dyn Future<Output = Result<O::Response, OperationError>> + Send>>;
+    let uri = format!("{base_url}{}", op.url());
+    let request = build_request(&op, uri).map_err(OperationError::BuildRequest)?;
 
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
-        self.inner
-            .poll_ready(cx)
-            .map_err(|e| OperationError::Service(e.into()))
+    let response = service
+        .oneshot(request)
+        .await
+        .map_err(|e| OperationError::Service(e.into()))?;
+
+    let status = response.status();
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|e| OperationError::Body(e.into()))?
+        .to_bytes();
+
+    if !status.is_success() {
+        return Err(match serde_json::from_slice::<AtlasApiError>(&body) {
+            Ok(error) => OperationError::Atlas { status, error },
+            Err(_) => OperationError::UnexpectedStatus {
+                status,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            },
+        });
     }
 
-    fn call(&mut self, op: O) -> Self::Future {
-        let uri = format!("{}{}", self.config.base_url(), op.url());
-        let clone = self.inner.clone();
-        let ready = std::mem::replace(&mut self.inner, clone);
-
-        Box::pin(async move {
-            let request = build_request(&op, uri).map_err(OperationError::BuildRequest)?;
-
-            let mut inner = ready;
-            let response = inner
-                .call(request)
-                .await
-                .map_err(|e| OperationError::Service(e.into()))?;
-
-            let status = response.status();
-            let body = response
-                .into_body()
-                .collect()
-                .await
-                .map_err(|e| OperationError::Body(e.into()))?
-                .to_bytes();
-
-            if !status.is_success() {
-                return Err(match serde_json::from_slice::<AtlasApiError>(&body) {
-                    Ok(error) => OperationError::Atlas { status, error },
-                    Err(_) => OperationError::UnexpectedStatus {
-                        status,
-                        body: String::from_utf8_lossy(&body).into_owned(),
-                    },
-                });
-            }
-
-            O::parse_response(body)
-        })
-    }
+    O::parse_response(body)
 }
 
 /// The request for `op`. Headers set here win over the ones of the operation.
@@ -207,7 +150,7 @@ mod tests {
             "/clusters".to_string()
         }
         fn version(&self) -> Version {
-            Version::date(2024, 8, 5)
+            Version::Date(jiff::civil::date(2024, 8, 5))
         }
         fn request_body(&self) -> Bytes {
             Bytes::from_static(b"{}")

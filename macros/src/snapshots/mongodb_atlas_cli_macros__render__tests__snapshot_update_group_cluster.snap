@@ -1,7 +1,6 @@
 ---
 source: macros/src/render.rs
-assertion_line: 383
-expression: formatted
+expression: "rendered(args, &minimal_struct(\"UpdateGroupClusterRequest\"))"
 ---
 mod __generated {
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,12 +25,16 @@ mod __generated {
         }
         fn url(&self) -> String {
             format!(
-                "/api/atlas/v2/groups/{}/clusters/{}", self.url_parameters.group_id, self
-                .url_parameters.cluster_name
+                "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
+                self.url_parameters.group_id, cluster_name = self.url_parameters
+                .cluster_name
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024u16, 10u8, 23u8)
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__date(2024, 10, 23),
+            );
+            VERSION
         }
         fn parse_response(
             bytes: ::bytes::Bytes,

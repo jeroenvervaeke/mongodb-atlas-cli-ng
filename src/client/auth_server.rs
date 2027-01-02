@@ -139,10 +139,13 @@ fn cache_expiry(headers: &HeaderMap, now: Timestamp) -> Timestamp {
         rfc2822::DateTimeParser::new().parse_timestamp(expires).ok()
     };
 
+    // `+` panics when the sum is past the last timestamp.
+    let after = |lifetime| now.checked_add(lifetime).unwrap_or(Timestamp::MAX);
+
     max_age
-        .map(|max_age| now + max_age)
+        .map(after)
         .or_else(expires)
-        .unwrap_or(now + DEFAULT_CACHE_TTL)
+        .unwrap_or_else(|| after(DEFAULT_CACHE_TTL))
 }
 
 #[cfg(test)]
@@ -267,6 +270,13 @@ mod tests {
             let expected: Timestamp = expected.parse().unwrap();
             assert_eq!(cache_expiry(&headers, now), expected, "{headers:?}");
         }
+    }
+
+    #[rstest::rstest]
+    #[case::max_age(headers(&[(CACHE_CONTROL, "max-age=60")]))]
+    #[case::default_lifetime(HeaderMap::new())]
+    fn cache_expiry_stops_at_the_last_timestamp(#[case] headers: HeaderMap) {
+        assert_eq!(cache_expiry(&headers, Timestamp::MAX), Timestamp::MAX);
     }
 
     #[tokio::test]

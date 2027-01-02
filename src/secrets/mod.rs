@@ -1,9 +1,7 @@
-use std::{
-    fmt,
-    str::FromStr,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{fmt, str::FromStr};
 
+use jiff::Timestamp;
+use secrecy::{ExposeSecret, SecretString};
 use toml::{Table, Value};
 
 use crate::{
@@ -36,8 +34,7 @@ pub enum SecretStoreError {
 /// Trait for reading and writing authentication secrets.
 ///
 /// The `Send + Sync` supertraits are required because the authentication
-/// middleware stores the secret store behind an `Arc<RwLock<...>>`, which
-/// requires `Send + Sync` for safe sharing across async tasks.
+/// middleware shares the secret store between async tasks.
 ///
 /// The `#[cfg_attr(test, mockall::automock)]` attribute generates a
 /// `MockSecretStore` type during test compilation for use in unit tests.
@@ -173,42 +170,6 @@ impl SecretKey {
     }
 }
 
-/// Seconds since the Unix epoch: an instant, as opposed to the OAuth
-/// `expires_in` *duration* it is usually derived from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct UnixTimestamp(pub u64);
-
-impl UnixTimestamp {
-    /// `None` if `time` is before the Unix epoch.
-    pub fn from_system_time(time: SystemTime) -> Option<Self> {
-        time.duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|d| Self(d.as_secs()))
-    }
-
-    pub fn to_system_time(self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(self.0)
-    }
-}
-
-impl fmt::Display for UnixTimestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl FromStr for UnixTimestamp {
-    type Err = std::num::ParseIntError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        s.parse().map(Self)
-    }
-}
-
-/// Placeholder for secret fields in `Debug` output so a stray `{:?}` never
-/// leaks credentials into logs.
-const REDACTED: &str = "[redacted]";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Secret {
     ApiKeys(ApiKeys),
@@ -224,6 +185,89 @@ impl Secret {
             Secret::UserAccount(_) => SecretKind::UserAccount,
         }
     }
+
+    /// The entries this secret is stored as. An entry without a value is
+    /// cleared, so a cached token never outlives the credentials it was
+    /// issued to.
+    pub(crate) fn into_entries(self) -> Vec<(SecretKey, Option<String>)> {
+        match self {
+            Secret::ApiKeys(api_keys) => vec![
+                (SecretKey::PublicApiKey, Some(api_keys.public_api_key)),
+                (
+                    SecretKey::PrivateApiKey,
+                    Some(exposed(&api_keys.private_api_key)),
+                ),
+            ],
+            Secret::UserAccount(user_account) => vec![
+                (
+                    SecretKey::AccessToken,
+                    Some(exposed(&user_account.access_token)),
+                ),
+                (
+                    SecretKey::RefreshToken,
+                    Some(exposed(&user_account.refresh_token)),
+                ),
+            ],
+            Secret::ServiceAccount(service_account) => vec![
+                (SecretKey::ClientId, Some(service_account.client_id)),
+                (
+                    SecretKey::ClientSecret,
+                    Some(exposed(&service_account.client_secret)),
+                ),
+                (
+                    SecretKey::ServiceAccountAccessToken,
+                    service_account.access_token.as_ref().map(exposed),
+                ),
+                // Stored as seconds since the Unix epoch.
+                (
+                    SecretKey::ServiceAccountTokenExpiresAt,
+                    service_account
+                        .token_expires_at
+                        .map(|expires_at| expires_at.as_second().to_string()),
+                ),
+            ],
+        }
+    }
+
+    /// The secret of `kind` that a store holds, read one entry at a time with
+    /// `get`. `None` if the store lacks one of its credentials.
+    pub(crate) fn from_entries<E>(
+        kind: SecretKind,
+        mut get: impl FnMut(SecretKey) -> Result<Option<String>, E>,
+    ) -> Result<Option<Self>, E> {
+        let [first, second] = kind.credentials();
+        let Some(first) = get(first)? else {
+            return Ok(None);
+        };
+        let Some(second) = get(second)? else {
+            return Ok(None);
+        };
+
+        Ok(Some(match kind {
+            SecretKind::ApiKeys => Secret::ApiKeys(ApiKeys::new(first, second.into())),
+            SecretKind::UserAccount => {
+                Secret::UserAccount(UserAccount::new(first.into(), second.into()))
+            }
+            SecretKind::ServiceAccount => Secret::ServiceAccount(ServiceAccount {
+                client_id: first,
+                client_secret: second.into(),
+                access_token: get(SecretKey::ServiceAccountAccessToken)?.map(Into::into),
+                // A token with an unreadable expiry is used until the server rejects it.
+                token_expires_at: get(SecretKey::ServiceAccountTokenExpiresAt)?
+                    .and_then(|seconds| seconds.parse().ok())
+                    .and_then(|seconds| Timestamp::from_second(seconds).ok()),
+            }),
+        }))
+    }
+}
+
+/// The value of a secret, to hand it to a store.
+fn exposed(secret: &SecretString) -> String {
+    secret.expose_secret().to_owned()
+}
+
+fn same(secret: &SecretString, other: &SecretString) -> bool {
+    secret.expose_secret() == other.expose_secret()
 }
 
 /// Which [`Secret`] a profile authenticates with.
@@ -235,14 +279,25 @@ pub enum SecretKind {
     UserAccount,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+impl SecretKind {
+    /// The two entries every secret of this kind has.
+    pub(crate) const fn credentials(self) -> [SecretKey; 2] {
+        match self {
+            SecretKind::ApiKeys => [SecretKey::PublicApiKey, SecretKey::PrivateApiKey],
+            SecretKind::ServiceAccount => [SecretKey::ClientId, SecretKey::ClientSecret],
+            SecretKind::UserAccount => [SecretKey::AccessToken, SecretKey::RefreshToken],
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct ApiKeys {
     pub public_api_key: String,
-    pub private_api_key: String,
+    pub private_api_key: SecretString,
 }
 
 impl ApiKeys {
-    pub fn new(public_api_key: String, private_api_key: String) -> Self {
+    pub fn new(public_api_key: String, private_api_key: SecretString) -> Self {
         Self {
             public_api_key,
             private_api_key,
@@ -250,14 +305,15 @@ impl ApiKeys {
     }
 }
 
-impl fmt::Debug for ApiKeys {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ApiKeys")
-            .field("public_api_key", &self.public_api_key)
-            .field("private_api_key", &REDACTED)
-            .finish()
+/// Not in constant time.
+impl PartialEq for ApiKeys {
+    fn eq(&self, other: &Self) -> bool {
+        self.public_api_key == other.public_api_key
+            && same(&self.private_api_key, &other.private_api_key)
     }
 }
+
+impl Eq for ApiKeys {}
 
 impl From<ApiKeys> for Secret {
     fn from(api_keys: ApiKeys) -> Self {
@@ -265,20 +321,19 @@ impl From<ApiKeys> for Secret {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ServiceAccount {
     pub client_id: String,
-    pub client_secret: String,
+    pub client_secret: SecretString,
     /// Cached access token. When present, the auth middleware uses it directly
     /// instead of making a token endpoint request on the first call.
-    pub access_token: Option<String>,
-    /// When the cached access token should be proactively refreshed (already
-    /// has the 30-second buffer subtracted). `None` if no expiry is known.
-    pub token_expires_at: Option<UnixTimestamp>,
+    pub access_token: Option<SecretString>,
+    /// When the cached access token expires. `None` if no expiry is known.
+    pub token_expires_at: Option<Timestamp>,
 }
 
 impl ServiceAccount {
-    pub fn new(client_id: String, client_secret: String) -> Self {
+    pub fn new(client_id: String, client_secret: SecretString) -> Self {
         Self {
             client_id,
             client_secret,
@@ -288,19 +343,18 @@ impl ServiceAccount {
     }
 }
 
-impl fmt::Debug for ServiceAccount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ServiceAccount")
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED)
-            .field(
-                "access_token",
-                &self.access_token.as_ref().map(|_| REDACTED),
-            )
-            .field("token_expires_at", &self.token_expires_at)
-            .finish()
+/// Not in constant time.
+impl PartialEq for ServiceAccount {
+    fn eq(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && same(&self.client_secret, &other.client_secret)
+            && self.access_token.as_ref().map(ExposeSecret::expose_secret)
+                == other.access_token.as_ref().map(ExposeSecret::expose_secret)
+            && self.token_expires_at == other.token_expires_at
     }
 }
+
+impl Eq for ServiceAccount {}
 
 impl From<ServiceAccount> for Secret {
     fn from(service_account: ServiceAccount) -> Self {
@@ -310,14 +364,14 @@ impl From<ServiceAccount> for Secret {
 
 /// The tokens of a `user_account` or `user_account_legacy` login. Both auth
 /// types store them under the same keys.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct UserAccount {
-    pub access_token: String,
-    pub refresh_token: String,
+    pub access_token: SecretString,
+    pub refresh_token: SecretString,
 }
 
 impl UserAccount {
-    pub fn new(access_token: String, refresh_token: String) -> Self {
+    pub fn new(access_token: SecretString, refresh_token: SecretString) -> Self {
         Self {
             access_token,
             refresh_token,
@@ -325,14 +379,15 @@ impl UserAccount {
     }
 }
 
-impl fmt::Debug for UserAccount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UserAccount")
-            .field("access_token", &REDACTED)
-            .field("refresh_token", &REDACTED)
-            .finish()
+/// Not in constant time.
+impl PartialEq for UserAccount {
+    fn eq(&self, other: &Self) -> bool {
+        same(&self.access_token, &other.access_token)
+            && same(&self.refresh_token, &other.refresh_token)
     }
 }
+
+impl Eq for UserAccount {}
 
 impl From<UserAccount> for Secret {
     fn from(user_account: UserAccount) -> Self {
@@ -362,6 +417,45 @@ mod tests {
     }
 
     #[rstest::rstest]
+    #[case::api_keys(ApiKeys::new("a".into(), "b".into()).into())]
+    #[case::user_account(UserAccount::new("a".into(), "b".into()).into())]
+    #[case::service_account(ServiceAccount::new("a".into(), "b".into()).into())]
+    #[case::service_account_with_a_token(Secret::ServiceAccount(ServiceAccount {
+        client_id: "a".into(),
+        client_secret: "b".into(),
+        access_token: Some("c".into()),
+        token_expires_at: Some(Timestamp::from_second(1_700_000_000).unwrap()),
+    }))]
+    fn a_secret_is_read_back_from_its_entries(#[case] secret: Secret) {
+        let entries = secret.clone().into_entries();
+
+        let read = Secret::from_entries(secret.kind(), |key| {
+            let entry = entries.iter().find(|(entry, _)| *entry == key);
+            Ok::<_, std::convert::Infallible>(entry.and_then(|(_, value)| value.clone()))
+        });
+
+        assert_eq!(read, Ok(Some(secret)));
+    }
+
+    #[rstest::rstest]
+    fn a_secret_without_one_of_its_credentials_is_absent(
+        #[values(
+            SecretKind::ApiKeys,
+            SecretKind::UserAccount,
+            SecretKind::ServiceAccount
+        )]
+        kind: SecretKind,
+        #[values(0, 1)] missing: usize,
+    ) {
+        let read = Secret::from_entries(kind, |key| {
+            let value = (key != kind.credentials()[missing]).then(|| "value".to_string());
+            Ok::<_, std::convert::Infallible>(value)
+        });
+
+        assert_eq!(read, Ok(None));
+    }
+
+    #[rstest::rstest]
     #[case::absent("", false)]
     #[case::empty_string("access_token = ''", false)]
     #[case::empty_table("[access_token]", false)]
@@ -375,13 +469,18 @@ mod tests {
     }
 
     #[test]
-    fn unix_timestamp_round_trips_through_string_and_system_time() {
-        let ts = UnixTimestamp(1_700_000_000);
-        assert_eq!(ts.to_string().parse::<UnixTimestamp>().unwrap(), ts);
-        assert_eq!(
-            UnixTimestamp::from_system_time(ts.to_system_time()),
-            Some(ts)
-        );
+    fn a_token_expiry_is_stored_as_seconds_since_the_unix_epoch() {
+        let secret = Secret::ServiceAccount(ServiceAccount {
+            token_expires_at: Some("2023-11-14T22:13:20Z".parse().unwrap()),
+            ..ServiceAccount::new("a".into(), "b".into())
+        });
+
+        let entries = secret.into_entries();
+
+        assert!(entries.contains(&(
+            SecretKey::ServiceAccountTokenExpiresAt,
+            Some("1700000000".to_string())
+        )));
     }
 
     #[test]
@@ -391,13 +490,13 @@ mod tests {
                 client_id: "CLIENT".into(),
                 client_secret: "S3CR3T".into(),
                 access_token: Some("T0K3N".into()),
-                token_expires_at: Some(UnixTimestamp(1)),
+                token_expires_at: Some(Timestamp::from_second(1).unwrap()),
             }),
             Secret::ApiKeys(ApiKeys::new("PUBL1C".into(), "PR1V4T3".into())),
             Secret::UserAccount(UserAccount::new("T0K3N".into(), "R3FR3SH".into())),
         ];
         let out = format!("{secrets:?}");
-        for shown in ["CLIENT", "PUBL1C", "UnixTimestamp(1)"] {
+        for shown in ["CLIENT", "PUBL1C", "1970-01-01T00:00:01Z"] {
             assert!(out.contains(shown), "{out}");
         }
         for hidden in ["S3CR3T", "T0K3N", "PR1V4T3", "R3FR3SH"] {

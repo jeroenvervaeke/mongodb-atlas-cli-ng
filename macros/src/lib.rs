@@ -1,7 +1,24 @@
 //! Procedural macros for `mongodb-atlas-cli`: `#[operation]` attribute to generate
 //! `Operation` trait implementations from declarative request structs.
 
-mod model;
+// Code outside tests must not panic. `clippy::unreachable` is left out, because
+// the code that darling derives has an `unreachable!`.
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing,
+        clippy::unimplemented,
+        clippy::unwrap_in_result,
+        clippy::panic_in_result_fn,
+        clippy::get_unwrap,
+        clippy::string_slice,
+        clippy::arithmetic_side_effects
+    )
+)]
+
 mod parse;
 mod render;
 
@@ -46,10 +63,8 @@ use syn::parse_macro_input;
 #[proc_macro_attribute]
 pub fn operation(attr: TokenStream, item: TokenStream) -> TokenStream {
     let item = parse_macro_input!(item as syn::ItemStruct);
-    let parsed = match parse::parse(attr.into(), &item) {
-        Ok(p) => p,
-        Err(e) => return e.write_errors().into(),
-    };
-    let code = model::GeneratedCode::from_parsed(parsed);
-    render::render(&code, &item).into()
+    match parse::parse(attr.into(), &item) {
+        Ok(operation) => render::render(&operation, &item).into(),
+        Err(e) => e.write_errors().into(),
+    }
 }

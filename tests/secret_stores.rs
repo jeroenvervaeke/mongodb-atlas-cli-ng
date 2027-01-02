@@ -37,8 +37,8 @@ fn profile(name: &str) -> ProfileName {
 #[test]
 fn legacy_store_get_user_account_profile() {
     let expected = Secret::UserAccount(UserAccount::new(
-        "user_account-1234567890".to_string(),
-        "user_account-0987654321".to_string(),
+        "user_account-1234567890".into(),
+        "user_account-0987654321".into(),
     ));
 
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
@@ -58,8 +58,8 @@ fn legacy_store_get_user_account_profile() {
 #[test]
 fn legacy_store_get_user_account_legacy_profile() {
     let expected = Secret::UserAccount(UserAccount::new(
-        "user_account_legacy-1234567890".to_string(),
-        "user_account_legacy-0987654321".to_string(),
+        "user_account_legacy-1234567890".into(),
+        "user_account_legacy-0987654321".into(),
     ));
 
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
@@ -79,8 +79,8 @@ fn legacy_store_get_user_account_legacy_profile() {
 fn version_1_credentials_are_found_with_the_auth_type_of_the_loaded_config() {
     let path = fixture_path("07-version-1.toml");
     let expected = Secret::UserAccount(UserAccount::new(
-        "user_account-1234567890".to_string(),
-        "user_account-0987654321".to_string(),
+        "user_account-1234567890".into(),
+        "user_account-0987654321".into(),
     ));
 
     let auth_type = config::load_config_from_file(&path, false, Some("profile_with_user_account"))
@@ -188,10 +188,27 @@ fn legacy_store_rejects_a_secret_that_is_not_a_string(#[case] content: &str) {
 }
 
 #[test]
+fn legacy_store_does_not_set_a_secret_in_a_profile_that_is_not_a_table() {
+    let file = file_with("default = 'not a table'\n");
+    let mut store = LegacySecretStore::new(file.path().to_path_buf());
+
+    let result = store.set(
+        &profile("default"),
+        Secret::ApiKeys(ApiKeys::new("public".into(), "private".into())),
+    );
+
+    assert!(matches!(
+        result,
+        Err(SecretStoreError::InvalidKeyStoreFormat { .. })
+    ));
+    assert_eq!(content(&file), "default = 'not a table'\n");
+}
+
+#[test]
 fn legacy_store_get_api_keys_profile() {
     let expected = Secret::ApiKeys(ApiKeys::new(
-        "api_keys-1234567890".to_string(),
-        "api_keys-0987654321".to_string(),
+        "api_keys-1234567890".into(),
+        "api_keys-0987654321".into(),
     ));
 
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
@@ -208,8 +225,8 @@ fn legacy_store_get_api_keys_profile() {
 #[test]
 fn legacy_store_get_service_account_profile() {
     let expected = Secret::ServiceAccount(ServiceAccount::new(
-        "service_account-1234567890".to_string(),
-        "service_account-0987654321".to_string(),
+        "service_account-1234567890".into(),
+        "service_account-0987654321".into(),
     ));
 
     let legacy_store = LegacySecretStore::new(fixture_path("05-all-credential-types.toml"));
@@ -262,8 +279,8 @@ fn legacy_store_update_user_account_profile() {
         .set(
             &profile("profile_with_user_account"),
             Secret::UserAccount(UserAccount::new(
-                updated_user_account.to_string(),
-                updated_refresh_token.to_string(),
+                updated_user_account.into(),
+                updated_refresh_token.into(),
             )),
         )
         .expect("should be able to update user account profile");
@@ -273,15 +290,15 @@ fn legacy_store_update_user_account_profile() {
         .set(
             &profile("profile_with_user_account"),
             Secret::UserAccount(UserAccount::new(
-                updated_user_account.to_string(),
-                updated_refresh_token.to_string(),
+                updated_user_account.into(),
+                updated_refresh_token.into(),
             )),
         )
         .expect("should be able to update user account profile");
 
     let expected = Secret::UserAccount(UserAccount::new(
-        updated_user_account.to_string(),
-        updated_refresh_token.to_string(),
+        updated_user_account.into(),
+        updated_refresh_token.into(),
     ));
 
     let actual = legacy_store
@@ -320,8 +337,8 @@ fn legacy_store_update_api_keys_profile() {
         .set(
             &profile("profile_with_api_keys"),
             Secret::ApiKeys(ApiKeys::new(
-                updated_public_api_key.to_string(),
-                updated_private_api_key.to_string(),
+                updated_public_api_key.into(),
+                updated_private_api_key.into(),
             )),
         )
         .expect("should be able to update api keys profile");
@@ -331,15 +348,15 @@ fn legacy_store_update_api_keys_profile() {
         .set(
             &profile("profile_with_api_keys"),
             Secret::ApiKeys(ApiKeys::new(
-                updated_public_api_key.to_string(),
-                updated_private_api_key.to_string(),
+                updated_public_api_key.into(),
+                updated_private_api_key.into(),
             )),
         )
         .expect("should be able to update api keys profile");
 
     let expected = Secret::ApiKeys(ApiKeys::new(
-        updated_public_api_key.to_string(),
-        updated_private_api_key.to_string(),
+        updated_public_api_key.into(),
+        updated_private_api_key.into(),
     ));
 
     let actual = legacy_store
@@ -375,8 +392,8 @@ fn legacy_store_update_service_account_profile() {
         .set(
             &profile("profile_with_service_account"),
             Secret::ServiceAccount(ServiceAccount::new(
-                updated_client_id.to_string(),
-                updated_client_secret.to_string(),
+                updated_client_id.into(),
+                updated_client_secret.into(),
             )),
         )
         .expect("should be able to update service account profile");
@@ -386,15 +403,15 @@ fn legacy_store_update_service_account_profile() {
         .set(
             &profile("profile_with_service_account"),
             Secret::ServiceAccount(ServiceAccount::new(
-                updated_client_id.to_string(),
-                updated_client_secret.to_string(),
+                updated_client_id.into(),
+                updated_client_secret.into(),
             )),
         )
         .expect("should be able to update service account profile");
 
     let expected = Secret::ServiceAccount(ServiceAccount::new(
-        updated_client_id.to_string(),
-        updated_client_secret.to_string(),
+        updated_client_id.into(),
+        updated_client_secret.into(),
     ));
 
     let actual = legacy_store
@@ -433,8 +450,8 @@ fn legacy_store_set_new_profile() {
         .set(
             &profile("profile_inserted_user_account"),
             Secret::UserAccount(UserAccount::new(
-                inserted_user_account.to_string(),
-                inserted_access_token.to_string(),
+                inserted_user_account.into(),
+                inserted_access_token.into(),
             )),
         )
         .expect("should be able to set new user account profile");
@@ -444,15 +461,15 @@ fn legacy_store_set_new_profile() {
         .set(
             &profile("profile_inserted_user_account"),
             Secret::UserAccount(UserAccount::new(
-                inserted_user_account.to_string(),
-                inserted_access_token.to_string(),
+                inserted_user_account.into(),
+                inserted_access_token.into(),
             )),
         )
         .expect("should be able to set new user account profile");
 
     let expected = Secret::UserAccount(UserAccount::new(
-        inserted_user_account.to_string(),
-        inserted_access_token.to_string(),
+        inserted_user_account.into(),
+        inserted_access_token.into(),
     ));
 
     let actual = legacy_store

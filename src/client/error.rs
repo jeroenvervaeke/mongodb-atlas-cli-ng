@@ -5,8 +5,7 @@
 //! middleware wraps the inner service's error type, allowing callers to handle
 //! errors from either the middleware or the underlying HTTP client.
 
-use std::fmt;
-
+use super::digest::DigestError;
 use crate::config::SaveUserAccountSessionError;
 use crate::secrets::{InvalidProfileName, SecretStoreError};
 
@@ -36,12 +35,13 @@ use crate::secrets::{InvalidProfileName, SecretStoreError};
 ///     _ => { /* ... */ }
 /// }
 /// ```
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum AuthError<E> {
     /// An error originating from the inner HTTP service.
     ///
     /// This variant wraps errors like connection failures, timeouts,
     /// or any other transport-level errors from the underlying client.
+    #[error("inner service error: {0}")]
     Inner(E),
 
     /// Failed to acquire or refresh an OAuth2 access token.
@@ -51,6 +51,7 @@ pub enum AuthError<E> {
     /// - The refresh token is invalid or expired
     /// - The client credentials are incorrect
     /// - The token response is malformed
+    #[error("token acquisition failed: {0}")]
     TokenAcquisitionFailed(String),
 
     /// Failed to perform HTTP Digest authentication.
@@ -59,64 +60,16 @@ pub enum AuthError<E> {
     /// - The server's `WWW-Authenticate` header is malformed
     /// - The digest algorithm is unsupported
     /// - The authorization header couldn't be constructed
-    DigestAuthFailed(String),
+    #[error("digest authentication failed: {0}")]
+    DigestAuthFailed(#[from] DigestError),
 
     /// Failed to persist a refreshed token to the secret store.
-    SecretStoreError(SecretStoreError),
+    #[error("secret store error: {0}")]
+    SecretStoreError(#[from] SecretStoreError),
 
     /// Failed to persist the session of a refreshed token to the config.
-    SessionStoreError(SaveUserAccountSessionError),
-}
-
-// We implement Display manually instead of using thiserror because
-// thiserror's derive macro requires `E: Display` at the type level,
-// but Tower services don't guarantee Display on their error types.
-// By implementing manually, we only require E: Display where Display
-// is actually used (in the impl block), not on the struct definition.
-impl<E: fmt::Display> fmt::Display for AuthError<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            AuthError::Inner(e) => write!(f, "inner service error: {e}"),
-            AuthError::TokenAcquisitionFailed(msg) => {
-                write!(f, "token acquisition failed: {msg}")
-            }
-            AuthError::DigestAuthFailed(msg) => {
-                write!(f, "digest authentication failed: {msg}")
-            }
-            AuthError::SecretStoreError(e) => {
-                write!(f, "secret store error: {e}")
-            }
-            AuthError::SessionStoreError(e) => {
-                write!(f, "session store error: {e}")
-            }
-        }
-    }
-}
-
-// std::error::Error requires Debug + Display. The `source()` method enables
-// error chaining: callers can traverse the error chain to find root causes.
-impl<E: fmt::Debug + fmt::Display> std::error::Error for AuthError<E> {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            AuthError::SecretStoreError(e) => Some(e),
-            AuthError::SessionStoreError(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-/// Convenience conversion: allows using the `?` operator on `SecretStoreError`
-/// inside functions that return `Result<_, AuthError<E>>`.
-impl<E> From<SecretStoreError> for AuthError<E> {
-    fn from(e: SecretStoreError) -> Self {
-        AuthError::SecretStoreError(e)
-    }
-}
-
-impl<E> From<SaveUserAccountSessionError> for AuthError<E> {
-    fn from(e: SaveUserAccountSessionError) -> Self {
-        AuthError::SessionStoreError(e)
-    }
+    #[error("session store error: {0}")]
+    SessionStoreError(#[from] SaveUserAccountSessionError),
 }
 
 /// Errors that can occur when constructing an [`AuthenticationLayer`](super::AuthenticationLayer)

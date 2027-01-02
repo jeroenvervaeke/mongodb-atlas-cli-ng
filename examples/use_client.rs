@@ -21,6 +21,7 @@
 //! cargo run --example use_client
 //! ```
 
+use anyhow::Context;
 use bytes::Bytes;
 use http::{HeaderValue, Request, header::USER_AGENT};
 use http_body_util::{BodyExt, Full};
@@ -30,15 +31,19 @@ use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeader
 
 use mongodb_atlas_cli::{client::AuthenticationLayer, config, secrets::get_secret_store};
 
+/// `from_static` panics on an invalid value. In a const that is a compile
+/// error, and it cannot happen in the running program.
+const USER_AGENT_VALUE: HeaderValue = HeaderValue::from_static("mongodb-atlas-cli-ng/0.0.1");
+
 #[tokio::main]
-async fn main() {
+async fn main() -> anyhow::Result<()> {
     // Initialize tracing. Control verbosity via the RUST_LOG env var:
     //   RUST_LOG=debug cargo run --example use_client
     //   RUST_LOG=mongodb_atlas_cli=debug cargo run --example use_client
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "mongodb_atlas_cli=info".parse().unwrap()),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("mongodb_atlas_cli=info")),
         )
         .init();
 
@@ -46,10 +51,7 @@ async fn main() {
     println!("Using profile: {profile}");
 
     // Step 1: Load the CLI config for the default profile.
-    let cfg = config::load_config(Some(profile)).unwrap_or_else(|e| {
-        eprintln!("Failed to load config: {e}");
-        std::process::exit(1);
-    });
+    let cfg = config::load_config(Some(profile)).context("Failed to load config")?;
     println!("Auth type:  {:?}", cfg.auth_type);
     println!("Service:    {:?}", cfg.service);
     println!("Base URL:   {}", cfg.base_url());
@@ -58,25 +60,17 @@ async fn main() {
     //
     // The secret store reads credentials from the OS keychain (preferred)
     // or falls back to the legacy config file.
-    let secret_store = get_secret_store().unwrap_or_else(|e| {
-        eprintln!("Failed to open secret store: {e}");
-        std::process::exit(1);
-    });
+    let secret_store = get_secret_store().context("Failed to open secret store")?;
 
     // The session store keeps the non-secret part of a `user_account` login
     // (token expiry, authorization server) in the profile of the config file.
-    let session_store = config::get_session_store(profile).unwrap_or_else(|e| {
-        eprintln!("Failed to locate config file: {e}");
-        std::process::exit(1);
-    });
+    let session_store =
+        config::get_session_store(profile).context("Failed to locate config file")?;
 
     // No token acquirer needed — the middleware handles OAuth token refresh
     // internally by using the inner Tower service.
     let auth_layer = AuthenticationLayer::from_config(&cfg, profile, secret_store, session_store)
-        .unwrap_or_else(|e| {
-            eprintln!("Failed to create auth layer: {e}");
-            std::process::exit(1);
-        });
+        .context("Failed to create auth layer")?;
 
     // Step 3: Build the Tower service stack with an HTTPS-capable client.
     //
@@ -84,7 +78,7 @@ async fn main() {
     // Bundled webpki roots provide Mozilla's trusted certificate authorities.
     let https_connector = hyper_rustls::HttpsConnectorBuilder::new()
         .with_provider_and_webpki_roots(rustls::crypto::aws_lc_rs::default_provider())
-        .expect("aws-lc-rs supports the default TLS versions")
+        .context("aws-lc-rs does not support the default TLS versions")?
         .https_or_http()
         .enable_http1()
         .build();
@@ -95,7 +89,7 @@ async fn main() {
     let mut client = ServiceBuilder::new()
         .layer(SetRequestHeaderLayer::overriding(
             USER_AGENT,
-            HeaderValue::from_static("mongodb-atlas-cli-ng/0.0.1"),
+            USER_AGENT_VALUE,
         ))
         .layer(auth_layer)
         .layer(DecompressionLayer::new())
@@ -112,23 +106,14 @@ async fn main() {
         .method("GET")
         .uri(uri)
         .header("Accept", "application/vnd.atlas.2024-08-05+json")
-        .body(Full::<Bytes>::default())
-        .unwrap();
+        .body(Full::<Bytes>::default())?;
 
-    match client.ready().await {
-        Ok(ready_client) => match ready_client.call(request).await {
-            Ok(response) => {
-                println!("Status: {}", response.status());
-                let body = response.into_body();
-                let bytes = body.collect().await.unwrap().to_bytes();
-                println!("Body: {}", String::from_utf8_lossy(&bytes));
-            }
-            Err(e) => {
-                eprintln!("Request failed: {e}");
-            }
-        },
-        Err(e) => {
-            eprintln!("Service not ready: {e}");
-        }
-    }
+    let ready_client = client.ready().await.context("Service not ready")?;
+    let response = ready_client.call(request).await.context("Request failed")?;
+
+    println!("Status: {}", response.status());
+    let body = response.into_body().collect().await;
+    let bytes = body.map_err(anyhow::Error::from_boxed)?.to_bytes();
+    println!("Body: {}", String::from_utf8_lossy(&bytes));
+    Ok(())
 }

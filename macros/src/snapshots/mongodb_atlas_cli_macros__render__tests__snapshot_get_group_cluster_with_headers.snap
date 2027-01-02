@@ -1,6 +1,6 @@
 ---
 source: macros/src/render.rs
-expression: "render_to_formatted_string(&code, &original)"
+expression: "rendered(args, &original)"
 ---
 mod __generated {
     #[allow(dead_code)]
@@ -35,12 +35,16 @@ mod __generated {
         }
         fn url(&self) -> String {
             format!(
-                "/api/atlas/v2/groups/{}/clusters/{}", self.url_parameters.group_id, self
-                .url_parameters.cluster_name
+                "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}", group_id =
+                self.url_parameters.group_id, cluster_name = self.url_parameters
+                .cluster_name
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024u16, 8u8, 5u8)
+            const VERSION: ::mongodb_atlas_cli::atlas::Version = ::mongodb_atlas_cli::atlas::Version::Date(
+                ::mongodb_atlas_cli::atlas::__date(2024, 8, 5),
+            );
+            VERSION
         }
         fn parse_response(
             bytes: ::bytes::Bytes,
@@ -61,8 +65,13 @@ mod __generated {
                 const NAME: ::http::HeaderName = ::http::HeaderName::from_static(
                     "use-effective-instance-fields",
                 );
-                let value = if value { "true" } else { "false" };
-                headers.insert(NAME, ::http::HeaderValue::from_static(value));
+                const TRUE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "true",
+                );
+                const FALSE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "false",
+                );
+                headers.insert(NAME, if value { TRUE } else { FALSE });
             }
             if let ::std::option::Option::Some(value) = self
                 .header_parameters
@@ -71,8 +80,13 @@ mod __generated {
                 const NAME: ::http::HeaderName = ::http::HeaderName::from_static(
                     "use-effective-fields-replication-specs",
                 );
-                let value = if value { "true" } else { "false" };
-                headers.insert(NAME, ::http::HeaderValue::from_static(value));
+                const TRUE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "true",
+                );
+                const FALSE: ::http::HeaderValue = ::http::HeaderValue::from_static(
+                    "false",
+                );
+                headers.insert(NAME, if value { TRUE } else { FALSE });
             }
             headers
         }

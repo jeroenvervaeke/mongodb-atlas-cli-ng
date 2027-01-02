@@ -1,13 +1,20 @@
 use http::{HeaderValue, header::USER_AGENT};
-use tower::{ServiceBuilder, ServiceExt};
+use tower::ServiceBuilder;
 use tower_http::{decompression::DecompressionLayer, set_header::SetRequestHeaderLayer};
 
-use super::Operation;
-use super::layer::{OperationError, OperationLayer};
+use super::execute::execute;
+use super::{Operation, OperationError};
 use crate::client::AuthenticationLayer;
 use crate::config::{self, AtlasCLIConfig, UserAccountSessionStore};
 use crate::secrets::{self, SecretStore};
+#[cfg(not(target_os = "wasi"))]
+pub use crate::transport::HttpClientError;
 use crate::transport::{HttpClient, http_client};
+
+/// `from_static` panics on an invalid value. In a const that is a compile
+/// error, and it cannot happen in the running program.
+const USER_AGENT_VALUE: HeaderValue =
+    HeaderValue::from_static(concat!("mongodb-atlas-cli-ng/", env!("CARGO_PKG_VERSION")));
 
 #[derive(thiserror::Error, Debug)]
 pub enum AtlasClientError {
@@ -22,11 +29,15 @@ pub enum AtlasClientError {
 
     #[error("failed to create auth layer: {0}")]
     Auth(#[from] crate::client::FromConfigError),
+
+    #[cfg(not(target_os = "wasi"))]
+    #[error("failed to create the HTTP client: {0}")]
+    HttpClient(#[from] HttpClientError),
 }
 
 /// High-level client for the MongoDB Atlas Admin API.
 ///
-/// Wraps the Tower middleware stack (HTTPS, auth, decompression, operation layer)
+/// Wraps the Tower middleware stack (HTTPS, auth, decompression)
 /// so callers can pass an [`Operation`] and get back the typed response directly.
 ///
 /// # Construction
@@ -53,7 +64,7 @@ impl AtlasClient {
     ) -> Result<Self, AtlasClientError> {
         let auth_layer =
             AuthenticationLayer::from_config(&config, profile, secret_store, session_store)?;
-        Ok(Self::build(config, auth_layer))
+        Self::build(config, auth_layer)
     }
 
     /// Build using a named profile — config and secret store loaded from default paths.
@@ -77,20 +88,16 @@ impl AtlasClient {
     where
         O: Operation + Send + 'static,
     {
-        let svc = ServiceBuilder::new()
-            .layer(OperationLayer::new(self.config.clone()))
+        let service = ServiceBuilder::new()
             .layer(SetRequestHeaderLayer::overriding(
                 USER_AGENT,
-                HeaderValue::from_static(concat!(
-                    "mongodb-atlas-cli-ng/",
-                    env!("CARGO_PKG_VERSION")
-                )),
+                USER_AGENT_VALUE,
             ))
             .layer(self.auth_layer.clone())
             .layer(DecompressionLayer::new())
             .service(self.http_client.clone());
 
-        svc.oneshot(op).await
+        execute(op, self.config.base_url(), service).await
     }
 
     /// Returns the underlying config.
@@ -98,11 +105,19 @@ impl AtlasClient {
         &self.config
     }
 
-    fn build(config: AtlasCLIConfig, auth_layer: AuthenticationLayer) -> Self {
-        Self {
+    fn build(
+        config: AtlasCLIConfig,
+        auth_layer: AuthenticationLayer,
+    ) -> Result<Self, AtlasClientError> {
+        #[cfg(not(target_os = "wasi"))]
+        let http_client = http_client()?;
+        #[cfg(target_os = "wasi")]
+        let http_client = http_client();
+
+        Ok(Self {
             config,
-            http_client: http_client(),
+            http_client,
             auth_layer,
-        }
+        })
     }
 }

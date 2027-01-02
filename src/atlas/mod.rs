@@ -7,12 +7,16 @@ use http::{HeaderMap, Method};
 pub use mongodb_atlas_cli_macros::operation;
 
 pub mod client;
-pub mod layer;
+mod execute;
 pub mod paginated;
 mod version;
 
-pub use layer::OperationError;
+pub use execute::{AtlasApiError, OperationError};
 pub use version::Version;
+
+/// For the code that `#[operation]` generates.
+#[doc(hidden)]
+pub use jiff::civil::date as __date;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResponseType {
@@ -56,5 +60,5 @@ pub trait Operation {
     /// The macro generates this automatically:
     /// - JSON operations deserialize with `serde_json`.
     /// - Gzip / binary operations return the bytes as-is.
-    fn parse_response(bytes: Bytes) -> Result<Self::Response, layer::OperationError>;
+    fn parse_response(bytes: Bytes) -> Result<Self::Response, OperationError>;
 }
