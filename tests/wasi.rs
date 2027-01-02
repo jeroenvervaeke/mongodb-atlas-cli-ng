@@ -29,23 +29,32 @@ const PROFILE: &str = "default";
 const PROFILE_WITHOUT_TOKEN: &str = "without_token";
 
 #[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
-#[response(Cluster)]
+#[operation(
+    method = GET,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+    response(type = Cluster),
+)]
 struct GetClusterRequest {}
 
 #[derive(Debug)]
-#[operation(method = POST, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(Cluster)]
+#[operation(
+    method = POST,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/groups/{group_id}/clusters",
+    response(type = Cluster),
+)]
 struct CreateClusterRequest {
     name: String,
 }
 
 #[derive(Debug)]
-#[operation(method = DELETE, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}")]
-#[response(Deleted)]
+#[operation(
+    method = DELETE,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/groups/{group_id}/clusters/{cluster_name}",
+    response(type = Deleted),
+)]
 struct DeleteClusterRequest {}
 
 #[derive(Debug, Deserialize, PartialEq)]

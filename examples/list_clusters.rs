@@ -19,9 +19,12 @@ use mongodb_atlas_cli::atlas::{client::AtlasClient, operation};
 
 // Docs: https://www.mongodb.com/docs/api/doc/atlas-admin-api-v2/operation/operation-listgroupclusters
 #[derive(Debug)]
-#[operation(method = GET, version = "2024-08-05")]
-#[url("/api/atlas/v2/groups/{group_id}/clusters")]
-#[response(paginated, ClusterSummary)]
+#[operation(
+    method = GET,
+    version = "2024-08-05",
+    url = "/api/atlas/v2/groups/{group_id}/clusters",
+    response(paginated, type = ClusterSummary),
+)]
 struct ListGroupClusterRequest {}
 
 #[derive(Debug, Deserialize)]

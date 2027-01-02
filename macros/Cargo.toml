@@ -12,10 +12,14 @@ homepage = "https://github.com/jeroenvervaeke/mongodb-atlas-cli-ng"
 syn = { version = "3", features = ["full", "extra-traits"] }
 quote = "1"
 proc-macro2 = "1"
+darling = "0.24.1"
 
 [dev-dependencies]
 insta = "1"
 prettyplease = "0.3"
+# `span-locations` lets a test read the source code an error points at.
+proc-macro2 = { version = "1", features = ["span-locations"] }
+rstest = "0.29.1"
 
 [lib]
 proc-macro = true

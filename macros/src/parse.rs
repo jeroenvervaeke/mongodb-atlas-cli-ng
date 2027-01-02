@@ -1,11 +1,11 @@
-//! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[header]` attributes from a struct into an IR.
+//! Parses the arguments of `#[operation]` and the `#[header]` fields of a struct into an IR.
 
 use std::collections::HashSet;
 
+use darling::{ast::NestedMeta, util::Flag, Error, FromField, FromMeta, Result};
+use proc_macro2::TokenStream;
 use quote::ToTokens;
-use syn::{
-    parse::Parse, parse2, Attribute, Field, Ident, ItemStruct, Lit, LitStr, Meta, Path, Token, Type,
-};
+use syn::{Attribute, Field, Fields, Ident, ItemStruct, Type};
 
 /// Intermediate representation after parsing the struct and its attributes.
 #[derive(Debug, Clone)]
@@ -32,6 +32,46 @@ pub struct HeaderParam {
     pub attrs: Vec<Attribute>,
 }
 
+/// Parse the arguments of `#[operation(...)]` and the struct below it into `ParsedInput`.
+pub fn parse(args: TokenStream, item: &ItemStruct) -> Result<ParsedInput> {
+    let args = OperationArgs::from_list(&NestedMeta::parse_meta_list(args)?)?;
+    let method = args.method.to_string();
+
+    let mut errors = Error::accumulator();
+    let header_params = errors.handle(parse_header_params(&item.fields));
+    if !has_body(&method) {
+        errors.handle(reject_unsent_fields(&method, &item.fields));
+    }
+    let header_params = errors.finish_with(header_params)?.unwrap_or_default();
+
+    let (is_paginated, response_type, response_format) = match args.response {
+        Response::Gzip => (false, "bytes::Bytes".to_string(), "gzip"),
+        Response::Json { paginated, ty } => (paginated, ty.to_token_stream().to_string(), "json"),
+    };
+
+    Ok(ParsedInput {
+        struct_name: item.ident.to_string(),
+        method,
+        version_str: args.version,
+        url_param_names: extract_url_param_names(&args.url),
+        url_template: args.url,
+        is_paginated,
+        response_type,
+        response_format: response_format.to_string(),
+        header_params,
+    })
+}
+
+/// Whether a request with this method sends the request struct as its body.
+pub fn has_body(method: &str) -> bool {
+    method != "GET" && method != "DELETE"
+}
+
+/// Whether a field has the `#[header(name = "Name")]` attribute.
+pub fn is_header_param(field: &Field) -> bool {
+    field.attrs.iter().any(|a| a.path().is_ident("header"))
+}
+
 /// Extract URL parameter names from a template string, e.g. "/groups/{group_id}/x" -> ["group_id"].
 pub fn extract_url_param_names(template: &str) -> Vec<String> {
     let mut params = Vec::new();
@@ -45,232 +85,126 @@ pub fn extract_url_param_names(template: &str) -> Vec<String> {
     params
 }
 
-fn parse_url_attr(attr: &Attribute) -> Option<String> {
-    let Meta::List(list) = attr.meta.clone() else {
-        return None;
-    };
-    if !list.path.is_ident("url") {
-        return None;
-    }
-    let lit: Lit = syn::parse2(list.tokens).ok()?;
-    if let Lit::Str(s) = lit {
-        return Some(s.value());
-    }
-    None
+/// The arguments of `#[operation(...)]`.
+#[derive(FromMeta)]
+struct OperationArgs {
+    method: Ident,
+    version: String,
+    url: String,
+    #[darling(and_then = ResponseArgs::into_response)]
+    response: Response,
 }
 
-/// Returns `(is_paginated, response_type, response_format)`.
-///
-/// The `#[response]` attribute accepts an optional comma-separated list of modifiers
-/// (`paginated`, `gzip`) followed by the response type:
-///   - `#[response(TypeName)]`
-///   - `#[response(paginated, TypeName)]`
-///   - `#[response(gzip, bytes::Bytes)]`
-fn parse_response_attr(attr: &Attribute) -> Option<(bool, String, String)> {
-    let Meta::List(list) = attr.meta.clone() else {
-        return None;
-    };
-    if !list.path.is_ident("response") {
-        return None;
-    }
-    struct ResponseArgs {
-        paths: Vec<Path>,
-    }
-    impl Parse for ResponseArgs {
-        fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-            let mut paths = Vec::new();
-            while !input.is_empty() {
-                paths.push(input.parse::<Path>()?);
-                if input.peek(Token![,]) {
-                    input.parse::<Token![,]>()?;
-                }
-            }
-            Ok(ResponseArgs { paths })
+/// The arguments of `response(...)`, in any combination.
+#[derive(FromMeta)]
+struct ResponseArgs {
+    paginated: Flag,
+    gzip: Flag,
+    // `map` because darling reads `Vec<T>` as a `Type`, but not as an `Option<Type>`.
+    #[darling(rename = "type", map = Some, default)]
+    ty: Option<Type>,
+}
+
+enum Response {
+    Gzip,
+    Json { paginated: bool, ty: Box<Type> },
+}
+
+impl ResponseArgs {
+    fn into_response(self) -> Result<Response> {
+        if !self.gzip.is_present() {
+            let ty = self.ty.ok_or_else(|| Error::missing_field("type"))?;
+            return Ok(Response::Json {
+                paginated: self.paginated.is_present(),
+                ty: Box::new(ty),
+            });
         }
+
+        let mut errors = Error::accumulator();
+        if self.paginated.is_present() {
+            errors.push(
+                Error::custom("a `gzip` response cannot be `paginated`")
+                    .with_span(&self.paginated.span()),
+            );
+        }
+        if let Some(ty) = self.ty {
+            errors.push(
+                Error::custom("a `gzip` response is always `bytes::Bytes`, remove `type`")
+                    .with_span(&ty),
+            );
+        }
+        errors.finish_with(Response::Gzip)
     }
-    let args: ResponseArgs = parse2(list.tokens).ok()?;
-    let is_paginated = args.paths.iter().any(|p| p.is_ident("paginated"));
-    let is_gzip = args.paths.iter().any(|p| p.is_ident("gzip"));
-    // The response type is the last path that isn't a known modifier keyword.
-    // Gzip responses always use `bytes::Bytes`; an explicit type is not required.
-    let response_type = args
-        .paths
-        .iter()
-        .rfind(|p| !p.is_ident("paginated") && !p.is_ident("gzip"))
-        .map(|p| p.to_token_stream().to_string())
-        .unwrap_or_else(|| {
-            if is_gzip {
-                "bytes::Bytes".to_string()
-            } else {
-                String::new()
-            }
-        });
-    let response_format = if is_gzip { "gzip" } else { "json" }.to_string();
-    Some((is_paginated, response_type, response_format))
 }
 
-/// The `#[header(name = "Name")]` attribute of a field, if it is a header parameter.
-pub fn header_attr(field: &Field) -> Option<&Attribute> {
-    field.attrs.iter().find(|a| a.path().is_ident("header"))
+/// A field with a `#[header(...)]` attribute.
+#[derive(FromField)]
+#[darling(attributes(header), forward_attrs)]
+struct HeaderField {
+    ident: Option<Ident>,
+    ty: Type,
+    attrs: Vec<Attribute>,
+    name: String,
 }
 
-fn parse_header_param(field: &Field, header_attr: &Attribute) -> syn::Result<HeaderParam> {
-    let header_name = parse_header_name(header_attr)?;
-    let ident = field
-        .ident
-        .clone()
-        .ok_or_else(|| syn::Error::new_spanned(field, "a #[header] field needs a name"))?;
+fn parse_header_params(fields: &Fields) -> Result<Vec<HeaderParam>> {
+    let mut errors = Error::accumulator();
+    let mut header_names = HashSet::new();
+    let mut params = Vec::new();
+    for field in fields.iter().filter(|field| is_header_param(field)) {
+        let Some(param) = errors.handle(parse_header_param(field)) else {
+            continue;
+        };
+        if !header_names.insert(param.header_name.clone()) {
+            errors.push(Error::custom("duplicate header name").with_span(&param.field));
+        }
+        params.push(param);
+    }
+    errors.finish_with(params)
+}
+
+fn parse_header_param(field: &Field) -> Result<HeaderParam> {
+    let HeaderField {
+        ident,
+        ty,
+        attrs,
+        name,
+    } = HeaderField::from_field(field).map_err(|errors| {
+        // A missing argument has no source code of its own to point at.
+        Error::multiple(errors.into_iter().map(|e| e.with_span(field)).collect())
+    })?;
+    let ident =
+        ident.ok_or_else(|| Error::custom("a #[header] field needs a name").with_span(field))?;
     let optional_bool: Type = syn::parse_quote!(Option<bool>);
-    if field.ty != optional_bool {
-        return Err(syn::Error::new_spanned(
-            &field.ty,
-            "a #[header] field has to be an `Option<bool>`",
-        ));
+    if ty != optional_bool {
+        return Err(Error::custom("a #[header] field has to be an `Option<bool>`").with_span(&ty));
     }
     Ok(HeaderParam {
-        header_name: header_name.to_ascii_lowercase(),
+        header_name: name.to_ascii_lowercase(),
         field: ident,
-        attrs: field
-            .attrs
-            .iter()
-            .filter(|a| *a != header_attr)
-            .cloned()
-            .collect(),
+        attrs,
     })
 }
 
-fn parse_header_name(header_attr: &Attribute) -> syn::Result<String> {
-    let mut name = None;
-    header_attr.parse_nested_meta(|meta| {
-        if !meta.path.is_ident("name") {
-            return Err(meta.error("unknown header attribute"));
-        }
-        name = Some(meta.value()?.parse::<LitStr>()?.value());
-        Ok(())
-    })?;
-    name.ok_or_else(|| syn::Error::new_spanned(header_attr, "missing name = \"...\" in #[header]"))
-}
-
-struct OperationAttrArgs {
-    args: Vec<OperationAttrArg>,
-}
-
-enum OperationAttrArg {
-    Method(String),
-    Version(String),
-}
-
-impl Parse for OperationAttrArgs {
-    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
-        let mut args = Vec::new();
-        while !input.is_empty() {
-            let name: Ident = input.parse()?;
-            input.parse::<Token![=]>()?;
-            if name == "method" {
-                let path: Path = input.parse()?;
-                let method = path
-                    .get_ident()
-                    .map(|i| i.to_string())
-                    .unwrap_or_else(|| path.to_token_stream().to_string());
-                args.push(OperationAttrArg::Method(method));
-            } else if name == "version" {
-                let lit: Lit = input.parse()?;
-                let version = match &lit {
-                    Lit::Str(s) => s.value(),
-                    _ => return Err(input.error("version must be a string literal")),
-                };
-                args.push(OperationAttrArg::Version(version));
-            } else {
-                return Err(input.error("unknown operation attribute"));
-            }
-            if !input.is_empty() {
-                input.parse::<Token![,]>()?;
-            }
-        }
-        Ok(OperationAttrArgs { args })
+/// Without a body, only the header parameters of the request struct are sent.
+fn reject_unsent_fields(method: &str, fields: &Fields) -> Result<()> {
+    let mut errors = Error::accumulator();
+    for field in fields.iter().filter(|field| !is_header_param(field)) {
+        errors.push(
+            Error::custom(format!(
+                "a {method} request has no body, so this field is never sent: \
+                 add `#[header(name = \"...\")]` or remove it"
+            ))
+            .with_span(field),
+        );
     }
-}
-
-/// Parse the operation attribute args (from the invoking attribute) and the item into `ParsedInput`.
-pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<ParsedInput> {
-    let struct_name = item.ident.to_string();
-    let (method, version_str) = parse_operation_args(attr)?;
-
-    let mut url_template = None;
-    let mut is_paginated = None;
-    let mut response_type = None;
-    let mut response_format = None;
-
-    for attr in &item.attrs {
-        if let Some(url) = parse_url_attr(attr) {
-            url_template = Some(url);
-        }
-        if let Some((pag, ty, fmt)) = parse_response_attr(attr) {
-            is_paginated = Some(pag);
-            response_type = Some(ty);
-            response_format = Some(fmt);
-        }
-    }
-
-    let url_template = url_template
-        .ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[url(\"...\")]"))?;
-    let is_paginated = is_paginated
-        .ok_or_else(|| syn::Error::new_spanned(&item.ident, "missing #[response(...)]"))?;
-    let response_type = response_type.ok_or_else(|| {
-        syn::Error::new_spanned(&item.ident, "missing response type in #[response]")
-    })?;
-    let response_format = response_format.unwrap_or_else(|| "json".to_string());
-
-    let url_param_names = extract_url_param_names(&url_template);
-    let header_params: Vec<HeaderParam> = item
-        .fields
-        .iter()
-        .filter_map(|field| Some(parse_header_param(field, header_attr(field)?)))
-        .collect::<syn::Result<_>>()?;
-    let mut header_names = HashSet::new();
-    for param in &header_params {
-        if !header_names.insert(&param.header_name) {
-            return Err(syn::Error::new_spanned(
-                &param.field,
-                "duplicate header name",
-            ));
-        }
-    }
-
-    Ok(ParsedInput {
-        struct_name,
-        method,
-        version_str,
-        url_template,
-        url_param_names,
-        is_paginated,
-        response_type,
-        response_format,
-        header_params,
-    })
-}
-
-/// Parse the token stream from #[operation(...)] into method and version.
-fn parse_operation_args(attr: proc_macro2::TokenStream) -> syn::Result<(String, String)> {
-    let args = syn::parse2::<OperationAttrArgs>(attr)?;
-    let mut method = None;
-    let mut version = None;
-    for arg in args.args {
-        match arg {
-            OperationAttrArg::Method(m) => method = Some(m),
-            OperationAttrArg::Version(v) => version = Some(v),
-        }
-    }
-    let span = proc_macro2::Span::call_site();
-    let method =
-        method.ok_or_else(|| syn::Error::new(span, "missing method = ... in #[operation]"))?;
-    let version_str = version
-        .ok_or_else(|| syn::Error::new(span, "missing version = \"...\" in #[operation]"))?;
-    Ok((method, version_str))
+    errors.finish()
 }
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
 
     #[test]
@@ -294,84 +228,148 @@ mod tests {
         );
     }
 
-    fn parse_item(item: ItemStruct) -> syn::Result<ParsedInput> {
-        parse(quote::quote! { method = GET, version = "2024-08-05" }, item)
+    const ARGS: &str = r#"method = POST, version = "2024-08-05", url = "/x", response(type = T)"#;
+
+    fn parse_str(args: &str, item: &str) -> Result<ParsedInput> {
+        parse(args.parse().unwrap(), &syn::parse_str(item).unwrap())
+    }
+
+    /// `expected` has the message of every mistake and the source code it points at, which is
+    /// empty for the whole `#[operation]` attribute.
+    #[track_caller]
+    fn assert_mistakes(args: &str, item: &str, expected: &[(&str, &str)]) {
+        let mistakes = mistakes(args, item);
+        let mistakes: Vec<(&str, &str)> = mistakes
+            .iter()
+            .map(|(message, source)| (message.as_str(), source.as_str()))
+            .collect();
+        assert_eq!(mistakes, expected);
+    }
+
+    fn mistakes(args: &str, item: &str) -> Vec<(String, String)> {
+        syn::Error::from(parse_str(args, item).unwrap_err())
+            .into_iter()
+            .map(|e| (e.to_string(), e.span().source_text().unwrap_or_default()))
+            .collect()
+    }
+
+    #[rstest]
+    #[case::json("response(type = T)", false, "T", "json")]
+    #[case::paginated("response(paginated, type = T)", true, "T", "json")]
+    #[case::generic("response(type = Vec<T>)", false, "Vec < T >", "json")]
+    #[case::gzip("response(gzip)", false, "bytes::Bytes", "gzip")]
+    fn response_arguments(
+        #[case] response: &str,
+        #[case] is_paginated: bool,
+        #[case] response_type: &str,
+        #[case] response_format: &str,
+    ) {
+        let args = format!(r#"method = GET, version = "preview", url = "/x", {response}"#);
+
+        let parsed = parse_str(&args, "struct R {}").unwrap();
+
+        assert_eq!(parsed.is_paginated, is_paginated);
+        assert_eq!(parsed.response_type, response_type);
+        assert_eq!(parsed.response_format, response_format);
+    }
+
+    #[rstest]
+    #[case::misspelled(
+        r#"verson = "preview", url = "/x", response(paginatd, type = T)"#,
+        &[
+            ("Unknown field: `verson`. Did you mean `version`?", r#"verson = "preview""#),
+            ("Unknown field: `paginatd`. Did you mean `paginated`?", "paginatd"),
+            ("Missing field `version`", ""),
+        ]
+    )]
+    #[case::url_without_quotes(
+        r#"version = "preview", url = /x, response(type = T)"#,
+        &[("expected an expression", "/")]
+    )]
+    #[case::url_is_a_number(
+        r#"version = "preview", url = 5, response(type = T)"#,
+        &[("Unexpected type `int`", "5")]
+    )]
+    #[case::gzip_with_other_arguments(
+        r#"version = "preview", url = "/x", response(gzip, paginated, type = T)"#,
+        &[
+            ("a `gzip` response cannot be `paginated`", "paginated"),
+            ("a `gzip` response is always `bytes::Bytes`, remove `type`", "T"),
+        ]
+    )]
+    #[case::response_without_type(
+        r#"version = "preview", url = "/x", response(paginated)"#,
+        &[("Missing field `type`", "response(paginated)")]
+    )]
+    fn rejects_invalid_arguments(#[case] args: &str, #[case] expected: &[(&str, &str)]) {
+        assert_mistakes(&format!("method = GET, {args}"), "struct R {}", expected);
     }
 
     #[test]
     fn only_fields_with_a_header_attribute_are_header_params() {
-        let parsed = parse_item(syn::parse_quote! {
-            #[url("/x")]
-            #[response(T)]
-            struct R {
+        let parsed = parse_str(
+            ARGS,
+            r#"struct R {
                 name: String,
                 /// Docs.
                 #[header(name = "Use-Effective-Fields")]
                 effective: Option<bool>,
-            }
-        });
+            }"#,
+        );
 
         assert_eq!(
             parsed.unwrap().header_params,
             [HeaderParam {
                 header_name: "use-effective-fields".to_string(),
                 field: syn::parse_quote!(effective),
-                attrs: vec![syn::parse_quote!(#[doc = r" Docs."])],
+                attrs: vec![syn::parse_quote!(#[doc = " Docs."])],
             }]
         );
     }
 
-    #[test]
-    fn header_field_that_is_not_an_optional_bool_is_rejected() {
-        let parsed = parse_item(syn::parse_quote! {
-            #[url("/x")]
-            #[response(T)]
-            struct R {
-                #[header(name = "X-Name")]
-                name: String,
-            }
-        });
-
-        assert!(parsed.is_err());
+    #[rstest]
+    #[case::not_an_optional_bool(
+        r#"struct R { #[header(name = "X-Name")] name: String }"#,
+        &[("a #[header] field has to be an `Option<bool>`", "String")]
+    )]
+    #[case::field_without_a_name(
+        r#"struct R(#[header(name = "X")] Option<bool>);"#,
+        &[("a #[header] field needs a name", r#"#[header(name = "X")] Option<bool>"#)]
+    )]
+    #[case::same_header_twice(
+        r#"struct R {
+            #[header(name = "X-Same")] a: Option<bool>,
+            #[header(name = "x-same")] b: Option<bool>,
+        }"#,
+        &[("duplicate header name", "b")]
+    )]
+    #[case::no_arguments(
+        "struct R { #[header] a: Option<bool> }",
+        &[("Missing field `name`", "#[header] a: Option<bool>")]
+    )]
+    #[case::misspelled(
+        r#"struct R { #[header(nam = "X")] a: Option<bool> }"#,
+        &[
+            ("Unknown field: `nam`. Did you mean `name`?", r#"nam = "X""#),
+            ("Missing field `name`", r#"#[header(nam = "X")] a: Option<bool>"#),
+        ]
+    )]
+    fn rejects_invalid_header_fields(#[case] item: &str, #[case] expected: &[(&str, &str)]) {
+        assert_mistakes(ARGS, item, expected);
     }
 
-    #[test]
-    fn header_field_without_a_name_is_rejected() {
-        let parsed = parse_item(syn::parse_quote! {
-            #[url("/x")]
-            #[response(T)]
-            struct R(#[header(name = "X-Name")] Option<bool>);
-        });
-
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn header_name_used_twice_is_rejected() {
-        let parsed = parse_item(syn::parse_quote! {
-            #[url("/x")]
-            #[response(T)]
-            struct R {
-                #[header(name = "X-Same")]
-                a: Option<bool>,
-                #[header(name = "x-same")]
-                b: Option<bool>,
-            }
-        });
-
-        assert!(parsed.is_err());
-    }
-
-    #[test]
-    fn header_attribute_without_a_header_name_is_rejected() {
-        let attrs: [Attribute; 4] = [
-            syn::parse_quote!(#[header]),
-            syn::parse_quote!(#[header()]),
-            syn::parse_quote!(#[header("X-Name")]),
-            syn::parse_quote!(#[header(nam = "X-Name")]),
-        ];
-        for attr in attrs {
-            assert!(parse_header_name(&attr).is_err(), "attr = {attr:?}");
-        }
+    #[rstest]
+    fn rejects_a_field_that_a_request_without_a_body_never_sends(
+        #[values("GET", "DELETE")] method: &str,
+    ) {
+        let message = format!(
+            "a {method} request has no body, so this field is never sent: \
+             add `#[header(name = \"...\")]` or remove it"
+        );
+        assert_mistakes(
+            &ARGS.replace("POST", method),
+            r#"struct R { a: String, #[header(name = "X")] b: Option<bool> }"#,
+            &[(&message, "a: String")],
+        );
     }
 }
