@@ -1,7 +1,7 @@
 use std::fmt;
 
 use bytes::Bytes;
-use http::Method;
+use http::{HeaderMap, Method};
 
 #[cfg(feature = "derive")]
 pub use mongodb_atlas_cli_macros::operation;
@@ -41,6 +41,15 @@ pub trait Operation {
     }
     fn request_body(&self) -> Bytes {
         Bytes::new()
+    }
+    /// Extra headers to send with the request.
+    ///
+    /// The client sets `Accept`, `User-Agent` and `Authorization`, and
+    /// `Content-Type` when there is a body. Its values replace the ones
+    /// returned here. Don't return `Host` or `Content-Length`: they belong to
+    /// the transport.
+    fn headers(&self) -> HeaderMap {
+        HeaderMap::new()
     }
     /// Convert raw response bytes into `Self::Response`.
     ///

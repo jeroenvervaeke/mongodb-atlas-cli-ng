@@ -106,7 +106,7 @@ jobs:
       run: cargo clippy --all-targets --features derive -- -D warnings
 
     - name: Run tests
-      run: cargo test --verbose --lib
+      run: cargo test --verbose --workspace --features derive --lib --test operation_headers --test operation_macro
 
   wasi:
     runs-on: ubuntu-latest

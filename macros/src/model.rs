@@ -1,7 +1,7 @@
-//! Transforms parsed IR into a `GeneratedCode` model (plain structs, no proc-macro deps).
+//! Transforms parsed IR into a `GeneratedCode` model.
 //! This layer is fully unit-testable.
 
-use crate::parse::ParsedInput;
+use crate::parse::{HeaderParam, ParsedInput};
 
 #[cfg(test)]
 use crate::parse::extract_url_param_names;
@@ -38,6 +38,13 @@ pub struct GeneratedField {
     pub builder_default: bool,
 }
 
+/// The generated struct with the header parameters of an operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedHeaderParams {
+    pub name: String,
+    pub params: Vec<HeaderParam>,
+}
+
 /// The impl block for Operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedOperationImpl {
@@ -57,6 +64,7 @@ pub struct GeneratedCode {
     pub original_struct_name: String,
     pub has_body: bool,
     pub url_params_struct: Option<GeneratedStruct>,
+    pub header_params_struct: Option<GeneratedHeaderParams>,
     pub operation_struct: GeneratedStruct,
     pub operation_impl: GeneratedOperationImpl,
 }
@@ -136,6 +144,12 @@ impl GeneratedCode {
             })
         };
 
+        let header_params_name = format!("{}OperationHeaderParams", base);
+        let header_params_struct = (!ir.header_params.is_empty()).then(|| GeneratedHeaderParams {
+            name: header_params_name.clone(),
+            params: ir.header_params,
+        });
+
         let mut operation_fields = Vec::new();
         if url_params_struct.is_some() {
             operation_fields.push(GeneratedField {
@@ -143,6 +157,14 @@ impl GeneratedCode {
                 ty: url_params_name,
                 is_public: true,
                 builder_default: false,
+            });
+        }
+        if header_params_struct.is_some() {
+            operation_fields.push(GeneratedField {
+                name: "header_parameters".to_string(),
+                ty: header_params_name,
+                is_public: true,
+                builder_default: true,
             });
         }
         if ir.is_paginated {
@@ -175,6 +197,7 @@ impl GeneratedCode {
             original_struct_name: ir.struct_name.clone(),
             has_body,
             url_params_struct,
+            header_params_struct,
             operation_struct: GeneratedStruct {
                 name: operation_name.clone(),
                 fields: operation_fields,
@@ -214,6 +237,7 @@ mod tests {
             is_paginated,
             response_type: response_type.to_string(),
             response_format: "json".to_string(),
+            header_params: Vec::new(),
         }
     }
 

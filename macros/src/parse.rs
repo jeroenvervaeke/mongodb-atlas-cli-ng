@@ -1,7 +1,11 @@
-//! Parses `#[operation]`, `#[url]`, and `#[response]` attributes from a struct into an IR.
+//! Parses `#[operation]`, `#[url]`, `#[response]`, and `#[header]` attributes from a struct into an IR.
+
+use std::collections::HashSet;
 
 use quote::ToTokens;
-use syn::{parse::Parse, parse2, Attribute, Ident, ItemStruct, Lit, Meta, Path, Token};
+use syn::{
+    parse::Parse, parse2, Attribute, Field, Ident, ItemStruct, Lit, LitStr, Meta, Path, Token, Type,
+};
 
 /// Intermediate representation after parsing the struct and its attributes.
 #[derive(Debug, Clone)]
@@ -15,6 +19,17 @@ pub struct ParsedInput {
     pub response_type: String,
     /// "json" (default) or "gzip"
     pub response_format: String,
+    pub header_params: Vec<HeaderParam>,
+}
+
+/// An optional boolean header parameter of an operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderParam {
+    /// Lowercase, as `HeaderName::from_static` requires.
+    pub header_name: String,
+    pub field: Ident,
+    /// The other attributes of the field, like its docs.
+    pub attrs: Vec<Attribute>,
 }
 
 /// Extract URL parameter names from a template string, e.g. "/groups/{group_id}/x" -> ["group_id"].
@@ -94,6 +109,48 @@ fn parse_response_attr(attr: &Attribute) -> Option<(bool, String, String)> {
     Some((is_paginated, response_type, response_format))
 }
 
+/// The `#[header(name = "Name")]` attribute of a field, if it is a header parameter.
+pub fn header_attr(field: &Field) -> Option<&Attribute> {
+    field.attrs.iter().find(|a| a.path().is_ident("header"))
+}
+
+fn parse_header_param(field: &Field, header_attr: &Attribute) -> syn::Result<HeaderParam> {
+    let header_name = parse_header_name(header_attr)?;
+    let ident = field
+        .ident
+        .clone()
+        .ok_or_else(|| syn::Error::new_spanned(field, "a #[header] field needs a name"))?;
+    let optional_bool: Type = syn::parse_quote!(Option<bool>);
+    if field.ty != optional_bool {
+        return Err(syn::Error::new_spanned(
+            &field.ty,
+            "a #[header] field has to be an `Option<bool>`",
+        ));
+    }
+    Ok(HeaderParam {
+        header_name: header_name.to_ascii_lowercase(),
+        field: ident,
+        attrs: field
+            .attrs
+            .iter()
+            .filter(|a| *a != header_attr)
+            .cloned()
+            .collect(),
+    })
+}
+
+fn parse_header_name(header_attr: &Attribute) -> syn::Result<String> {
+    let mut name = None;
+    header_attr.parse_nested_meta(|meta| {
+        if !meta.path.is_ident("name") {
+            return Err(meta.error("unknown header attribute"));
+        }
+        name = Some(meta.value()?.parse::<LitStr>()?.value());
+        Ok(())
+    })?;
+    name.ok_or_else(|| syn::Error::new_spanned(header_attr, "missing name = \"...\" in #[header]"))
+}
+
 struct OperationAttrArgs {
     args: Vec<OperationAttrArg>,
 }
@@ -165,6 +222,20 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
     let response_format = response_format.unwrap_or_else(|| "json".to_string());
 
     let url_param_names = extract_url_param_names(&url_template);
+    let header_params: Vec<HeaderParam> = item
+        .fields
+        .iter()
+        .filter_map(|field| Some(parse_header_param(field, header_attr(field)?)))
+        .collect::<syn::Result<_>>()?;
+    let mut header_names = HashSet::new();
+    for param in &header_params {
+        if !header_names.insert(&param.header_name) {
+            return Err(syn::Error::new_spanned(
+                &param.field,
+                "duplicate header name",
+            ));
+        }
+    }
 
     Ok(ParsedInput {
         struct_name,
@@ -175,6 +246,7 @@ pub fn parse(attr: proc_macro2::TokenStream, item: ItemStruct) -> syn::Result<Pa
         is_paginated,
         response_type,
         response_format,
+        header_params,
     })
 }
 
@@ -220,5 +292,86 @@ mod tests {
             extract_url_param_names("/groups/{group_id}/clusters/{cluster_id}"),
             vec!["group_id", "cluster_id"]
         );
+    }
+
+    fn parse_item(item: ItemStruct) -> syn::Result<ParsedInput> {
+        parse(quote::quote! { method = GET, version = "2024-08-05" }, item)
+    }
+
+    #[test]
+    fn only_fields_with_a_header_attribute_are_header_params() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                name: String,
+                /// Docs.
+                #[header(name = "Use-Effective-Fields")]
+                effective: Option<bool>,
+            }
+        });
+
+        assert_eq!(
+            parsed.unwrap().header_params,
+            [HeaderParam {
+                header_name: "use-effective-fields".to_string(),
+                field: syn::parse_quote!(effective),
+                attrs: vec![syn::parse_quote!(#[doc = r" Docs."])],
+            }]
+        );
+    }
+
+    #[test]
+    fn header_field_that_is_not_an_optional_bool_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                #[header(name = "X-Name")]
+                name: String,
+            }
+        });
+
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_field_without_a_name_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R(#[header(name = "X-Name")] Option<bool>);
+        });
+
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_name_used_twice_is_rejected() {
+        let parsed = parse_item(syn::parse_quote! {
+            #[url("/x")]
+            #[response(T)]
+            struct R {
+                #[header(name = "X-Same")]
+                a: Option<bool>,
+                #[header(name = "x-same")]
+                b: Option<bool>,
+            }
+        });
+
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn header_attribute_without_a_header_name_is_rejected() {
+        let attrs: [Attribute; 4] = [
+            syn::parse_quote!(#[header]),
+            syn::parse_quote!(#[header()]),
+            syn::parse_quote!(#[header("X-Name")]),
+            syn::parse_quote!(#[header(nam = "X-Name")]),
+        ];
+        for attr in attrs {
+            assert!(parse_header_name(&attr).is_err(), "attr = {attr:?}");
+        }
     }
 }

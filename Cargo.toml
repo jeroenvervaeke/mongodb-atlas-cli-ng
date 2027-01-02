@@ -85,6 +85,7 @@ pretty_assertions = "1.4.1"
 anyhow = "1.0.102"
 clap = { version = "4.6.1", features = ["derive"] }
 rstest = "0.29.1"
+httparse = "1.10.1"
 
 # Neither builds for WASI as it is used here. tempfile takes getrandom 0.3 or
 # 0.4, and Cargo picks the 0.3 that other dependencies already use. Only
@@ -95,5 +96,4 @@ tempfile = "3.27.0"
 tokio = { version = "1", features = ["full"] }
 
 [target.'cfg(target_os = "wasi")'.dev-dependencies]
-httparse = "1.10.1"
 tokio = { version = "1", features = ["macros", "rt"] }

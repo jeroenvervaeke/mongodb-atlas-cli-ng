@@ -90,7 +90,8 @@ impl<S: Clone> Layer<S> for OperationLayer {
 ///
 /// For each incoming operation it:
 /// 1. Joins the config's `base_url` with the operation's path
-/// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body
+/// 2. Builds an HTTP request with the correct method, `Accept` and `Content-Type` headers, and body,
+///    plus the operation's own headers
 /// 3. Forwards the request to the inner service
 /// 4. Converts the response body into `Operation::Response` via `Operation::parse_response`
 #[derive(Clone)]
@@ -125,23 +126,7 @@ where
         let ready = std::mem::replace(&mut self.inner, clone);
 
         Box::pin(async move {
-            let version = op.version();
-            let accept = format!("{}+{}", version, op.response_type());
-            let content_type = format!("{}+json", version);
-            let body = op.request_body();
-
-            let mut builder = Request::builder()
-                .method(op.method())
-                .uri(uri)
-                .header(http::header::ACCEPT, &accept);
-
-            if !body.is_empty() {
-                builder = builder.header(http::header::CONTENT_TYPE, &content_type);
-            }
-
-            let request = builder
-                .body(Full::new(body))
-                .map_err(OperationError::BuildRequest)?;
+            let request = build_request(&op, uri).map_err(OperationError::BuildRequest)?;
 
             let mut inner = ready;
             let response = inner
@@ -169,5 +154,129 @@ where
 
             O::parse_response(body)
         })
+    }
+}
+
+/// The request for `op`. Headers set here win over the ones of the operation.
+fn build_request(op: &impl Operation, uri: String) -> Result<Request<Full<Bytes>>, http::Error> {
+    let version = op.version();
+    let accept = format!("{}+{}", version, op.response_type());
+    let content_type = format!("{}+json", version);
+    let body = op.request_body();
+
+    let mut builder = Request::builder()
+        .method(op.method())
+        .uri(uri)
+        .header(http::header::ACCEPT, &accept);
+
+    if !body.is_empty() {
+        builder = builder.header(http::header::CONTENT_TYPE, &content_type);
+    }
+
+    let mut request = builder.body(Full::new(body))?;
+
+    // `extend` replaces values of the same name.
+    let mut headers = op.headers();
+    headers.extend(std::mem::take(request.headers_mut()));
+    *request.headers_mut() = headers;
+
+    Ok(request)
+}
+
+#[cfg(test)]
+mod tests {
+    use http::header::{ACCEPT, CONTENT_TYPE};
+    use http::{HeaderMap, HeaderName, HeaderValue, Method};
+
+    use super::*;
+    use crate::atlas::Version;
+
+    const EFFECTIVE_FIELDS: HeaderName = HeaderName::from_static("use-effective-instance-fields");
+    const MEDIA_TYPE: &str = "application/vnd.atlas.2024-08-05+json";
+
+    /// Does not override `headers`.
+    struct WithoutHeaders;
+
+    impl Operation for WithoutHeaders {
+        type Response = ();
+
+        fn method(&self) -> Method {
+            Method::POST
+        }
+        fn url(&self) -> String {
+            "/clusters".to_string()
+        }
+        fn version(&self) -> Version {
+            Version::date(2024, 8, 5)
+        }
+        fn request_body(&self) -> Bytes {
+            Bytes::from_static(b"{}")
+        }
+        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+
+    struct WithHeaders(HeaderMap);
+
+    impl Operation for WithHeaders {
+        type Response = ();
+
+        fn method(&self) -> Method {
+            WithoutHeaders.method()
+        }
+        fn url(&self) -> String {
+            WithoutHeaders.url()
+        }
+        fn version(&self) -> Version {
+            WithoutHeaders.version()
+        }
+        fn request_body(&self) -> Bytes {
+            WithoutHeaders.request_body()
+        }
+        fn headers(&self) -> HeaderMap {
+            self.0.clone()
+        }
+        fn parse_response(_: Bytes) -> Result<(), OperationError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn operation_without_headers_sends_only_the_client_headers() {
+        assert_eq!(sent_headers(WithoutHeaders), client_headers());
+    }
+
+    #[test]
+    fn operation_headers_are_added_to_the_client_headers() {
+        let extra = (EFFECTIVE_FIELDS, HeaderValue::from_static("true"));
+        let mut expected = client_headers();
+        expected.extend([extra.clone()]);
+
+        let sent = sent_headers(WithHeaders(HeaderMap::from_iter([extra])));
+
+        assert_eq!(sent, expected);
+    }
+
+    #[test]
+    fn client_headers_win_over_operation_headers() {
+        let mut headers = HeaderMap::new();
+        headers.append(ACCEPT, HeaderValue::from_static("text/plain"));
+        headers.append(ACCEPT, HeaderValue::from_static("text/html"));
+        headers.append(CONTENT_TYPE, HeaderValue::from_static("text/plain"));
+
+        assert_eq!(sent_headers(WithHeaders(headers)), client_headers());
+    }
+
+    fn client_headers() -> HeaderMap {
+        HeaderMap::from_iter([
+            (ACCEPT, HeaderValue::from_static(MEDIA_TYPE)),
+            (CONTENT_TYPE, HeaderValue::from_static(MEDIA_TYPE)),
+        ])
+    }
+
+    fn sent_headers(op: impl Operation) -> HeaderMap {
+        let request = build_request(&op, op.url()).unwrap();
+        request.headers().clone()
     }
 }
