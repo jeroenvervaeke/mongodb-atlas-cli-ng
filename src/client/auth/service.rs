@@ -256,7 +256,7 @@ where
     let Some(auth_header) = digest::authorization_header(
         &probe_response,
         &keys.public_api_key,
-        &keys.private_api_key,
+        keys.private_api_key.expose_secret(),
         retry_req.method().as_str(),
         uri_path,
     )?

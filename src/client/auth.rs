@@ -110,11 +110,8 @@ impl AuthenticationLayer {
         profile_name: ProfileName,
     ) -> Self {
         Self::bearer(TokenSource::UserAccount {
-            cached_token: Some(CachedToken::new(
-                account.access_token.into(),
-                session.token_expiry,
-            )),
-            refresh_token: account.refresh_token.into(),
+            cached_token: Some(CachedToken::new(account.access_token, session.token_expiry)),
+            refresh_token: account.refresh_token,
             issuer,
             metadata: session.auth_server_metadata.map(Box::new),
             client_id,
@@ -203,7 +200,7 @@ impl AuthenticationLayer {
     ///
     /// Uses the HTTP Digest challenge-response protocol. No OAuth tokens
     /// are involved — each request may trigger a 401 → digest → retry cycle.
-    pub fn api_keys(public_key: String, private_key: String) -> Self {
+    pub fn api_keys(public_key: String, private_key: SecretString) -> Self {
         AuthenticationLayer {
             method: AuthMethod::Digest(Arc::new(ApiKeys::new(public_key, private_key))),
         }
@@ -320,8 +317,8 @@ impl AuthenticationLayer {
                     "loaded UserAccountLegacy credentials from secret store"
                 );
                 Ok(Self::user_account_legacy(
-                    Some(ua.access_token.into()),
-                    ua.refresh_token.into(),
+                    Some(ua.access_token),
+                    ua.refresh_token,
                     user_account_token_endpoint,
                     client_id.to_string(),
                     secret_store,
@@ -329,10 +326,10 @@ impl AuthenticationLayer {
                 ))
             }
             (AuthType::ServiceAccount, Secret::ServiceAccount(sa)) => Ok(Self::service_account(
-                sa.access_token.map(Into::into),
+                sa.access_token,
                 sa.token_expires_at,
                 sa.client_id,
-                sa.client_secret.into(),
+                sa.client_secret,
                 service_account_token_endpoint,
                 Some((secret_store, profile_name)),
             )),
@@ -365,6 +362,7 @@ mod tests {
     use http::{HeaderValue, Request, Response};
     use http_body_util::Full;
     use rstest::rstest;
+    use secrecy::ExposeSecret;
     use std::collections::VecDeque;
     use std::convert::Infallible;
     use std::future::Future;
@@ -553,8 +551,8 @@ mod tests {
                 profile == "default"
                     && match secret {
                         Secret::UserAccount(ua) => {
-                            ua.access_token == "new-access-token"
-                                && ua.refresh_token == "new-refresh-token"
+                            ua.access_token.expose_secret() == "new-access-token"
+                                && ua.refresh_token.expose_secret() == "new-refresh-token"
                         }
                         _ => false,
                     }
@@ -882,7 +880,8 @@ mod tests {
             .withf(move |profile, secret| {
                 profile == "default"
                     && matches!(secret, Secret::ServiceAccount(account)
-                        if account.access_token.as_deref() == Some("service-token")
+                        if account.access_token.as_ref().map(ExposeSecret::expose_secret)
+                            == Some("service-token")
                             && account
                                 .token_expires_at
                                 .is_some_and(|expiry| expiry >= before + Duration::from_secs(3600)))

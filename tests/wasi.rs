@@ -19,6 +19,7 @@ use mongodb_atlas_cli::atlas::{OperationError, client::AtlasClient, operation};
 use mongodb_atlas_cli::config::{AuthType, get_session_store, load_config};
 use mongodb_atlas_cli::path;
 use mongodb_atlas_cli::secrets::{ProfileName, Secret, get_secret_store};
+use secrecy::ExposeSecret;
 use serde::Deserialize;
 use wasip3::sockets::types::{IpAddressFamily, IpSocketAddress, Ipv4SocketAddress, TcpSocket};
 use wasip3::wit_bindgen::{StreamReader, StreamResult, block_on, spawn_local};
@@ -197,7 +198,13 @@ fn service_account_without_a_token_acquires_one_and_stores_it_in_the_config_file
             .unwrap();
         match stored {
             Some(Secret::ServiceAccount(account)) => {
-                assert_eq!(account.access_token.as_deref(), Some("new-token"));
+                assert_eq!(
+                    account
+                        .access_token
+                        .as_ref()
+                        .map(ExposeSecret::expose_secret),
+                    Some("new-token")
+                );
             }
             other => panic!("expected a service account, got {other:?}"),
         }

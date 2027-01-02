@@ -301,8 +301,8 @@ impl TokenSource {
                         profile_name,
                         Secret::ServiceAccount(crate::secrets::ServiceAccount {
                             client_id: client_id.clone(),
-                            client_secret: client_secret.expose_secret().to_owned(),
-                            access_token: Some(response.access_token.expose_secret().to_owned()),
+                            client_secret: client_secret.clone(),
+                            access_token: Some(response.access_token.clone()),
                             token_expires_at,
                         }),
                     )?;
@@ -335,8 +335,8 @@ fn store_user_account_tokens(
     secret_store.set(
         profile_name,
         Secret::UserAccount(UserAccount::new(
-            response.access_token.expose_secret().to_owned(),
-            refresh_token.expose_secret().to_owned(),
+            response.access_token.clone(),
+            refresh_token.clone(),
         )),
     )
 }

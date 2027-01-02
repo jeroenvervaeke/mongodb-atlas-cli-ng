@@ -1,6 +1,7 @@
 use std::{fmt, str::FromStr};
 
 use jiff::Timestamp;
+use secrecy::{ExposeSecret, SecretString};
 use toml::{Table, Value};
 
 use crate::{
@@ -169,10 +170,6 @@ impl SecretKey {
     }
 }
 
-/// Placeholder for secret fields in `Debug` output so a stray `{:?}` never
-/// leaks credentials into logs.
-const REDACTED: &str = "[redacted]";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Secret {
     ApiKeys(ApiKeys),
@@ -196,18 +193,30 @@ impl Secret {
         match self {
             Secret::ApiKeys(api_keys) => vec![
                 (SecretKey::PublicApiKey, Some(api_keys.public_api_key)),
-                (SecretKey::PrivateApiKey, Some(api_keys.private_api_key)),
+                (
+                    SecretKey::PrivateApiKey,
+                    Some(exposed(&api_keys.private_api_key)),
+                ),
             ],
             Secret::UserAccount(user_account) => vec![
-                (SecretKey::AccessToken, Some(user_account.access_token)),
-                (SecretKey::RefreshToken, Some(user_account.refresh_token)),
+                (
+                    SecretKey::AccessToken,
+                    Some(exposed(&user_account.access_token)),
+                ),
+                (
+                    SecretKey::RefreshToken,
+                    Some(exposed(&user_account.refresh_token)),
+                ),
             ],
             Secret::ServiceAccount(service_account) => vec![
                 (SecretKey::ClientId, Some(service_account.client_id)),
-                (SecretKey::ClientSecret, Some(service_account.client_secret)),
+                (
+                    SecretKey::ClientSecret,
+                    Some(exposed(&service_account.client_secret)),
+                ),
                 (
                     SecretKey::ServiceAccountAccessToken,
-                    service_account.access_token,
+                    service_account.access_token.as_ref().map(exposed),
                 ),
                 // Stored as seconds since the Unix epoch.
                 (
@@ -235,12 +244,14 @@ impl Secret {
         };
 
         Ok(Some(match kind {
-            SecretKind::ApiKeys => Secret::ApiKeys(ApiKeys::new(first, second)),
-            SecretKind::UserAccount => Secret::UserAccount(UserAccount::new(first, second)),
+            SecretKind::ApiKeys => Secret::ApiKeys(ApiKeys::new(first, second.into())),
+            SecretKind::UserAccount => {
+                Secret::UserAccount(UserAccount::new(first.into(), second.into()))
+            }
             SecretKind::ServiceAccount => Secret::ServiceAccount(ServiceAccount {
                 client_id: first,
-                client_secret: second,
-                access_token: get(SecretKey::ServiceAccountAccessToken)?,
+                client_secret: second.into(),
+                access_token: get(SecretKey::ServiceAccountAccessToken)?.map(Into::into),
                 // A token with an unreadable expiry is used until the server rejects it.
                 token_expires_at: get(SecretKey::ServiceAccountTokenExpiresAt)?
                     .and_then(|seconds| seconds.parse().ok())
@@ -248,6 +259,15 @@ impl Secret {
             }),
         }))
     }
+}
+
+/// The value of a secret, to hand it to a store.
+fn exposed(secret: &SecretString) -> String {
+    secret.expose_secret().to_owned()
+}
+
+fn same(secret: &SecretString, other: &SecretString) -> bool {
+    secret.expose_secret() == other.expose_secret()
 }
 
 /// Which [`Secret`] a profile authenticates with.
@@ -270,14 +290,14 @@ impl SecretKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ApiKeys {
     pub public_api_key: String,
-    pub private_api_key: String,
+    pub private_api_key: SecretString,
 }
 
 impl ApiKeys {
-    pub fn new(public_api_key: String, private_api_key: String) -> Self {
+    pub fn new(public_api_key: String, private_api_key: SecretString) -> Self {
         Self {
             public_api_key,
             private_api_key,
@@ -285,14 +305,15 @@ impl ApiKeys {
     }
 }
 
-impl fmt::Debug for ApiKeys {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ApiKeys")
-            .field("public_api_key", &self.public_api_key)
-            .field("private_api_key", &REDACTED)
-            .finish()
+/// Not in constant time.
+impl PartialEq for ApiKeys {
+    fn eq(&self, other: &Self) -> bool {
+        self.public_api_key == other.public_api_key
+            && same(&self.private_api_key, &other.private_api_key)
     }
 }
+
+impl Eq for ApiKeys {}
 
 impl From<ApiKeys> for Secret {
     fn from(api_keys: ApiKeys) -> Self {
@@ -300,19 +321,19 @@ impl From<ApiKeys> for Secret {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ServiceAccount {
     pub client_id: String,
-    pub client_secret: String,
+    pub client_secret: SecretString,
     /// Cached access token. When present, the auth middleware uses it directly
     /// instead of making a token endpoint request on the first call.
-    pub access_token: Option<String>,
+    pub access_token: Option<SecretString>,
     /// When the cached access token expires. `None` if no expiry is known.
     pub token_expires_at: Option<Timestamp>,
 }
 
 impl ServiceAccount {
-    pub fn new(client_id: String, client_secret: String) -> Self {
+    pub fn new(client_id: String, client_secret: SecretString) -> Self {
         Self {
             client_id,
             client_secret,
@@ -322,19 +343,18 @@ impl ServiceAccount {
     }
 }
 
-impl fmt::Debug for ServiceAccount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ServiceAccount")
-            .field("client_id", &self.client_id)
-            .field("client_secret", &REDACTED)
-            .field(
-                "access_token",
-                &self.access_token.as_ref().map(|_| REDACTED),
-            )
-            .field("token_expires_at", &self.token_expires_at)
-            .finish()
+/// Not in constant time.
+impl PartialEq for ServiceAccount {
+    fn eq(&self, other: &Self) -> bool {
+        self.client_id == other.client_id
+            && same(&self.client_secret, &other.client_secret)
+            && self.access_token.as_ref().map(ExposeSecret::expose_secret)
+                == other.access_token.as_ref().map(ExposeSecret::expose_secret)
+            && self.token_expires_at == other.token_expires_at
     }
 }
+
+impl Eq for ServiceAccount {}
 
 impl From<ServiceAccount> for Secret {
     fn from(service_account: ServiceAccount) -> Self {
@@ -344,14 +364,14 @@ impl From<ServiceAccount> for Secret {
 
 /// The tokens of a `user_account` or `user_account_legacy` login. Both auth
 /// types store them under the same keys.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct UserAccount {
-    pub access_token: String,
-    pub refresh_token: String,
+    pub access_token: SecretString,
+    pub refresh_token: SecretString,
 }
 
 impl UserAccount {
-    pub fn new(access_token: String, refresh_token: String) -> Self {
+    pub fn new(access_token: SecretString, refresh_token: SecretString) -> Self {
         Self {
             access_token,
             refresh_token,
@@ -359,14 +379,15 @@ impl UserAccount {
     }
 }
 
-impl fmt::Debug for UserAccount {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UserAccount")
-            .field("access_token", &REDACTED)
-            .field("refresh_token", &REDACTED)
-            .finish()
+/// Not in constant time.
+impl PartialEq for UserAccount {
+    fn eq(&self, other: &Self) -> bool {
+        same(&self.access_token, &other.access_token)
+            && same(&self.refresh_token, &other.refresh_token)
     }
 }
+
+impl Eq for UserAccount {}
 
 impl From<UserAccount> for Secret {
     fn from(user_account: UserAccount) -> Self {
