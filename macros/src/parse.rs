@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use darling::{ast::NestedMeta, util::Flag, Error, FromField, FromMeta, Result};
+use jiff::civil::Date;
 use proc_macro2::TokenStream;
 use quote::ToTokens;
 use syn::{Attribute, Field, Fields, Ident, ItemStruct, Type};
@@ -12,7 +13,7 @@ use syn::{Attribute, Field, Fields, Ident, ItemStruct, Type};
 pub struct ParsedInput {
     pub struct_name: String,
     pub method: String,
-    pub version_str: String,
+    pub version: Version,
     pub url_template: String,
     pub url_param_names: Vec<String>,
     pub is_paginated: bool,
@@ -20,6 +21,14 @@ pub struct ParsedInput {
     /// "json" (default) or "gzip"
     pub response_format: String,
     pub header_params: Vec<HeaderParam>,
+}
+
+/// The version of the Atlas Admin API that an operation is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    Date(Date),
+    Preview,
+    Upcoming(Date),
 }
 
 /// An optional boolean header parameter of an operation.
@@ -52,7 +61,7 @@ pub fn parse(args: TokenStream, item: &ItemStruct) -> Result<ParsedInput> {
     Ok(ParsedInput {
         struct_name: item.ident.to_string(),
         method,
-        version_str: args.version,
+        version: args.version,
         url_param_names: extract_url_param_names(&args.url),
         url_template: args.url,
         is_paginated,
@@ -89,10 +98,34 @@ pub fn extract_url_param_names(template: &str) -> Vec<String> {
 #[derive(FromMeta)]
 struct OperationArgs {
     method: Ident,
-    version: String,
+    version: Version,
     url: String,
     #[darling(and_then = ResponseArgs::into_response)]
     response: Response,
+}
+
+impl FromMeta for Version {
+    fn from_string(version: &str) -> Result<Self> {
+        if version == "preview" {
+            return Ok(Self::Preview);
+        }
+        match version.strip_suffix(".upcoming") {
+            Some(date) => parse_date(date).map(Self::Upcoming),
+            None => parse_date(version).map(Self::Date),
+        }
+        .ok_or_else(|| {
+            Error::custom(format!(
+                "invalid version `{version}`: expected `YYYY-MM-DD`, `YYYY-MM-DD.upcoming` or `preview`"
+            ))
+        })
+    }
+}
+
+/// A calendar date, written as `YYYY-MM-DD`.
+fn parse_date(date: &str) -> Option<Date> {
+    let parsed: Date = date.parse().ok()?;
+    // jiff also reads other ISO 8601 spellings, like `20240805`.
+    (parsed.to_string() == date).then_some(parsed)
 }
 
 /// The arguments of `response(...)`, in any combination.
@@ -271,6 +304,47 @@ mod tests {
         assert_eq!(parsed.is_paginated, is_paginated);
         assert_eq!(parsed.response_type, response_type);
         assert_eq!(parsed.response_format, response_format);
+    }
+
+    #[rstest]
+    #[case::date("2024-08-05", Version::Date(jiff::civil::date(2024, 8, 5)))]
+    #[case::upcoming(
+        "2024-08-05.upcoming",
+        Version::Upcoming(jiff::civil::date(2024, 8, 5))
+    )]
+    #[case::preview("preview", Version::Preview)]
+    fn version_arguments(#[case] version: &str, #[case] expected: Version) {
+        let args =
+            format!(r#"method = GET, version = "{version}", url = "/x", response(type = T)"#);
+
+        assert_eq!(parse_str(&args, "struct R {}").unwrap().version, expected);
+    }
+
+    #[rstest]
+    fn rejects_an_invalid_version(
+        #[values(
+            "",
+            "previw",
+            "Preview",
+            "2024-08",
+            "2024-13-01",
+            "2024-02-30",
+            "2024-8-5",
+            "20240805",
+            "2024-08-05T10:00:00",
+            "2024-08-05.Upcoming",
+            "2024-08-05.upcoming.extra"
+        )]
+        version: &str,
+    ) {
+        let message = format!(
+            "invalid version `{version}`: expected `YYYY-MM-DD`, `YYYY-MM-DD.upcoming` or `preview`"
+        );
+        assert_mistakes(
+            &format!(r#"method = GET, version = "{version}", url = "/x", response(type = T)"#),
+            "struct R {}",
+            &[(&message, &format!(r#""{version}""#))],
+        );
     }
 
     #[rstest]

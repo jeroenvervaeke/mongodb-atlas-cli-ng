@@ -1,6 +1,5 @@
 ---
 source: macros/src/render.rs
-assertion_line: 383
 expression: formatted
 ---
 mod __generated {
@@ -31,7 +30,7 @@ mod __generated {
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2024u16, 10u8, 23u8)
+            ::mongodb_atlas_cli::atlas::Version::date(2024, 10, 23)
         }
         fn parse_response(
             bytes: ::bytes::Bytes,

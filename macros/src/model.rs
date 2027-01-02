@@ -1,18 +1,10 @@
 //! Transforms parsed IR into a `GeneratedCode` model.
 //! This layer is fully unit-testable.
 
-use crate::parse::{has_body, HeaderParam, ParsedInput};
+use crate::parse::{has_body, HeaderParam, ParsedInput, Version};
 
 #[cfg(test)]
 use crate::parse::extract_url_param_names;
-
-/// Version variant for the Accept header.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum VersionKind {
-    Date { year: u16, month: u8, day: u8 },
-    Preview,
-    Upcoming { year: u16, month: u8, day: u8 },
-}
 
 /// Response encoding format: drives the `Accept` header suffix and `response_type()` impl.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -54,7 +46,7 @@ pub struct GeneratedOperationImpl {
     pub is_paginated: bool,
     pub response_type: String,
     pub response_format: ResponseFormat,
-    pub version: VersionKind,
+    pub version: Version,
 }
 
 /// Full generated output model.
@@ -81,36 +73,6 @@ fn url_template_to_format_string(template: &str) -> String {
         }
     }
     result
-}
-
-fn parse_version(s: &str) -> Option<VersionKind> {
-    let s = s.trim();
-    if s.eq_ignore_ascii_case("preview") {
-        return Some(VersionKind::Preview);
-    }
-    if let Some(date_part) = s.strip_suffix(".upcoming") {
-        return parse_date(date_part).map(|(y, m, d)| VersionKind::Upcoming {
-            year: y,
-            month: m,
-            day: d,
-        });
-    }
-    parse_date(s).map(|(y, m, d)| VersionKind::Date {
-        year: y,
-        month: m,
-        day: d,
-    })
-}
-
-fn parse_date(s: &str) -> Option<(u16, u8, u8)> {
-    let parts: Vec<&str> = s.splitn(3, '-').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let year: u16 = parts[0].parse().ok()?;
-    let month: u8 = parts[1].parse().ok()?;
-    let day: u8 = parts[2].parse().ok()?;
-    Some((year, month, day))
 }
 
 /// Base name for generated types: strip "Request" suffix if present.
@@ -179,7 +141,6 @@ impl GeneratedCode {
         }
 
         let url_format_string = url_template_to_format_string(&ir.url_template);
-        let version = parse_version(&ir.version_str).unwrap_or(VersionKind::Preview);
         let response_format = if ir.response_format == "gzip" {
             ResponseFormat::Gzip
         } else {
@@ -202,7 +163,7 @@ impl GeneratedCode {
                 is_paginated: ir.is_paginated,
                 response_type: ir.response_type,
                 response_format,
-                version,
+                version: ir.version,
             },
         }
     }
@@ -210,6 +171,8 @@ impl GeneratedCode {
 
 #[cfg(test)]
 mod tests {
+    use darling::FromMeta;
+
     use super::*;
 
     fn parsed(
@@ -223,7 +186,7 @@ mod tests {
         ParsedInput {
             struct_name: struct_name.to_string(),
             method: method.to_string(),
-            version_str: version.to_string(),
+            version: Version::from_string(version).unwrap(),
             url_template: url_template.to_string(),
             url_param_names: extract_url_param_names(url_template),
             is_paginated,
@@ -359,26 +322,5 @@ mod tests {
             .iter()
             .any(|f| f.name == "pagination");
         assert!(!has_pagination);
-    }
-
-    #[test]
-    fn version_date_parsed() {
-        let ir = parsed("R", "GET", "2024-08-05", "/x", false, "T");
-        let code = GeneratedCode::from_parsed(ir);
-        assert!(matches!(
-            code.operation_impl.version,
-            VersionKind::Date {
-                year: 2024,
-                month: 8,
-                day: 5
-            }
-        ));
-    }
-
-    #[test]
-    fn version_preview_parsed() {
-        let ir = parsed("R", "GET", "preview", "/x", false, "T");
-        let code = GeneratedCode::from_parsed(ir);
-        assert!(matches!(code.operation_impl.version, VersionKind::Preview));
     }
 }

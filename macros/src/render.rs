@@ -1,14 +1,14 @@
 //! Renders `GeneratedCode` and the original struct into a `TokenStream`.
 
-use proc_macro2::TokenStream;
+use jiff::civil::Date;
+use proc_macro2::{Literal, TokenStream};
 use quote::{quote, ToTokens};
 use syn::parse_str;
 
 use crate::model::{
     GeneratedCode, GeneratedHeaderParams, GeneratedOperationImpl, GeneratedStruct, ResponseFormat,
-    VersionKind,
 };
-use crate::parse::is_header_param;
+use crate::parse::{is_header_param, Version};
 
 /// Header parameters move to their own struct, so the request struct loses them.
 fn strip_header_fields(fields: &mut syn::Fields) {
@@ -29,14 +29,23 @@ fn path_from_type_string(s: &str) -> syn::Type {
     }
 }
 
-fn version_to_tokens(v: &VersionKind) -> TokenStream {
-    match v {
-        VersionKind::Date { year, month, day } => {
-            quote! { ::mongodb_atlas_cli::atlas::Version::date(#year, #month, #day) }
+fn version_to_tokens(version: &Version) -> TokenStream {
+    // Without a suffix, so the literals take the types of the constructor.
+    let arguments = |date: &Date| {
+        let year = Literal::i16_unsuffixed(date.year());
+        let month = Literal::i8_unsuffixed(date.month());
+        let day = Literal::i8_unsuffixed(date.day());
+        quote! { #year, #month, #day }
+    };
+    match version {
+        Version::Date(date) => {
+            let date = arguments(date);
+            quote! { ::mongodb_atlas_cli::atlas::Version::date(#date) }
         }
-        VersionKind::Preview => quote! { ::mongodb_atlas_cli::atlas::Version::preview() },
-        VersionKind::Upcoming { year, month, day } => {
-            quote! { ::mongodb_atlas_cli::atlas::Version::upcoming(#year, #month, #day) }
+        Version::Preview => quote! { ::mongodb_atlas_cli::atlas::Version::preview() },
+        Version::Upcoming(date) => {
+            let date = arguments(date);
+            quote! { ::mongodb_atlas_cli::atlas::Version::upcoming(#date) }
         }
     }
 }
@@ -322,6 +331,8 @@ pub fn render(code: &GeneratedCode, original: &syn::ItemStruct) -> TokenStream {
 
 #[cfg(test)]
 mod tests {
+    use darling::FromMeta;
+
     use super::*;
     use crate::model::GeneratedCode;
     use crate::parse::ParsedInput;
@@ -357,7 +368,7 @@ mod tests {
         ParsedInput {
             struct_name: struct_name.to_string(),
             method: method.to_string(),
-            version_str: version.to_string(),
+            version: Version::from_string(version).unwrap(),
             url_template: url_template.to_string(),
             url_param_names: crate::parse::extract_url_param_names(url_template),
             is_paginated,

@@ -1,6 +1,5 @@
 ---
 source: macros/src/render.rs
-assertion_line: 416
 expression: formatted
 ---
 mod __generated {
@@ -31,7 +30,7 @@ mod __generated {
             )
         }
         fn version(&self) -> ::mongodb_atlas_cli::atlas::Version {
-            ::mongodb_atlas_cli::atlas::Version::date(2023u16, 2u8, 1u8)
+            ::mongodb_atlas_cli::atlas::Version::date(2023, 2, 1)
         }
         fn response_type(&self) -> ::mongodb_atlas_cli::atlas::ResponseType {
             ::mongodb_atlas_cli::atlas::ResponseType::Gzip
