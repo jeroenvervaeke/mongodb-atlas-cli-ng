@@ -28,6 +28,7 @@ use http::{Request, Response};
 use http_body::Body;
 use http_body_util::BodyExt;
 use jiff::Timestamp;
+use serde::Deserialize;
 use tower::Service;
 use tracing::{debug, warn};
 
@@ -43,7 +44,7 @@ use crate::secrets::UnixTimestamp;
 ///   "expires_in": 3600
 /// }
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct OAuthTokenResponse {
     /// The access token issued by the authorization server.
     pub access_token: String,
@@ -149,30 +150,14 @@ where
         });
     }
 
-    let token_response = parse_token_response(&bytes)?;
+    let token_response: OAuthTokenResponse =
+        serde_json::from_slice(&bytes).map_err(|e| OAuthError::InvalidResponse(e.to_string()))?;
     debug!(
         has_refresh_token = token_response.refresh_token.is_some(),
         expires_in = ?token_response.expires_in,
         "token acquired successfully"
     );
     Ok(token_response)
-}
-
-/// Parse a JSON token endpoint response into an [`OAuthTokenResponse`].
-fn parse_token_response(body: &[u8]) -> Result<OAuthTokenResponse, OAuthError> {
-    let json: serde_json::Value = serde_json::from_slice(body)
-        .map_err(|e| OAuthError::InvalidResponse(format!("invalid JSON: {e}")))?;
-
-    let access_token = json["access_token"]
-        .as_str()
-        .ok_or_else(|| OAuthError::InvalidResponse("missing access_token field".into()))?
-        .to_string();
-
-    Ok(OAuthTokenResponse {
-        access_token,
-        refresh_token: json["refresh_token"].as_str().map(String::from),
-        expires_in: json["expires_in"].as_u64(),
-    })
 }
 
 /// An in-memory cached OAuth2 access token with optional expiry tracking.
@@ -373,34 +358,31 @@ mod tests {
     }
 
     #[test]
-    fn parse_token_response_extracts_fields() {
-        let json = serde_json::json!({
-            "access_token": "my-token",
-            "refresh_token": "my-refresh",
-            "expires_in": 3600
-        });
-        let bytes = serde_json::to_vec(&json).unwrap();
-        let response = parse_token_response(&bytes).unwrap();
+    fn token_response_reads_the_fields_of_the_token_endpoint() {
+        let response: OAuthTokenResponse = serde_json::from_str(
+            r#"{"access_token": "my-token", "refresh_token": "my-refresh", "expires_in": 3600, "token_type": "Bearer"}"#,
+        )
+        .unwrap();
+
         assert_eq!(response.access_token, "my-token");
         assert_eq!(response.refresh_token.as_deref(), Some("my-refresh"));
         assert_eq!(response.expires_in, Some(3600));
     }
 
     #[test]
-    fn parse_token_response_handles_minimal_response() {
-        let json = serde_json::json!({ "access_token": "minimal" });
-        let bytes = serde_json::to_vec(&json).unwrap();
-        let response = parse_token_response(&bytes).unwrap();
+    fn token_response_needs_only_an_access_token() {
+        let response: OAuthTokenResponse =
+            serde_json::from_str(r#"{"access_token": "minimal"}"#).unwrap();
+
         assert_eq!(response.access_token, "minimal");
-        assert!(response.refresh_token.is_none());
-        assert!(response.expires_in.is_none());
+        assert_eq!(response.refresh_token, None);
+        assert_eq!(response.expires_in, None);
     }
 
     #[test]
-    fn parse_token_response_rejects_missing_access_token() {
-        let json = serde_json::json!({ "refresh_token": "oops" });
-        let bytes = serde_json::to_vec(&json).unwrap();
-        let result = parse_token_response(&bytes);
+    fn token_response_without_an_access_token_is_invalid() {
+        let result = serde_json::from_str::<OAuthTokenResponse>(r#"{"refresh_token": "oops"}"#);
+
         assert!(result.is_err());
     }
 }
